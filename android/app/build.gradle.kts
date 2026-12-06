@@ -44,12 +44,12 @@ val managementBuildEnabled = providers.gradleProperty("ENABLE_MANAGEMENT_BUILD")
     .orElse(true)
 val managementApiUrl = if (managementBuildEnabled.get()) queueManagementUrl.get() else ""
 val managementApiToken = if (managementBuildEnabled.get()) queueManagementToken.get() else ""
-val localAppVersionName = "1.2.2"
-val terminalAppVersionName = "1.2.2"
-val managementAppVersionName = "1.2.2"
-val localVersionCode = 83
-val terminalVersionCode = 88
-val managementVersionCode = 79
+val localAppVersionName = "1.2.3"
+val terminalAppVersionName = "1.2.3"
+val managementAppVersionName = "1.2.3"
+val localVersionCode = 84
+val terminalVersionCode = 89
+val managementVersionCode = 80
 
 android {
     namespace = "com.abcccc.maimaiqueue"
