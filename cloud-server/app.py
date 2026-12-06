@@ -851,6 +851,12 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         MOBILE_SESSION_TTL_SECONDS=int(
             os.getenv("QUEUE_MOBILE_SESSION_TTL_SECONDS", "600")
         ),
+        # How long a scan of the on-site code waits for the queue that holds the player's online
+        # registration just made (open_on_site_code). Below the 15-second request timeout of the
+        # website and the player app.
+        ON_SITE_SYNC_WAIT_SECONDS=float(
+            os.getenv("QUEUE_ON_SITE_SYNC_WAIT_SECONDS", "10")
+        ),
         MOBILE_SESSION_RETENTION_SECONDS=int(
             os.getenv("QUEUE_MOBILE_SESSION_RETENTION_SECONDS", "86400")
         ),
@@ -12707,6 +12713,14 @@ def open_on_site_code():
     waits to be checked in is checked in at once (maintainer 2026-11-30: “如果他已经有线上
     登记，就签到”); anyone else gets a mobile registration session, for the machine of the
     code or, for a code without one, for the machine they choose on the phone.
+
+    The server knows the queue only from the terminal's uploads, which follow a change by 2
+    seconds in the middle and by 20 at most (the venue's log, 2026-11-29 to 12-06). An online
+    registration made a moment before the scan is not in it yet: it was taken for no registration,
+    and the player was offered a new one, which the page showed as 已在排队 (2026-12-06, the
+    website's own 扫码 right after joining; the phone's camera a few seconds later checked in).
+    Such a scan now waits for the upload, ON_SITE_SYNC_WAIT_SECONDS at most, and after that is
+    answered REGISTRATION_SYNCING, which the website and the player app send again.
     """
     source = request.get_json(silent=True)
     if not isinstance(source, dict) or set(source) - {"request_id", "code", "machine_id"}:
@@ -12730,6 +12744,116 @@ def open_on_site_code():
         ), 503
 
     now = time.time()
+    deadline = time.monotonic() + max(0.0, current_app.config["ON_SITE_SYNC_WAIT_SECONDS"])
+    waiting = False
+    try:
+        while True:
+            answer = open_on_site_code_once(request_id, code, machine_id, now)
+            if answer is not ON_SITE_REGISTRATION_SYNCING:
+                return answer
+            if not waiting:
+                waiting = ON_SITE_SYNC_WAITS.acquire(blocking=False)
+            if not waiting or time.monotonic() >= deadline:
+                return jsonify(
+                    {
+                        "ok": False,
+                        "code": "REGISTRATION_SYNCING",
+                        "error": "刚提交的线上登记还没有同步到服务端，请稍后重新扫码签到。",
+                    }
+                ), 409
+            time.sleep(ON_SITE_SYNC_POLL_SECONDS)
+    finally:
+        if waiting:
+            ON_SITE_SYNC_WAITS.release()
+
+
+# What one look at the queue answers while the signed-in player's own online registration is on
+# its way to the server (open_on_site_code waits and looks again).
+ON_SITE_REGISTRATION_SYNCING = object()
+ON_SITE_SYNC_POLL_SECONDS = 0.5
+# Scans that wait at the same time in one server process (2 processes of 4 threads; the terminal's
+# own uploads must still get through). Any more are answered REGISTRATION_SYNCING at once.
+ON_SITE_SYNC_WAITS = threading.BoundedSemaphore(2)
+# A join applied this long ago whose registration is still not in the queue was removed meanwhile,
+# not on its way: the uploads came 20 seconds after a change at the most.
+ON_SITE_SYNC_APPLIED_WINDOW_SECONDS = 30
+# A join the terminal has not carried out yet (it collects commands every few seconds).
+ON_SITE_SYNC_PENDING_WINDOW_SECONDS = 120
+
+
+def own_online_registration_on_its_way(
+    connection: sqlite3.Connection,
+    device_id: str,
+    snapshot: dict[str, Any],
+    profile_id: str,
+    now: float,
+) -> bool:
+    """Whether an online registration of [profile_id] is on its way into the queue the server
+    holds: its join still waits for the terminal, or the terminal has made it (the command's
+    result_registration_id) and not yet uploaded a queue that holds it."""
+    rows = connection.execute(
+        """
+        SELECT status, result_registration_id FROM terminal_command
+        WHERE device_id = ? AND command_type = ?
+          AND json_extract(payload, '$.operation') = 'JOIN_QUEUE'
+          AND json_extract(payload, '$.profile_id') = ?
+          AND ((status = 'PENDING' AND created_at >= ?)
+               OR (status = 'APPLIED' AND completed_at >= ?))
+        """,
+        (
+            device_id,
+            QUEUE_OPERATION_COMMAND,
+            profile_id,
+            int(now) - ON_SITE_SYNC_PENDING_WINDOW_SECONDS,
+            int(now) - ON_SITE_SYNC_APPLIED_WINDOW_SECONDS,
+        ),
+    ).fetchall()
+    if not rows:
+        return False
+    in_queue = index_snapshot_registrations(snapshot)
+    return any(
+        row["status"] == "PENDING"
+        or (row["result_registration_id"] and row["result_registration_id"] not in in_queue)
+        for row in rows
+    )
+
+
+def on_site_check_in_sent_before(
+    connection: sqlite3.Connection, request_id: str, current
+):
+    """The answer to a request sent again (the player app resends while it gets no answer) whose
+    first sending checked the player in: the same command, or None for any other request id."""
+    row = connection.execute(
+        "SELECT * FROM terminal_command WHERE command_id = ?", (request_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    payload = json.loads(row["payload"])
+    own = (
+        current is not None
+        and row["command_type"] == QUEUE_OPERATION_COMMAND
+        and payload.get("operation") == "CHECK_IN"
+        and payload.get("on_site") is True
+        and payload.get("profile_id") == current[1]["profile_id"]
+    )
+    if not own:
+        return jsonify({"ok": False, "error": "请求编号已被使用，请重新扫码。"}), 409
+    return jsonify(
+        {
+            "kind": "CHECK_IN",
+            "registration_id": payload.get("registration_id"),
+            "machine_id": payload.get("machine_id"),
+            "command": serialize_command(row),
+        }
+    ), 200
+
+
+def open_on_site_code_once(
+    request_id: str, code: str, machine_id: str | None, arrived_at: float
+):
+    """One look at the queue for open_on_site_code: its answer, or ON_SITE_REGISTRATION_SYNCING.
+    The code is judged by the time the scan arrived, whatever was made of it by the time now."""
+    now = time.time()
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
         cleanup_mobile_registration_sessions(connection, int(now))
@@ -12740,13 +12864,18 @@ def open_on_site_code():
         if existing is not None:
             connection.commit()
             return jsonify({"kind": "JOIN", **serialize_mobile_session(existing)}), 200
+        current = current_player_account_session(connection)
+        sent_before = on_site_check_in_sent_before(connection, request_id, current)
+        if sent_before is not None:
+            connection.commit()
+            return sent_before
         snapshot_row = connection.execute(
             "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE id = 1"
         ).fetchone()
         if snapshot_row is None:
             connection.commit()
             return jsonify({"ok": False, "error": "排队终端暂未同步。"}), 404
-        if not on_site_code_is_current(code, machine_id, snapshot_row["device_id"], now):
+        if not on_site_code_is_current(code, machine_id, snapshot_row["device_id"], arrived_at):
             connection.commit()
             return jsonify(
                 {
@@ -12762,7 +12891,6 @@ def open_on_site_code():
                 {"ok": False, "code": "TERMINAL_OFFLINE", "error": "现场终端暂时离线，请稍后重试。"}
             ), 503
 
-        current = current_player_account_session(connection)
         if current is not None:
             session_row, account = current
             queue_storage_id, profile_scope_id = snapshot_storage_context(
@@ -12789,6 +12917,15 @@ def open_on_site_code():
                     )
                     connection.commit()
                     return jsonify(payload), status_code
+                if own_online_registration_on_its_way(
+                    connection,
+                    snapshot_row["device_id"],
+                    snapshot,
+                    account["profile_id"],
+                    now,
+                ):
+                    connection.commit()
+                    return ON_SITE_REGISTRATION_SYNCING
 
         refusal = mobile_join_refusal(snapshot)
         if refusal is not None:

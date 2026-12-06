@@ -776,7 +776,7 @@ class AppState(private val context: Context) {
      * The terminal's on-site code (design 3.7): the server checks the player's waiting online
      * registration in, or opens a scan session, which goes on as the code of 使用移动设备登记.
      */
-    private suspend fun openOnSite(link: QrLink) {
+    private suspend fun openOnSite(link: QrLink, sentAgainAfterJoin: Boolean = false) {
         val api = api() ?: return
         val payload = com.abcccc.maimaiqueue.player.OnSiteCodeRequest.payload(java.util.UUID.randomUUID().toString(), link)
         // Whether the player is already in the queue (U35) is read meanwhile, not afterwards.
@@ -787,8 +787,11 @@ class AppState(private val context: Context) {
             // of a cancelled coroutine when it comes back.)
             withContext(kotlinx.coroutines.NonCancellable) {
                 withContext(Dispatchers.IO) {
-                    // The same request, with the same request_id, while it gets no answer.
-                    com.abcccc.maimaiqueue.player.CommandDelivery.retryWhileConnectionLost(ThreadSleepWaiter) { api.openOnSite(payload) }
+                    // The same request, with the same request_id, while it gets no answer, and
+                    // while the server waits for the player's online registration made a moment ago.
+                    com.abcccc.maimaiqueue.player.OnSiteCodeRequest.sendWhileSyncing(ThreadSleepWaiter) {
+                        com.abcccc.maimaiqueue.player.CommandDelivery.retryWhileConnectionLost(ThreadSleepWaiter) { api.openOnSite(payload) }
+                    }
                 }
             }.let(com.abcccc.maimaiqueue.player.OnSiteAnswer::fromJson)
         } catch (error: Exception) {
@@ -804,16 +807,30 @@ class AppState(private val context: Context) {
         }
         if (answer !is com.abcccc.maimaiqueue.player.OnSiteAnswer.CheckIn) kotlinx.coroutines.currentCoroutineContext().ensureActive()
         when (answer) {
-            is com.abcccc.maimaiqueue.player.OnSiteAnswer.Join -> openScanJoin(
-                QrLink(
-                    kind = QrLinkKind.MOBILE_REGISTRATION,
-                    token = answer.sessionToken,
-                    link = answer.registrationUrl ?: link.link,
-                    serverOrigin = link.serverOrigin
-                ),
-                justOpened = true,
-                queue = queue
-            )
+            is com.abcccc.maimaiqueue.player.OnSiteAnswer.Join -> {
+                // A new registration offered while the queue read meanwhile holds the player's own,
+                // waiting for its check-in: the server had not received it yet. The code checks in
+                // now (once; as the website, 2026-12-06).
+                if (!sentAgainAfterJoin) {
+                    queue.await()
+                    val waiting = repository?.state?.value?.accountQueue?.registrations.orEmpty()
+                        .any { it.onlineRegistrationPendingCheckIn }
+                    if (waiting) {
+                        openOnSite(link, sentAgainAfterJoin = true)
+                        return
+                    }
+                }
+                openScanJoin(
+                    QrLink(
+                        kind = QrLinkKind.MOBILE_REGISTRATION,
+                        token = answer.sessionToken,
+                        link = answer.registrationUrl ?: link.link,
+                        serverOrigin = link.serverOrigin
+                    ),
+                    justOpened = true,
+                    queue = queue
+                )
+            }
             is com.abcccc.maimaiqueue.player.OnSiteAnswer.CheckIn -> {
                 // Left meanwhile: the result comes as the banner of 排队状态 only.
                 val left = !kotlinx.coroutines.currentCoroutineContext().isActive

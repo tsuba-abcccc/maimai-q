@@ -36,6 +36,30 @@ object OnSiteCodeRequest {
         .put("request_id", requestId)
         .put("code", link.token)
         .apply { link.machineId?.let { put("machine_id", it) } }
+
+    /** The server's answer while the player's online registration made a moment ago has not reached it yet. */
+    const val REGISTRATION_SYNCING = "REGISTRATION_SYNCING"
+    const val SYNC_RETRIES = 3
+    const val SYNC_RETRY_DELAY_MS = 2_000L
+
+    /**
+     * [send]s the request, and again while the server answers [REGISTRATION_SYNCING]: a scan a
+     * moment after joining online, before the terminal's upload held the new registration
+     * (2026-12-06). The server waits up to 10 seconds itself; then [SYNC_RETRIES] more times at
+     * most, as the website does (MobileRegistrationFlow.vue, openOnSiteCode).
+     */
+    fun <T> sendWhileSyncing(waiter: DeliveryWaiter, send: () -> T): T {
+        var retries = 0
+        while (true) {
+            try {
+                return send()
+            } catch (error: PlayerApiException) {
+                if (error.code != REGISTRATION_SYNCING || retries >= SYNC_RETRIES) throw error
+                retries += 1
+                waiter.sleep(SYNC_RETRY_DELAY_MS)
+            }
+        }
+    }
 }
 
 /** How a scan check-in ended, for the banner of 排队状态 or the sheet. */

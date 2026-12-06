@@ -2,6 +2,7 @@ import copy
 import os
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -16,6 +17,7 @@ import json
 
 from cryptography.hazmat.primitives.asymmetric import ec
 
+import app as app_module
 import webpush
 from app import (
     BOT_UNAVAILABLE_NOTICE,
@@ -15641,6 +15643,224 @@ class QueueStatusApiTest(unittest.TestCase):
         )
         self.assertEqual(202, checked_in.status_code, checked_in.get_json())
         self.assertEqual("CHECK_IN", checked_in.get_json()["kind"])
+
+    # --- 扫码签到 right after joining online (2026-12-06) ------------------------------------
+    # The website's own 扫码 a few seconds after 加入排队 was answered with a new registration
+    # (shown as 已在排队): the terminal had made the registration but not yet uploaded the queue.
+
+    def scan_ready_snapshot(self, revision, pending_check_in=None):
+        snapshot = self.remote_ready_snapshot(
+            revision=revision,
+            with_registration=pending_check_in is not None,
+            pending_check_in=bool(pending_check_in),
+        )
+        snapshot["on_site_code_supported"] = True
+        return snapshot
+
+    def join_online(self, number, applied=True):
+        """The bound profile's online registration "a" * 24: the website's 加入排队, carried
+        out by the terminal ([applied]) or still waiting for it."""
+        joined = self.client.post(
+            "/api/queue-online/join",
+            json={
+                "request_id": f"00000000-0000-0000-0000-0000000007{number:02d}",
+                "qq": "12345678",
+                "machine_id": "A",
+            },
+        )
+        self.assertEqual(202, joined.status_code, joined.get_json())
+        command_id = joined.get_json()["command_id"]
+        if applied:
+            self.client.get("/api/queue-terminal/commands", headers=self.headers)
+            done = self.client.post(
+                f"/api/queue-terminal/commands/{command_id}/result",
+                json={"status": "APPLIED", "detail": "已加入", "result_registration_id": "a" * 24},
+                headers=self.headers,
+            )
+            self.assertEqual(200, done.status_code, done.get_json())
+        return command_id
+
+    def publish_later(self, snapshot, seconds):
+        def run():
+            time.sleep(seconds)
+            answer = self.app.test_client().post("/api/queue-status", json=snapshot, headers=self.headers)
+            self.assertEqual(204, answer.status_code)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        self.addCleanup(thread.join)
+        return thread
+
+    def test_a_scan_right_after_joining_online_waits_for_the_queue_that_holds_the_registration(self):
+        self.app.config["ON_SITE_SYNC_WAIT_SECONDS"] = 5
+        self.publish(self.scan_ready_snapshot(4))
+        bearer = self.mobile_bearer_for_bound_profile()
+        self.join_online(1)
+        code = self.on_site_code()
+        # The terminal's upload comes while the scan waits.
+        self.publish_later(self.scan_ready_snapshot(5, pending_check_in=True), 0.8)
+        started = time.monotonic()
+        answer = self.open_on_site(20, code, headers=bearer)
+        waited = time.monotonic() - started
+        self.assertEqual(202, answer.status_code, answer.get_json())
+        self.assertEqual(("CHECK_IN", "a" * 24), (answer.get_json()["kind"], answer.get_json()["registration_id"]))
+        self.assertGreaterEqual(waited, 0.7)
+        self.assertLess(waited, 4)
+        payload = self.pending_command_payloads()[-1]
+        self.assertEqual(
+            ("CHECK_IN", True, True, "WAITING", True),
+            (
+                payload["operation"],
+                payload["on_site"],
+                payload["profile_identity_verified"],
+                payload["expected_position"],
+                payload["expected_pending_check_in"],
+            ),
+        )
+
+        # The website's session is answered the same way (machine code, CSRF token).
+        self.client.post(
+            f"/api/queue-terminal/commands/{answer.get_json()['command']['command_id']}/result",
+            json={"status": "REJECTED", "detail": "测试"},
+            headers=self.headers,
+        )
+        self.publish(self.scan_ready_snapshot(6))
+        web = self.signed_in_web_client()
+        self.join_online(2)
+        self.publish_later(self.scan_ready_snapshot(7, pending_check_in=True), 0.5)
+        checked_in = web.post(
+            "/api/queue-mobile/on-site",
+            json={
+                "request_id": "00000000-0000-0000-0000-000000000f21",
+                "code": self.on_site_code(machine_id="A"),
+                "machine_id": "A",
+            },
+            headers=self.csrf_headers(web),
+        )
+        self.assertEqual(202, checked_in.status_code, checked_in.get_json())
+        self.assertEqual("CHECK_IN", checked_in.get_json()["kind"])
+
+    def test_a_scan_whose_registration_does_not_arrive_in_time_is_asked_to_scan_again(self):
+        self.app.config["ON_SITE_SYNC_WAIT_SECONDS"] = 0.6
+        self.publish(self.scan_ready_snapshot(4))
+        bearer = self.mobile_bearer_for_bound_profile()
+        self.join_online(1)
+        started = time.monotonic()
+        answer = self.open_on_site(22, self.on_site_code(), headers=bearer)
+        self.assertGreaterEqual(time.monotonic() - started, 0.5)
+        self.assertEqual(409, answer.status_code)
+        self.assertEqual(
+            {
+                "ok": False,
+                "code": "REGISTRATION_SYNCING",
+                "error": "刚提交的线上登记还没有同步到服务端，请稍后重新扫码签到。",
+            },
+            answer.get_json(),
+        )
+        # Nothing was made of the scan: no session, no command.
+        self.assertEqual([], [p for p in self.pending_command_payloads() if p.get("operation") == "CHECK_IN"])
+        # Sent again once the queue holds it, the scan checks in.
+        self.publish(self.scan_ready_snapshot(5, pending_check_in=True))
+        self.assertEqual(202, self.open_on_site(23, self.on_site_code(), headers=bearer).status_code)
+
+    def test_a_join_the_terminal_has_not_carried_out_yet_is_waited_for_too(self):
+        self.app.config["ON_SITE_SYNC_WAIT_SECONDS"] = 0
+        self.publish(self.scan_ready_snapshot(4))
+        bearer = self.mobile_bearer_for_bound_profile()
+        self.join_online(1, applied=False)
+        answer = self.open_on_site(24, self.on_site_code(), headers=bearer)
+        self.assertEqual(("REGISTRATION_SYNCING", 409), (answer.get_json()["code"], answer.status_code))
+
+    def test_scans_with_nothing_on_its_way_are_answered_at_once(self):
+        self.app.config["ON_SITE_SYNC_WAIT_SECONDS"] = 5
+        self.publish(self.scan_ready_snapshot(4))
+        bearer = self.mobile_bearer_for_bound_profile()
+
+        def timed(number, **options):
+            started = time.monotonic()
+            answer = self.open_on_site(number, self.on_site_code(), **options)
+            self.assertLess(time.monotonic() - started, 0.4)
+            return answer
+
+        # No join at all: a new registration, as before.
+        self.assertEqual("JOIN", timed(25, headers=bearer).get_json()["kind"])
+        # Nobody signed in: the code cannot know whose join it would be.
+        self.join_online(1)
+        self.assertEqual("JOIN", timed(26).get_json()["kind"])
+        # The queue holds the registration, already checked in: nothing to wait for.
+        self.publish(self.scan_ready_snapshot(5, pending_check_in=False))
+        self.assertEqual("JOIN", timed(27, headers=bearer).get_json()["kind"])
+        # Applied more than 30 seconds ago and not in the queue: removed meanwhile.
+        self.publish(self.scan_ready_snapshot(6))
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.execute("UPDATE terminal_command SET completed_at = completed_at - 31")
+            connection.commit()
+        finally:
+            connection.close()
+        self.assertEqual("JOIN", timed(28, headers=bearer).get_json()["kind"])
+        # A join the terminal refused is no registration on its way.
+        command_id = self.join_online(2, applied=False)
+        self.client.get("/api/queue-terminal/commands", headers=self.headers)
+        self.client.post(
+            f"/api/queue-terminal/commands/{command_id}/result",
+            json={"status": "REJECTED", "detail": "登记已满"},
+            headers=self.headers,
+        )
+        self.assertEqual("JOIN", timed(29, headers=bearer).get_json()["kind"])
+
+    def test_only_a_few_scans_wait_at_the_same_time(self):
+        self.app.config["ON_SITE_SYNC_WAIT_SECONDS"] = 5
+        self.publish(self.scan_ready_snapshot(4))
+        bearer = self.mobile_bearer_for_bound_profile()
+        self.join_online(1)
+        taken = 0
+        while app_module.ON_SITE_SYNC_WAITS.acquire(blocking=False):
+            taken += 1
+        try:
+            started = time.monotonic()
+            answer = self.open_on_site(30, self.on_site_code(), headers=bearer)
+            self.assertLess(time.monotonic() - started, 0.4)
+            self.assertEqual("REGISTRATION_SYNCING", answer.get_json()["code"])
+        finally:
+            for _ in range(taken):
+                app_module.ON_SITE_SYNC_WAITS.release()
+        self.assertEqual(2, taken)
+
+    def test_a_scan_sent_again_gets_the_check_in_it_made(self):
+        self.publish(self.scan_ready_snapshot(4, pending_check_in=True))
+        bearer = self.mobile_bearer_for_bound_profile()
+        code = self.on_site_code()
+        first = self.open_on_site(31, code, headers=bearer)
+        self.assertEqual(202, first.status_code, first.get_json())
+        command_id = first.get_json()["command"]["command_id"]
+        # The app sends the same request again while it gets no answer: the same check-in,
+        # not 已有一项操作正在等待终端处理.
+        again = self.open_on_site(31, code, headers=bearer)
+        self.assertEqual(200, again.status_code, again.get_json())
+        self.assertEqual(("CHECK_IN", command_id), (again.get_json()["kind"], again.get_json()["command"]["command_id"]))
+        # Carried out meanwhile: still that check-in, not a new registration.
+        self.client.get("/api/queue-terminal/commands", headers=self.headers)
+        self.client.post(
+            f"/api/queue-terminal/commands/{command_id}/result",
+            json={"status": "APPLIED", "detail": "这份线上登记已在现场完成签到。"},
+            headers=self.headers,
+        )
+        self.publish(self.scan_ready_snapshot(5, pending_check_in=False))
+        again = self.open_on_site(31, code, headers=bearer)
+        self.assertEqual(("CHECK_IN", "APPLIED"), (again.get_json()["kind"], again.get_json()["command"]["status"]))
+        connection = sqlite3.connect(self.database_path)
+        try:
+            check_ins = connection.execute(
+                "SELECT COUNT(*) FROM terminal_command WHERE json_extract(payload, '$.operation') = 'CHECK_IN'"
+            ).fetchone()[0]
+        finally:
+            connection.close()
+        self.assertEqual(1, check_ins)
+        # Someone else's request id is not answered with this check-in.
+        other = self.open_on_site(31, code)
+        self.assertEqual(409, other.status_code)
+        self.assertNotIn("command", other.get_json())
 
     def test_the_online_lookup_names_the_machine_the_profile_joined_last(self):
         # The website's 确认加入排队 selects it again, as the terminal and the phone page do.

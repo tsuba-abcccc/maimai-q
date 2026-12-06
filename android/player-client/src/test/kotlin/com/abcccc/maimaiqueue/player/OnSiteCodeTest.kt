@@ -37,6 +37,35 @@ class OnSiteCodeTest {
     }
 
     @Test
+    fun theCodeIsSentAgainWhileTheNewRegistrationSyncs() {
+        val slept = mutableListOf<Long>()
+        val waiter = object : DeliveryWaiter {
+            override fun sleep(milliseconds: Long) { slept += milliseconds }
+        }
+        val syncing = PlayerApiException("刚提交的线上登记还没有同步到服务端，请稍后重新扫码签到。", code = "REGISTRATION_SYNCING", status = 409)
+        var sent = 0
+        val answer = OnSiteCodeRequest.sendWhileSyncing(waiter) {
+            sent += 1
+            if (sent < 3) throw syncing
+            JSONObject().put("kind", "CHECK_IN")
+        }
+        assertEquals("CHECK_IN", answer.getString("kind"))
+        assertEquals(listOf(2_000L, 2_000L), slept)
+
+        // Three times more at most; then the server's sentence is shown.
+        sent = 0
+        val given = runCatching { OnSiteCodeRequest.sendWhileSyncing(noWait) { sent += 1; throw syncing } }
+        assertEquals(4, sent)
+        assertEquals(syncing, given.exceptionOrNull())
+
+        // Any other refusal is not sent again.
+        sent = 0
+        val stale = PlayerApiException("这张二维码已经更换，请扫描终端上正在显示的二维码。", code = "CODE_STALE", status = 410)
+        assertEquals(stale, runCatching { OnSiteCodeRequest.sendWhileSyncing(noWait) { sent += 1; throw stale } }.exceptionOrNull())
+        assertEquals(1, sent)
+    }
+
+    @Test
     fun readsTheServersTwoAnswers() {
         assertEquals(
             OnSiteAnswer.Join("s".repeat(43), "https://q.example.com/queue-status?mobile_registration=sss"),

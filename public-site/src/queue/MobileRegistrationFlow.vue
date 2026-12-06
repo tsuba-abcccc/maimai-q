@@ -135,6 +135,11 @@ const rememberedUsed = ref(false)
 const accountProfileUsed = ref(false)
 // A signed-in player's registration that is already in the queue (the account API's).
 const alreadyQueuedRegistration = ref(null)
+// The on-site code is sent again while the server waits for the player's new online registration.
+const onSiteSyncing = ref(false)
+const ON_SITE_SYNC_RETRIES = 3
+const ON_SITE_SYNC_RETRY_DELAY = 2000
+let onSiteCheckInRetried = false
 let signInReturnStep = 'SELECT'
 // The warning that the new registration may not play before closing time, asked once before
 // the registration is submitted; 仍然继续 is not asked again.
@@ -500,6 +505,14 @@ async function continueWithProfiles() {
       // Already in the queue: say where, rather than a confirm page that cannot be submitted
       // (handoff 8.70, third point; as the player app).
       const queued = await readLoggedInRegistration()
+      // The on-site code read a moment after joining online, before the server held the new
+      // registration, opened a new one; the queue read now holds it, so the code checks in
+      // (2026-12-06). Once only: anything else is told 已在排队 as before.
+      if (queued && props.onSiteCode && queued.online_registration_pending_check_in && !onSiteCheckInRetried) {
+        onSiteCheckInRetried = true
+        await openOnSiteCode()
+        return
+      }
       if (queued) {
         alreadyQueuedRegistration.value = queued
         step.value = 'ALREADY_QUEUED'
@@ -972,9 +985,10 @@ function csrfHeaders() {
 
 // The terminal's on-site code: the server checks it, then checks in the signed-in player's
 // online registration, or opens a session for this page (S7).
-async function openOnSiteCode() {
+async function openOnSiteCode(syncAttempt = 0) {
   step.value = 'LOADING'
   errorDetail.value = ''
+  onSiteSyncing.value = syncAttempt > 0
   let payload
   try {
     payload = await requestJson(ON_SITE_API_URL, {
@@ -988,9 +1002,18 @@ async function openOnSiteCode() {
       })
     })
   } catch (error) {
+    // The player's online registration made a moment ago is not on the server yet (it waited
+    // ON_SITE_SYNC_WAIT_SECONDS): asked again a little later, three times at most.
+    if (error?.code === 'REGISTRATION_SYNCING' && syncAttempt < ON_SITE_SYNC_RETRIES) {
+      onSiteSyncing.value = true
+      await new Promise((resolve) => { window.setTimeout(resolve, ON_SITE_SYNC_RETRY_DELAY) })
+      await openOnSiteCode(syncAttempt + 1)
+      return
+    }
+    onSiteSyncing.value = false
+    errorDetail.value = error?.message || '无法打开这次移动设备登记。'
     // Nobody signed in and no new registration possible: the code still checks in (server
     // 1.2.0, CHECK_IN_ONLY), so the page offers 登录并签到 under the reason.
-    errorDetail.value = error?.message || '无法打开这次移动设备登记。'
     if (error?.code === 'CHECK_IN_ONLY') {
       step.value = 'CHECK_IN_ONLY'
       return
@@ -1009,6 +1032,7 @@ async function openOnSiteCode() {
     step.value = 'ON_SITE_ERROR'
     return
   }
+  onSiteSyncing.value = false
   const url = new URL(window.location.href)
   url.searchParams.delete('on_site')
   url.searchParams.delete('machine')
@@ -1147,12 +1171,14 @@ function chooseOtherProfile() {
 }
 
 const waitingTitle = computed(() => {
+  if (step.value === 'LOADING' && onSiteSyncing.value) return '正在等待线上登记同步'
   if (step.value === 'LOADING') return '正在读取玩家资料库'
   if (confirming.value && ['SUBMITTING', 'PENDING'].includes(step.value)) return CONFIRMING_RESULT_TITLE
   return step.value === 'SUBMITTING' ? '正在提交登记' : '正在等待现场终端确认'
 })
 
 const waitingDetail = computed(() => {
+  if (step.value === 'LOADING' && onSiteSyncing.value) return '刚提交的线上登记正在从现场终端同步，请保持页面打开。'
   if (step.value === 'LOADING') return '请稍候。'
   if (step.value === 'CHECKING_IN') return '请保持页面打开。'
   if (confirming.value) return CONFIRMING_REGISTRATION_DETAIL
