@@ -47,6 +47,6 @@ const gateShown = computed(() => Boolean(props.actions?.gate) && items.value.len
 .pq-gate-text { flex: 1; min-width: 0; }
 .pq-gate b { display: block; font-size: var(--fs-control); font-weight: 600; line-height: 20px; color: var(--q-text); }
 .pq-gate span { display: block; font-size: var(--fs-caption); line-height: 17px; color: var(--q-muted); }
-.pq-gate-btn { flex: none; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 12px; border-radius: 10px; background: var(--q-blue); color: #fff; font-size: var(--fs-body); font-weight: 600; }
+.pq-gate-btn { flex: none; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 12px; border-radius: 10px; background: var(--q-blue-fill); color: #fff; font-size: var(--fs-body); font-weight: 600; }
 .pq-gate-reason { text-align: center; }
 </style>

@@ -1,5 +1,7 @@
 package com.abcccc.maimaiqueue
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,12 +28,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalContext
@@ -41,6 +45,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 
 /*
@@ -340,6 +349,18 @@ fun MenuBand(
     }
 }
 
+/**
+ * Set while a part of a dialog grows by itself, such as the folded band: the dialog around it then
+ * takes the new height at once in every frame. With its own animation it started again at each
+ * frame and only grew after the band had stopped (maintainer 2026-12-23: “希望登记菜单控件伸长和
+ * 情形控件同时展开，而不是像现在先后展开”).
+ */
+class DialogSizeFollow {
+    var following by androidx.compose.runtime.mutableStateOf(false)
+}
+
+val LocalDialogSizeFollow = androidx.compose.runtime.staticCompositionLocalOf<DialogSizeFollow?> { null }
+
 @Composable
 private fun FoldingMenuBand(
     cells: List<MenuBandCell>,
@@ -352,85 +373,128 @@ private fun FoldingMenuBand(
     var open by (openState ?: ownState)
     // A cell that is no longer offered is no longer open.
     val openTitle = open?.takeIf { title -> cells.any { it.title == title } }
-    val progress by androidx.compose.animation.core.animateFloatAsState(
-        if (openTitle != null) 1f else 0f,
-        androidx.compose.animation.core.tween(MenuBandMillis),
-        label = "menuBand"
-    )
-    val inset = side * (1f - progress)
-    val line = MenuBandLine.copy(alpha = MenuBandLine.alpha * progress)
+    // One transition moves everything, so that all of it starts and stops together. Its values are
+    // read while measuring and drawing only: a frame does not compose the band again.
+    val transition = androidx.compose.animation.core.updateTransition(openTitle, label = "menuBand")
+    val progress by transition.animateFloat({ androidx.compose.animation.core.tween(MenuBandMillis) }, label = "menuBandWidth") {
+        if (it != null) 1f else 0f
+    }
+    val follow = LocalDialogSizeFollow.current
+    val moving = transition.isRunning || transition.currentState != transition.targetState
+    androidx.compose.runtime.SideEffect { follow?.following = moving }
+    androidx.compose.runtime.DisposableEffect(follow) { onDispose { follow?.following = false } }
     // The titles keep the list's own margin while folded and the sheet's when open.
-    val start = MenuBandListPadding + (side - MenuBandListPadding) * progress
+    val start = { MenuBandListPadding + (side - MenuBandListPadding) * progress }
     Column(
-        Modifier.padding(top = if (joinsTop) top * (1f - progress) else top, start = inset, end = inset).fillMaxWidth()
-            .clip(RoundedCornerShape(CardRadius * (1f - progress))).background(PageBackground)
+        Modifier.movingPadding(
+            start = { side * (1f - progress) },
+            end = { side * (1f - progress) },
+            top = { if (joinsTop) top * (1f - progress) else top }
+        ).fillMaxWidth().graphicsLayer {
+            shape = RoundedCornerShape(CardRadius * (1f - progress))
+            clip = true
+        }.background(PageBackground).drawWithContent {
+            drawContent()
+            // The band's edges, once it runs across; the top it joins ends in a line of its own.
+            val line = MenuBandLine.copy(alpha = MenuBandLine.alpha * progress)
+            val thick = 1.dp.toPx()
+            if (!joinsTop) drawRect(line, size = Size(size.width, thick))
+            drawRect(line, topLeft = Offset(0f, size.height - thick), size = Size(size.width, thick))
+        }
     ) {
-        // The top it joins ends in a line of its own.
-        if (progress > 0f && !joinsTop) HorizontalDivider(color = line, thickness = 1.dp)
         cells.forEachIndexed { index, cell ->
             if (index > 0) HorizontalDivider(color = MenuBandLine, thickness = 1.dp)
             val isOpen = cell.title == openTitle
-            val turn by androidx.compose.animation.core.animateFloatAsState(
-                if (isOpen) 180f else 0f,
-                androidx.compose.animation.core.tween(MenuBandMillis),
-                label = "menuBandArrow"
-            )
-            val below by androidx.compose.animation.core.animateDpAsState(
-                if (isOpen) 4.dp else 16.dp,
-                androidx.compose.animation.core.tween(MenuBandMillis),
-                label = "menuBandTitle"
-            )
-            Row(
-                Modifier.fillMaxWidth().clickable { open = if (isOpen) null else cell.title }
-                    .padding(start = start, end = start - 4.dp, top = 16.dp, bottom = below),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // The icon of the operation inside, plain in the title's colour as on a dialog's
-                // title: folded, the title alone would not show what the cell does (maintainer
-                // 2026-12-22: “加了却能更直观看到里面的操作是什么”).
-                cell.icon?.let {
-                    OperationIconImage(it, cell.titleColor, 18.dp)
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    cell.title,
-                    color = cell.titleColor,
-                    fontSize = QueueTextSize.Body,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown,
-                    contentDescription = if (isOpen) "收起" else "展开",
-                    tint = SecondaryText,
-                    modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = turn }
-                )
+            val opened by transition.animateFloat({ androidx.compose.animation.core.tween(MenuBandMillis) }, label = "menuBandCell") {
+                if (it == cell.title) 1f else 0f
             }
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isOpen,
-                enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(MenuBandMillis)) +
-                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(MenuBandMillis)),
-                exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(MenuBandMillis)) +
-                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(
-                        start = side,
-                        end = side,
-                        bottom = if (cell.textAction != null) 10.dp else 18.dp
-                    )
-                ) {
-                    Text(cell.description, color = SecondaryText, fontSize = QueueTextSize.Caption, lineHeight = 17.sp)
-                    cell.button?.let {
-                        Spacer(Modifier.height(12.dp))
-                        MenuBandButton(it, Modifier.fillMaxWidth())
+            val interactions = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            val pressed = remember { androidx.compose.animation.core.Animatable(0f) }
+            androidx.compose.runtime.LaunchedEffect(interactions) {
+                interactions.interactions.collect {
+                    if (it is androidx.compose.foundation.interaction.PressInteraction.Press) {
+                        pressed.animateTo(1f, androidx.compose.animation.core.tween(50))
+                    } else {
+                        pressed.animateTo(0f, androidx.compose.animation.core.tween(180))
                     }
-                    cell.textAction?.let { MenuBandTextAction(it) }
+                }
+            }
+            // Pressed, the whole item darkens evenly, from line to line. The usual ring growing from
+            // the finger was cut off by the title row, which gets lower while the item opens
+            // (maintainer 2026-12-23: “黑色点击效果的范围不太正确”).
+            Column(Modifier.fillMaxWidth().drawBehind { drawRect(Color.Black, alpha = .07f * pressed.value) }) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable(interactionSource = interactions, indication = null) { open = if (isOpen) null else cell.title }
+                        .movingPadding(start = start, end = { start() - 4.dp }, top = { 16.dp }, bottom = { 16.dp - 12.dp * opened }),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // The icon of the operation inside, plain in the title's colour as on a dialog's
+                    // title: folded, the title alone would not show what the cell does (maintainer
+                    // 2026-12-22: “加了却能更直观看到里面的操作是什么”).
+                    cell.icon?.let {
+                        OperationIconImage(it, cell.titleColor, 18.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(
+                        cell.title,
+                        color = cell.titleColor,
+                        fontSize = QueueTextSize.Body,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (isOpen) "收起" else "展开",
+                        tint = SecondaryText,
+                        modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = 180f * opened }
+                    )
+                }
+                // Uncovered from its first line down, as on the website: the sentence stays in place.
+                transition.AnimatedVisibility(
+                    visible = { it == cell.title },
+                    enter = androidx.compose.animation.expandVertically(
+                        androidx.compose.animation.core.tween(MenuBandMillis), expandFrom = Alignment.Top
+                    ) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(MenuBandMillis)),
+                    exit = androidx.compose.animation.shrinkVertically(
+                        androidx.compose.animation.core.tween(MenuBandMillis), shrinkTowards = Alignment.Top
+                    ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(MenuBandMillis * 2 / 3))
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(
+                            start = side,
+                            end = side,
+                            bottom = if (cell.textAction != null) 10.dp else 18.dp
+                        )
+                    ) {
+                        Text(cell.description, color = SecondaryText, fontSize = QueueTextSize.Caption, lineHeight = 17.sp)
+                        cell.button?.let {
+                            Spacer(Modifier.height(12.dp))
+                            MenuBandButton(it, Modifier.fillMaxWidth())
+                        }
+                        cell.textAction?.let { MenuBandTextAction(it) }
+                    }
                 }
             }
         }
-        if (progress > 0f) HorizontalDivider(color = line, thickness = 1.dp)
+    }
+}
+
+/** Padding that changes in every frame of an animation: read while measuring, so nothing is composed again. */
+private fun Modifier.movingPadding(
+    start: () -> androidx.compose.ui.unit.Dp,
+    end: () -> androidx.compose.ui.unit.Dp,
+    top: () -> androidx.compose.ui.unit.Dp,
+    bottom: () -> androidx.compose.ui.unit.Dp = { 0.dp }
+): Modifier = layout { measurable, constraints ->
+    val left = start().roundToPx()
+    val above = top().roundToPx()
+    val across = left + end().roundToPx()
+    val down = above + bottom().roundToPx()
+    val placeable = measurable.measure(constraints.offset(-across, -down))
+    layout(constraints.constrainWidth(placeable.width + across), constraints.constrainHeight(placeable.height + down)) {
+        placeable.placeRelative(left, above)
     }
 }
 
@@ -468,7 +532,7 @@ private fun MenuBandRow(cells: List<MenuBandCell>, side: androidx.compose.ui.uni
 
 /** The folded band: the margin of its titles inside the rounded list, and how long it takes to open. */
 private val MenuBandListPadding = 16.dp
-private const val MenuBandMillis = 280
+private const val MenuBandMillis = 220
 
 private val MenuBandLine = Color(0xFFE1E1E6)
 

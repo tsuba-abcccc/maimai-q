@@ -113,7 +113,7 @@ function openDetails(countdownSeconds) {
   cursor: inherit;
 }
 .solo-pass-tick-box input:checked {
-  box-shadow: none; background-color: var(--q-blue, #007aff);
+  box-shadow: none; background-color: var(--q-blue-fill, #007aff);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.4 13.0 L9.9 18.0 L18.6 6.0'/%3E%3C/svg%3E");
 }
 .solo-pass-tick-box-text { display: grid; min-width: 0; gap: 4px; }

@@ -460,16 +460,16 @@ button.m-menu-nickname { text-decoration: underline dashed var(--faint); text-de
 .m-menu-circles { margin-top: 12px; }
 /* The grey band folded per cell (MenuBand(foldable = true)): folded, a rounded grey list inside
    the margins; opening a cell grows it into the band across the sheet, lines above and below. */
-.m-band { margin: 12px 0 0; border-radius: 13.76px; background: var(--page); transition: margin .28s ease, border-radius .28s ease, box-shadow .28s ease; }
+.m-band { margin: 12px 0 0; border-radius: 13.76px; background: var(--page); transition: margin .22s ease, border-radius .22s ease, box-shadow .22s ease; }
 .m-band.is-open { margin: 12px -20px 0; border-radius: 0; box-shadow: inset 0 1px 0 var(--sectionLine), inset 0 -1px 0 var(--sectionLine); }
 .m-band-cell + .m-band-cell { box-shadow: inset 0 1px 0 var(--hair); }
-.m-band-title { display: flex; align-items: center; gap: 6.88px; width: 100%; padding: 13.76px 13.76px; text-align: left; font-size: 12.04px; font-weight: 600; line-height: 19px; transition: padding .28s ease; }
+.m-band-title { display: flex; align-items: center; gap: 6.88px; width: 100%; padding: 13.76px 13.76px; text-align: left; font-size: 12.04px; font-weight: 600; line-height: 19px; transition: padding .22s ease; }
 .m-band.is-open .m-band-title { padding-left: 20px; padding-right: 20px; }
 .m-band-cell.is-open .m-band-title { padding-bottom: 3.44px; }
 .m-band-title > span { flex: 1; min-width: 0; }
-.m-band-arrow { color: var(--text3); transition: transform .28s ease; }
+.m-band-arrow { color: var(--text3); transition: transform .22s ease; }
 .m-band-cell.is-open .m-band-arrow { transform: rotate(180deg); }
-.m-band-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .28s ease; }
+.m-band-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .22s ease; }
 .m-band-body > div { overflow: hidden; min-height: 0; }
 .m-band-cell.is-open .m-band-body { grid-template-rows: 1fr; }
 .m-band-inner { padding: 0 20px 15.48px; }
