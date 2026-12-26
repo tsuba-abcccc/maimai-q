@@ -2,24 +2,16 @@ package com.abcccc.maimaiqueue.player.app.ui
 
 import androidx.compose.runtime.LaunchedEffect
 import com.abcccc.maimaiqueue.phone.*
-import com.abcccc.maimaiqueue.phone.SheetTopLine
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,8 +19,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import com.abcccc.maimaiqueue.Separator
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.ui.graphics.Color
+import com.abcccc.maimaiqueue.BandButton
+import com.abcccc.maimaiqueue.BandButtonKind
+import com.abcccc.maimaiqueue.Destructive
+import com.abcccc.maimaiqueue.MenuBandCell
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
@@ -45,7 +52,6 @@ import com.abcccc.maimaiqueue.player.OnlineCheckInCopy
 import com.abcccc.maimaiqueue.player.OnlineCheckInRule
 import com.abcccc.maimaiqueue.player.PairedQueueCopy
 import com.abcccc.maimaiqueue.player.PlayerApi
-import com.abcccc.maimaiqueue.player.QueueActions
 import com.abcccc.maimaiqueue.player.QueueMachine
 import com.abcccc.maimaiqueue.player.QueueRegistration
 import com.abcccc.maimaiqueue.player.QueueSnapshot
@@ -140,10 +146,9 @@ fun RegistrationLogContent(
     ownRegistrationIds: Set<String>,
     onRetry: () -> Unit,
     onMore: () -> Unit,
-    onBack: () -> Unit
 ) {
     state.opened?.let { entry ->
-        LogEntryContent(entry, machines, "返回") { state.opened = null }
+        LogEntryContent(entry)
         return
     }
     SheetTitle(registrationLogTitle(displayId), OperationIcon.LOG)
@@ -160,15 +165,11 @@ fun RegistrationLogContent(
             // into days as 操作日志 is, since a row shows the time alone.
             val now = remember(state.logs) { System.currentTimeMillis() }
             val days = QueueSnapshot.groupLogRowsByDay(QueueSnapshot.nestLogEvents(state.logs), now)
-            days.forEachIndexed { dayIndex, (day, rows) ->
-                if (days.size > 1) LogDayHeading(day, top = if (dayIndex == 0) 12.dp else 14.dp)
-                // .lv.bd1 of the mockup: the sheet's list with a hairline frame and 12 corners.
-                Column(
-                    Modifier.padding(top = if (days.size > 1) 8.dp else 12.dp).fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp)).border(1.dp, Separator, RoundedCornerShape(12.dp))
-                ) {
-                    rows.forEachIndexed { index, row ->
-                        LogListRow(logRowContent(row, machines, ownRegistrationIds, tag = false), divider = index > 0) {
+            days.forEachIndexed { _, (day, rows) ->
+                if (days.size > 1) FormTitle(day)
+                FormCard {
+                    rows.forEach { row ->
+                        MiuixLogListRow(logRowContent(row, machines, ownRegistrationIds, tag = false)) {
                             state.open(row.event)
                         }
                     }
@@ -179,12 +180,11 @@ fun RegistrationLogContent(
     if (state.cursor != null && !(state.error && state.logs.isEmpty())) {
         TextLink(if (state.loading) "正在读取" else "查看更早的日志", onClick = onMore)
     }
-    SheetTextButton("返回", onBack)
 }
 
 /** Q2 机台详情. */
 @Composable
-fun MachineDetailContent(view: QueueView, machine: QueueMachine, onClose: () -> Unit) {
+fun MachineDetailContent(view: QueueView, machine: QueueMachine) {
     val configuration = machine.configuration
     val groups = view.snapshot?.layout?.groups.orEmpty()
     SheetTitle(machine.name)
@@ -218,7 +218,6 @@ fun MachineDetailContent(view: QueueView, machine: QueueMachine, onClose: () -> 
             KeyValueRow(label, value)
         }
     }
-    SheetTextButton("关闭", onClose)
 }
 
 /**
@@ -234,12 +233,12 @@ fun RegistrationDetailContent(
     view: QueueView,
     location: RegistrationLocation,
     onLog: () -> Unit,
-    onClose: () -> Unit,
     operations: RegistrationOperationsCallbacks = RegistrationOperationsCallbacks(null),
     result: ResultBanner? = null,
     /** The last few entries of its log, as the terminal's menu shows them; any row opens the whole log. */
     logRows: List<com.abcccc.maimaiqueue.MenuLogRow> = emptyList()
 ) {
+    ClearSheetHeader()
     val registration = location.registration
     val machine = location.machine
     val now = view.nowMillis
@@ -248,7 +247,7 @@ fun RegistrationDetailContent(
     val head = registrationHead(view, location)
     SheetFullWidth {
         // The grey band follows at once (no round buttons here), so only a tinted top needs its edge.
-        com.abcccc.maimaiqueue.DialogTopArea(head.tone, line = head.tone != null) {
+        PlayerSheetHeading(head.tone, line = head.tone != null) {
             Text(
                 registration.displayId,
                 color = PrimaryText,
@@ -300,7 +299,7 @@ fun RegistrationDetailContent(
                 )
             }
             RegistrationEstimateNotes(view, location)
-            com.abcccc.maimaiqueue.MenuLogBox(logRows, now, onLog)
+            MiuixMenuLogBox(logRows, now, onLog)
         }
     }
     // The scan of 在现场扫码后可以操作, or what it came to, between the top and what it opens.
@@ -318,7 +317,6 @@ fun RegistrationDetailContent(
         )
     }
     Spacer(Modifier.height(13.dp))
-    com.abcccc.maimaiqueue.CancelAction("取消", onClose)
 }
 
 /** Under a registration's nickname, as on the terminal: its QQ number, or that it is a temporary one. */
@@ -444,14 +442,12 @@ fun PositionDetailContent(
     machine: QueueMachine,
     index: Int?,
     onRegistration: (QueueRegistration) -> Unit,
-    onClose: () -> Unit,
     operations: PositionOperationsCallbacks = PositionOperationsCallbacks(null),
     result: ResultBanner? = null
 ) {
     val playing = index == null
     val position = index?.let { machine.waitingPositions.getOrNull(it) }
     if (!playing && position == null) {
-        SheetTextButton("关闭", onClose)
         return
     }
     val registrations = if (playing) machine.playing else position!!.registrations
@@ -459,61 +455,89 @@ fun PositionDetailContent(
     val online = view.state?.terminalOnline == true
     val preview = position?.commonPlayPreview
     val isPair = registrations.size == 2 && registrations.all { it.fixedPair }
-    // As the terminal's position menu (position-menu.html, 2026-12-22): the title, the state in
-    // bold, 固定组合 and the notes; the registrations as one list headed by 顺序 N; what other
-    // players present do in the folding grey band; then 取消. No 此位置中的登记 heading (the
-    // terminal has none) and no tinted words under the title.
-    SheetTitle(if (playing) "游玩位置 ${machine.id}" else "位置 ${machine.id}${index!! + 1}")
-    Spacer(Modifier.height(8.dp))
-    when {
-        registrations.isEmpty() -> Text("这个位置当前没有登记。", color = SecondaryText, fontSize = com.abcccc.maimaiqueue.QueueTextSize.Body, lineHeight = 20.sp)
+    SheetTitle(if (playing) "游玩位置 ${machine.id}" else "位置 ${machine.id}${index + 1}")
+    val overtime = playing && registrations.isNotEmpty() && QueueSnapshot.playingOvertime(machine, online, view.nowMillis)
+    val headline = when {
+        registrations.isEmpty() -> "这个位置当前没有登记。"
         playing -> {
-            val started = machine.playingStartedAt
-            val minutes = started?.let { maxOf(0L, Math.floorDiv(view.nowMillis - it, 60_000L)) }
-            val overtime = QueueSnapshot.playingOvertime(machine, online, view.nowMillis)
-            com.abcccc.maimaiqueue.MenuHeadline(
-                listOf(
-                    (minutes?.takeIf { it > 0 }?.let { "已游玩 $it 分钟" } ?: "本轮刚刚开始") to
-                        (if (overtime) com.abcccc.maimaiqueue.AbsenceStatusColor else PrimaryText)
-                )
-            )
-            if (overtime && machine.operational) com.abcccc.maimaiqueue.MenuNote("本轮已超过 20 分钟，请确认游玩是否已结束。", com.abcccc.maimaiqueue.AbsenceStatusColor)
+            val minutes = machine.playingStartedAt?.let { (view.nowMillis - it) / 60_000L }
+            minutes?.takeIf { it > 0 }?.let { "已游玩 $it 分钟" } ?: "本轮刚刚开始"
         }
-        else -> com.abcccc.maimaiqueue.MenuHeadline(
-            listOf(
-                QueueSnapshot.positionEstimateText(position!!.estimatedWaitMinutes, registrations, machine, position.estimatedWaitUncertain, estimateState) to PrimaryText
-            )
+        else -> QueueSnapshot.positionEstimateText(
+            position!!.estimatedWaitMinutes, registrations, machine, position.estimatedWaitUncertain, estimateState
         )
     }
-    if (isPair) com.abcccc.maimaiqueue.MenuSecondLine("固定组合")
-    if (preview != null) com.abcccc.maimaiqueue.MenuSecondLine("预计与“${preview.displayId}”共同游玩")
+    val notes = mutableListOf<String>()
+    if (overtime && machine.operational) notes.add("本轮已超过 20 分钟，请确认游玩是否已结束。")
+    if (isPair) notes.add("固定组合")
+    if (preview != null) notes.add("预计与“${preview.displayId}”共同游玩")
     if (!playing) {
         val minutes = position!!.estimatedWaitMinutes
         if (QueueSnapshot.positionEstimateUncertain(minutes, registrations, machine, position.estimatedWaitUncertain, estimateState)) {
-            com.abcccc.maimaiqueue.MenuNote(QueueSnapshot.uncertainEstimateNote("这个位置", position.estimatedWaitUpperMinutes))
+            notes.add(QueueSnapshot.uncertainEstimateNote("这个位置", position.estimatedWaitUpperMinutes))
         }
         earlierThanAheadNote(registrations.mapNotNull { it.registrationId }.takeIf { it.size == registrations.size }.orEmpty(), minutes, registrations, machine, estimateState, position = true)
-            ?.let { com.abcccc.maimaiqueue.MenuNote(it) }
+            ?.let { notes.add(it) }
         // The earlier time when the pending online registrations ahead do not check in, for the
         // whole position: only when every registration of it would play earlier.
         if (QueueSnapshot.positionEstimateUnavailableText(minutes, registrations, machine, estimateState) == null) {
             val earlier = registrations.map { it.waitMinutesIfOnlineMissing }
             if (earlier.isNotEmpty() && earlier.none { it == null }) {
-                WaitEstimateCopy.onlineMissingWaitNote("这个位置", earlier.filterNotNull().minOrNull())?.let { com.abcccc.maimaiqueue.MenuNote(it) }
+                WaitEstimateCopy.onlineMissingWaitNote("这个位置", earlier.filterNotNull().minOrNull())?.let { notes.add(it) }
             }
         }
     }
-    if (registrations.isNotEmpty()) PositionRegistrationRows(machine, registrations, onRegistration)
-    // The scan of 在现场扫码后可以操作 (or its result) where the terminal has the position's own
-    // round buttons: a phone has none here (转至 and 固定组合 are each player's own).
+    MiuixText(
+        headline,
+        modifier = Modifier.padding(top = 8.dp),
+        style = if (registrations.isEmpty()) MiuixTheme.textStyles.body2 else MiuixTheme.textStyles.subtitle,
+        color = when {
+            overtime -> Destructive
+            registrations.isEmpty() -> SecondaryText
+            else -> PrimaryText
+        },
+    )
+    notes.forEachIndexed { index, note ->
+        MiuixText(
+            note,
+            modifier = Modifier.padding(top = 6.dp),
+            style = MiuixTheme.textStyles.footnote1,
+            color = if (overtime && machine.operational && index == 0) Destructive else SecondaryText,
+        )
+    }
+    if (registrations.isNotEmpty()) {
+        FormCard(Modifier.padding(top = 10.dp)) {
+            PositionRegistrationRows(machine, registrations, onRegistration)
+        }
+    }
     val actions = operations.actions
+    val gate = actions?.gate
     when {
-        result != null -> OnSiteConfirmNotice(result)
-        actions?.gate != null -> actions.gate?.let { gate -> OperationGate(gate.title, gate.text, if (gate.scan) operations.onScan else null) }
+        result != null -> FormCard {
+            BasicComponent(
+                title = result.title.ifBlank { null },
+                summary = result.detail,
+                titleColor = BasicComponentDefaults.titleColor(
+                    color = if (result.kind == BannerKind.FAILURE) Destructive else SystemBlue
+                ),
+            )
+        }
+        gate != null -> FormCard {
+            BasicComponent(
+                title = gate.title,
+                summary = gate.text,
+                endActions = {
+                    if (gate.scan) TextButton(
+                        text = "扫码",
+                        onClick = operations.onScan,
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                },
+            )
+        }
     }
     if (actions != null) PositionBand(view, machine, registrations, actions, operations)
     Spacer(Modifier.height(13.dp))
-    com.abcccc.maimaiqueue.CancelAction("取消", onClose)
 }
 
 /**
@@ -524,81 +548,27 @@ fun PositionDetailContent(
 @Composable
 private fun PositionRegistrationRows(machine: QueueMachine, registrations: List<QueueRegistration>, onRegistration: (QueueRegistration) -> Unit) {
     val order = com.abcccc.maimaiqueue.player.PlayerQueueActions.ownWaitingPositions(machine).flatMap { it.registrations }.map { it.registrationId }
-    val shape = RoundedCornerShape(com.abcccc.maimaiqueue.ControlRadius)
-    Column(Modifier.padding(top = 14.dp).fillMaxWidth().clip(shape).border(1.dp, Separator, shape)) {
-        registrations.forEachIndexed { rowIndex, registration ->
-            if (rowIndex > 0) androidx.compose.material3.HorizontalDivider(color = com.abcccc.maimaiqueue.DialogZoneLine, thickness = 1.dp)
-            val number = registration.registrationId?.let { id -> order.indexOf(id).takeIf { it >= 0 }?.plus(1) }
-            val absence = QueueSnapshot.absenceLabel(registration, includeSkippedTurns = false)
-            val (status, color, tint) = when {
-                registration.onlineRegistrationPendingCheckIn -> Triple(
-                    "待签到",
-                    com.abcccc.maimaiqueue.OnlineRegistrationStatusColor,
-                    com.abcccc.maimaiqueue.OnlineRegistrationStatusBackground
-                )
-                absence != null -> Triple(absence, com.abcccc.maimaiqueue.AbsenceStatusColor, null)
-                registration.noShowCount > 0 -> Triple(
-                    "未到场 ${registration.noShowCount} 次",
-                    com.abcccc.maimaiqueue.NoShowStatusColor,
-                    com.abcccc.maimaiqueue.NoShowStatusBackground
-                )
-                registrations.size == 1 -> Triple(QueueSnapshot.preferenceLabel(registration), SecondaryText, null)
-                else -> Triple("", SecondaryText, null)
-            }
-            Row(
-                Modifier.fillMaxWidth()
-                    .then(if (tint != null) Modifier.background(tint) else Modifier)
-                    .clickable { onRegistration(registration) }
-                    .heightIn(min = 48.dp)
-                    .padding(start = 14.dp, end = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (number != null) {
-                    Text(
-                        "顺序 $number",
-                        color = com.abcccc.maimaiqueue.TertiaryText,
-                        fontSize = com.abcccc.maimaiqueue.QueueTextSize.Caption,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.width(46.dp)
-                    )
-                }
-                Text(
-                    registration.displayId,
-                    color = PrimaryText,
-                    fontSize = com.abcccc.maimaiqueue.QueueTextSize.Control,
-                    lineHeight = 22.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (status.isNotEmpty()) {
-                    Text(
-                        status,
-                        color = color,
-                        fontSize = com.abcccc.maimaiqueue.QueueTextSize.Caption,
-                        fontWeight = if (color == SecondaryText) FontWeight.Normal else FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-                Icon(
-                    androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = com.abcccc.maimaiqueue.TertiaryText.copy(alpha = .6f),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+    registrations.forEach { registration ->
+        val number = registration.registrationId?.let { id -> order.indexOf(id).takeIf { it >= 0 }?.plus(1) }
+        val absence = QueueSnapshot.absenceLabel(registration, includeSkippedTurns = false)
+        val (status, color) = when {
+            registration.onlineRegistrationPendingCheckIn -> "待签到" to com.abcccc.maimaiqueue.OnlineRegistrationStatusColor
+            absence != null -> absence to com.abcccc.maimaiqueue.AbsenceStatusColor
+            registration.noShowCount > 0 -> "未到场 ${registration.noShowCount} 次" to com.abcccc.maimaiqueue.NoShowStatusColor
+            registrations.size == 1 -> QueueSnapshot.preferenceLabel(registration) to SecondaryText
+            else -> "" to SecondaryText
         }
+        ArrowPreference(
+            title = registration.displayId,
+            summary = number?.let { "顺序 $it" },
+            endActions = {
+                if (status.isNotEmpty()) MiuixText(status, color = color, style = MiuixTheme.textStyles.body2)
+            },
+            onClick = { onRegistration(registration) },
+        )
     }
 }
 
-/**
- * The grey band of the terminal's position menu, folded item by item: 游玩结束时 (结束本轮), 屏幕记录
- * 与现场不一致时 (撤回至等待顺序 or 推进至此位置), and 玩家不在现场时 (未到场, with 移除登记 in small red
- * text under it, the lesser choice: maintainer 2026-12-21), in the terminal's sentences. A grey
- * button under 在现场扫码后可以操作 opens the scan (1.4.1).
- */
 @Composable
 private fun PositionBand(
     view: QueueView,
@@ -652,10 +622,64 @@ private fun PositionBand(
         button("${who}未到场", OperationIcon.NO_SHOW, noShowEnabled, noShowReason, operations.onNoShow),
         textAction = button(remove.title, OperationIcon.REMOVE_REGISTRATION, remove.enabled, remove.reason, operations.onRemove)
     )
-    // Over the sheet's margins, as on the terminal: folded, the list keeps the margins; open, the
-    // band reaches the sheet's edges.
-    SheetFullWidth {
-        com.abcccc.maimaiqueue.MenuBand(listOfNotNull(roundCell, correctionCell, noShowCell).map { listOf(it) }, foldable = true)
+    var expanded by remember(machine.id, registrations.map { it.registrationId }) { mutableStateOf<String?>(null) }
+    FormCard {
+        listOfNotNull(roundCell, correctionCell, noShowCell).forEach { cell ->
+            val open = expanded == cell.title
+            BasicComponent(
+                title = cell.title,
+                startAction = { cell.icon?.let { Icon(it.imageVector, null, tint = PrimaryText, modifier = Modifier.size(22.dp)) } },
+                endActions = {
+                    Icon(
+                        if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (open) "收起" else "展开",
+                        tint = SecondaryText,
+                    )
+                },
+                onClick = { expanded = if (open) null else cell.title },
+            )
+            AnimatedVisibility(visible = open) {
+                PositionActionDetails(cell)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PositionActionDetails(cell: MenuBandCell) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+        MiuixText(cell.description, color = SecondaryText, style = MiuixTheme.textStyles.body2)
+        cell.button?.let { PositionActionButton(it, cell.description) }
+        cell.textAction?.let { PositionActionButton(it, cell.description, secondary = true) }
+    }
+}
+
+@Composable
+private fun PositionActionButton(action: BandButton, description: String, secondary: Boolean = false) {
+    val disabled = action.kind == BandButtonKind.DISABLED
+    val handler = if (disabled) action.onDisabledClick else action.onClick
+    val colors = when {
+        disabled -> ButtonDefaults.textButtonColors(
+            color = MiuixTheme.colorScheme.disabledSecondaryVariant,
+            textColor = MiuixTheme.colorScheme.disabledOnSecondaryVariant,
+        )
+        action.kind == BandButtonKind.PRIMARY -> ButtonDefaults.textButtonColorsPrimary()
+        else -> ButtonDefaults.textButtonColors(
+            color = if (secondary) Color.Transparent else MiuixTheme.colorScheme.secondaryVariant,
+            textColor = Destructive,
+        )
+    }
+    TextButton(
+        text = action.text,
+        onClick = handler ?: {},
+        enabled = handler != null,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        colors = colors,
+    )
+    if (disabled && handler == null) {
+        action.disabledReason?.takeUnless { it == description }?.let {
+            MiuixText(it, color = SecondaryText, style = MiuixTheme.textStyles.footnote1)
+        }
     }
 }
 
@@ -844,11 +868,11 @@ fun DetailSheetView(
                         id == view.resolution.location?.registration?.registrationId -> onOwn()
                         else -> onOpen(DetailSheet.Registration(id))
                     }
-                }, onClose = { onOpen(null) }, operations = positionOperations(machine, sheet.index), result = onSiteConfirmResult)
-            } ?: SheetTextButton("关闭") { onOpen(null) }
+                }, operations = positionOperations(machine, sheet.index), result = onSiteConfirmResult)
+            } ?: Unit
             is DetailSheet.Machine -> view.machines.firstOrNull { it.id == sheet.machineId }?.let { machine ->
-                MachineDetailContent(view, machine) { onOpen(null) }
-            } ?: SheetTextButton("关闭") { onOpen(null) }
+                MachineDetailContent(view, machine)
+            } ?: Unit
             is DetailSheet.Registration -> view.locations.firstOrNull { it.registration.registrationId == sheet.registrationId }?.let { location ->
                 // Its log is read when the sheet opens, for the rows; 返回 from the log keeps it.
                 LaunchedEffect(sheet.registrationId) {
@@ -863,7 +887,6 @@ fun DetailSheetView(
                         onOpen(DetailSheet.Log(sheet.registrationId, location.registration.displayId))
                         onLoadLog(sheet.registrationId, true)
                     },
-                    onClose = { onOpen(null) },
                     operations = registrationOperations(location),
                     result = onSiteConfirmResult,
                     logRows = rows
@@ -871,7 +894,6 @@ fun DetailSheetView(
             } ?: run {
                 // The registration has left the queue since the sheet opened.
                 SheetText("这份登记已不在队列中。")
-                SheetTextButton("关闭") { onOpen(null) }
             }
             is DetailSheet.Log -> RegistrationLogContent(
                 log,
@@ -880,7 +902,6 @@ fun DetailSheetView(
                 view.ownRegistrationIds,
                 onRetry = { onLoadLog(sheet.registrationId, true) },
                 onMore = { onLoadLog(sheet.registrationId, false) },
-                onBack = { onOpen(DetailSheet.Registration(sheet.registrationId)) }
             )
         }
     }

@@ -2,12 +2,9 @@ package com.abcccc.maimaiqueue.player.app.ui
 
 import com.abcccc.maimaiqueue.GenderMark
 import com.abcccc.maimaiqueue.phone.*
-import com.abcccc.maimaiqueue.phone.SheetActions
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,9 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,7 +39,6 @@ import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.strokeIcon
 import com.abcccc.maimaiqueue.SecondaryText
 import com.abcccc.maimaiqueue.Separator
-import com.abcccc.maimaiqueue.SoftBlue
 import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.TertiaryText
 import com.abcccc.maimaiqueue.TickIcon
@@ -348,7 +342,6 @@ fun ProfileSummaryCard(
     nickname: String,
     gender: String?,
     publicPlayerId: String?,
-    qqNumber: String?,
     /** The profile's own picture, where it is known (see [ownAvatarUrl]); else the letter circle. */
     avatarUrl: String? = null
 ) {
@@ -375,7 +368,7 @@ fun ProfileSummaryCard(
 
 @Composable
 private fun ProfileSummaryCard(profile: ScanProfile, avatarUrl: String?) =
-    ProfileSummaryCard(profile.profileId, profile.nickname, profile.gender, profile.publicPlayerId, profile.qqNumber, avatarUrl)
+    ProfileSummaryCard(profile.profileId, profile.nickname, profile.gender, profile.publicPlayerId, avatarUrl)
 
 /** The one read-only row of 排队机台 (J1): the machine's name, counts, 新登记预计等待. */
 @Composable
@@ -481,7 +474,7 @@ internal fun WaitingLayout(
     ) {
         Spacer(Modifier.height(220.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = SystemBlue, trackColor = SoftBlue, strokeWidth = 3.dp, modifier = Modifier.size(44.dp))
+            InfiniteProgressIndicator(color = SystemBlue, strokeWidth = 3.dp, size = 44.dp)
         }
         CentredTitle(title, top = 20.dp)
         if (text != null) CentredText(text, top = ResultTextTop, horizontal = 12.dp)
@@ -501,7 +494,7 @@ private fun JoinedPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJoi
         val tick = join.reminderTick
         if (tick != null) {
             RowGroup(top = 16.dp) {
-                TickRow(tick, "排队期间在这台手机上提醒", "通知栏常驻显示位置和预计时间，并按“排队通知”中的选择提醒。", named = true) {
+                TickRow(tick, "排队期间在这台手机上提醒", "通知栏常驻显示位置和预计时间，并按“排队通知”中的选择提醒。") {
                     join.reminderTick = !tick
                     join.reminderError = ""
                 }
@@ -585,7 +578,7 @@ private fun ResultMarkIcon(mark: ResultMark, top: Dp) {
 }
 
 @Composable
-private fun CentredTitle(text: String, top: Dp) {
+internal fun CentredTitle(text: String, top: Dp) {
     Text(
         text,
         color = PrimaryText,
@@ -598,7 +591,7 @@ private fun CentredTitle(text: String, top: Dp) {
 }
 
 @Composable
-private fun CentredText(text: String, top: Dp, horizontal: Dp = 0.dp) {
+internal fun CentredText(text: String, top: Dp, horizontal: Dp = 0.dp) {
     Text(
         text,
         color = SecondaryText,

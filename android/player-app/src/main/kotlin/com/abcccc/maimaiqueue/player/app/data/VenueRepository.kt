@@ -154,7 +154,13 @@ class VenueRepository(
                 revision = snapshotRevision(raw)
                 extras = PlayerQueueActions.collectRegistrationExtras(raw)
                 // A test's queue is not what a later start should begin with.
-                if (!read.fields.testData) runCatching { cacheFile.writeText(raw.toString()) }
+                if (!read.fields.testData) {
+                    try {
+                        cacheFile.writeText(raw.toString())
+                    } catch (_: java.io.IOException) {
+                        // The current snapshot is still usable if the cache cannot be written.
+                    }
+                }
                 read
             } catch (_: Exception) {
                 null

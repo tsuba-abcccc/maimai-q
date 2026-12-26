@@ -1,66 +1,30 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
 import com.abcccc.maimaiqueue.phone.*
-import com.abcccc.maimaiqueue.phone.SheetTopLine
-import com.abcccc.maimaiqueue.phone.SheetActions
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberModalBottomSheetState
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.SecureFlagPolicy
-import com.abcccc.maimaiqueue.AbsenceStatusBackground
-import com.abcccc.maimaiqueue.AbsenceStatusColor
-import com.abcccc.maimaiqueue.CardBackground
-import com.abcccc.maimaiqueue.NoShowStatusBackground
-import com.abcccc.maimaiqueue.NoShowStatusColor
-import com.abcccc.maimaiqueue.OperationDialogTitle
-import com.abcccc.maimaiqueue.OperationIcon
-import com.abcccc.maimaiqueue.PageBackground
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SecondaryText
-import com.abcccc.maimaiqueue.Separator
-import com.abcccc.maimaiqueue.SoftBlue
-import com.abcccc.maimaiqueue.SuccessBackground
-import com.abcccc.maimaiqueue.SuccessText
 import com.abcccc.maimaiqueue.SystemBlue
-import com.abcccc.maimaiqueue.TertiaryText
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.TestNotice
 
@@ -103,8 +67,7 @@ fun ExplanationSheet(explanation: Explanation, onClose: () -> Unit) {
                 }
             }
         }
-        SheetPrimary(com.abcccc.maimaiqueue.player.PairedQueueCopy.DETAILS_CLOSE, onClick = onClose, enabled = remaining == 0)
-        // As on the website: the button keeps its name and the seconds are written under it.
+        // Closing is the sheet's top-right X, enabled once the countdown is over.
         if (remaining > 0) PageNote(com.abcccc.maimaiqueue.player.PairedQueueCopy.detailsCountdown(remaining), centred = true, top = 8.dp)
     }
 }
@@ -116,7 +79,7 @@ fun ExplanationSheet(explanation: Explanation, onClose: () -> Unit) {
 @Composable
 fun WaitingContent(onBackground: () -> Unit, confirming: Boolean = false) {
     Box(Modifier.fillMaxWidth().padding(top = 22.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(color = SystemBlue, trackColor = SoftBlue, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))
+        InfiniteProgressIndicator(color = SystemBlue, strokeWidth = 3.dp, size = 34.dp)
     }
     PageNote(
         if (confirming) {
@@ -170,7 +133,6 @@ fun KeptBindingSheet(nickname: String, onScan: () -> Unit, onClose: () -> Unit) 
         Text(KEPT_BINDING_FOOT, color = com.abcccc.maimaiqueue.SecondaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 14.dp))
         Spacer(Modifier.height(14.dp))
         SheetPrimary("扫描二维码", onClick = onScan)
-        SheetTextButton("关闭", onClose)
     }
 }
 
@@ -185,7 +147,6 @@ fun ForgetKeptSheet(nickname: String, onForget: () -> Unit, onBack: () -> Unit) 
             onConfirm = onForget,
             onCancel = onBack,
             danger = true,
-            cancelText = "返回"
         )
     }
 }

@@ -2,7 +2,7 @@ package com.abcccc.maimaiqueue.player.app.update
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,7 +92,6 @@ object AppUpdater {
                 (known == null || found.versionCode > known.versionCode)
             ) {
                 update = found
-                status = "发现新版本 ${found.versionName}。"
             }
         }
     }
@@ -114,11 +113,13 @@ object AppUpdater {
             else -> "安装更新"
         }
 
-    /** What the page shows under the button. */
-    val shownStatus: String get() = progress?.let { "正在下载安装包，已完成 $it%。" } ?: status
+    fun dismissStatus(message: String) {
+        if (status == message) status = ""
+    }
 
     fun act(context: Context, api: PlayerApi) {
         if (origin == null || busy) return
+        status = ""
         val appContext = context.applicationContext
         val candidate = update
         val ready = apk
@@ -193,7 +194,7 @@ object AppUpdater {
             }
             require(hash.digest().joinToString("") { "%02x".format(it) } == update.sha256)
             val info = context.packageManager.getPackageArchiveInfo(temp.path, 0)
-            require(info?.packageName == context.packageName && info.longVersionCode == update.versionCode)
+            require(info != null && info.packageName == context.packageName && info.longVersionCode == update.versionCode)
             val apk = File(dir, "${update.sha256}.apk")
             check(temp.renameTo(apk))
             return apk
@@ -207,7 +208,7 @@ object AppUpdater {
             if (!context.packageManager.canRequestPackageInstalls()) {
                 status = "请在系统设置中允许安装应用。返回后点按“安装更新”。"
                 context.startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
                 )
             } else {
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", ready)

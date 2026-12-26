@@ -2,26 +2,22 @@ package com.abcccc.maimaiqueue.player.app.ui
 
 import com.abcccc.maimaiqueue.phone.*
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.abcccc.maimaiqueue.PrimaryText
-import com.abcccc.maimaiqueue.SecondaryText
-import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.ComponentVersion
 import com.abcccc.maimaiqueue.player.QueueSnapshot
@@ -30,18 +26,29 @@ import com.abcccc.maimaiqueue.player.VersionComponent
 import com.abcccc.maimaiqueue.player.app.BuildConfig
 import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-// 机厅与系统 (design Q6, mockup Q6): the current venue as the website's dialog lists it, the saved
-// venues (switching, adding), and 版本信息 with the website's labels and lines (QueueStatusPanel.vue,
-// clientVersionRows), plus the app's own version on the 移动端 row.
+// 机厅与系统 (design Q6, mockup Q6), drawn with Miuix's own sections and rows: the current venue
+// as the website's dialog lists it, the saved venues (switching, adding), and 版本信息 with the
+// website's labels and lines (QueueStatusPanel.vue, clientVersionRows), plus the app's own
+// version on the 移动端 row.
 
 /** What the page has read. */
 class VenueSystemState {
     var versions by mutableStateOf<ServerVersions?>(null)
     var loading by mutableStateOf(false)
     var error by mutableStateOf(false)
-    /** The version row opened to its lines. */
-    var expanded by mutableStateOf<String?>(null)
+    /** The version component whose lines are shown in the bottom sheet. */
+    var selectedVersion by mutableStateOf<String?>(null)
 }
 
 /** The website's VERSION_STATUS_LABELS. */
@@ -82,88 +89,158 @@ fun VenueSystemScreen(
     onAdd: () -> Unit,
     onRetry: () -> Unit
 ) {
-    FullPage(title = "机厅与系统", subtitle = "当前机厅、现场终端和版本信息", onBack = onBack) {
+    FullPage(title = "当前机厅", onBack = onBack) {
         val snapshot = data.snapshot
         val fields = snapshot?.fields
-        SectionLabel("当前机厅")
-        RowGroup {
-            KeyValueRow("机厅名称", fields?.venue?.name?.takeIf(String::isNotEmpty) ?: current?.name?.takeIf(String::isNotEmpty) ?: "尚未提供")
-            RowDivider()
-            KeyValueRow("机厅 ID", fields?.venue?.code?.takeIf(String::isNotEmpty) ?: "尚未分配")
-            RowDivider()
-            KeyValueRow("现场终端", data.terminalName ?: "尚未上报")
-            RowDivider()
+        FormTitle("当前机厅")
+        FormCard {
+            FormInfoRow("机厅名称", fields?.venue?.name?.takeIf(String::isNotEmpty) ?: current?.name?.takeIf(String::isNotEmpty) ?: "尚未提供")
+            FormInfoRow("机厅 ID", fields?.venue?.code?.takeIf(String::isNotEmpty) ?: "尚未分配")
+            FormInfoRow("现场终端", data.terminalName ?: "尚未上报")
             val pageState = snapshot?.let { QueueSnapshot.pageState(it, System.currentTimeMillis(), loading = false, loadError = data.loadError) }
-            KeyValueRow(
+            FormInfoRow(
                 "终端状态",
                 QueueSnapshot.terminalStatusLabel(snapshot != null, pageState?.snapshotStale == true, fields?.terminalReportsOffline == true)
             )
         }
-        SectionLabel("已保存的机厅")
-        RowGroup {
+        FormTitle("已保存的机厅")
+        FormCard {
             venues.forEach { venue ->
-                val here = venue.origin == current?.origin
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = !here) { onSwitch(venue) }.padding(start = 14.dp, end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                        Text(venue.name.ifEmpty { venue.origin.substringAfter("://") }, color = PrimaryText, fontSize = 15.sp)
-                        if (venue.name.isNotEmpty()) Text(venue.origin.substringAfter("://"), color = SecondaryText, fontSize = 12.sp, lineHeight = 16.sp)
-                    }
-                    if (here) Icon(com.abcccc.maimaiqueue.TickIcon, null, tint = SystemBlue, modifier = Modifier.size(20.dp)) else RowChevron(18.dp)
-                }
-                RowDivider()
+                SavedVenueRow(venue, here = venue.origin == current?.origin, onSwitch = onSwitch)
             }
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onAdd).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("添加机厅", color = SystemBlue, fontSize = 15.sp)
-            }
+            ArrowPreference(
+                title = "添加机厅",
+                titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.primary),
+                onClick = onAdd,
+            )
         }
-        SectionLabel("版本信息")
+        FormTitle("版本信息")
         val versions = state.versions
+        val components = versions?.components.orEmpty().filter { it.name.isNotEmpty() }
         when {
-            state.loading && versions == null -> PageNote("正在读取版本信息", centred = true)
+            state.loading && versions == null -> FormHelp("正在读取版本信息")
             versions == null -> {
-                PageNote("暂时无法读取版本信息，请稍后重试。", centred = true)
-                TextLink("重新读取", onClick = onRetry)
+                FormHelp("暂时无法读取版本信息，请稍后重试。")
+                TextButton(
+                    text = "重新读取",
+                    onClick = onRetry,
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    modifier = Modifier.padding(horizontal = 4.dp).padding(top = 4.dp),
+                )
             }
             else -> {
-                if (state.error) PageNote("更新失败，以下为上次读取的结果。")
-                RowGroup {
-                    versions.components.filter { it.name.isNotEmpty() }.forEachIndexed { index, component ->
-                        if (index > 0) RowDivider()
-                        val open = state.expanded == component.key
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { state.expanded = if (open) null else component.key }
-                                .padding(start = 14.dp, end = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                if (state.error) FormHelp("更新失败，以下为上次读取的结果。")
+                FormCard {
+                    components.forEach { component ->
+                        VersionComponentRow(
+                            component = component,
+                            onClick = { state.selectedVersion = component.key },
+                        )
+                    }
+                }
+            }
+        }
+        val selected = components.firstOrNull { it.key == state.selectedVersion }
+        var shown by remember { mutableStateOf<VersionComponent?>(null) }
+        LaunchedEffect(selected) { if (selected != null) shown = selected }
+        // While closing, the last opened component stays until the sheet has gone.
+        val sheetComponent = selected ?: shown
+        OverlayBottomSheet(
+            show = selected != null,
+            title = sheetComponent?.name ?: "版本信息",
+            onDismissRequest = { state.selectedVersion = null },
+        ) {
+            sheetComponent?.let { component ->
+                // Miuix's list in a bottom sheet: a SmallTitle and a Card of native rows, with the
+                // navigation bar's safe area kept clear below it.
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    item {
+                        SmallTitle(
+                            text = "版本信息",
+                            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        Card(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            insideMargin = PaddingValues(0.dp),
                         ) {
-                            Text(component.name, color = PrimaryText, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                            Text(versionSummary(component), color = SecondaryText, fontSize = 14.sp)
-                            Spacer(Modifier.size(4.dp))
-                            RowChevron(18.dp)
+                            versionLines(component).forEach { (label, value) -> FormInfoRow(label, value) }
                         }
-                        if (open) {
-                            // The website's lines; the 移动端 row also says which app is installed here.
-                            val lines = buildList {
-                                if (component.key == "mobile") add("这台手机" to "${BuildConfig.VERSION_NAME}（构建 ${BuildConfig.VERSION_CODE}）")
-                                if (component.available) {
-                                    val currentText = versionText(component.current)
-                                    add("当前版本" to (currentText ?: if (component.key == "terminal") "尚未上报" else "未知"))
-                                    val offered = if (component.key == "terminal") versionText(component.offered) else null
-                                    if (offered != null && offered != currentText) add("可安装版本" to offered)
-                                    versionText(component.published)?.let { add("项目最新版本" to it) }
-                                }
-                            }
-                            lines.forEach { (label, value) -> KeyValueRow(label, value) }
-                            component.notice?.let {
-                                Text(it, color = SecondaryText, fontSize = 11.sp, lineHeight = 16.5.sp, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
-                            }
+                        component.notice?.let { notice ->
+                            Text(
+                                notice,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                            )
                         }
                     }
                 }
             }
         }
-        Spacer(Modifier.size(12.dp))
     }
+}
+
+/** The website's lines of a version component; 移动端 also says which app is installed here. */
+private fun versionLines(component: VersionComponent): List<Pair<String, String>> = buildList {
+    if (component.key == "mobile") add("这台手机" to "${BuildConfig.VERSION_NAME}（构建 ${BuildConfig.VERSION_CODE}）")
+    if (component.available) {
+        val currentText = versionText(component.current)
+        add("当前版本" to (currentText ?: if (component.key == "terminal") "尚未上报" else "未知"))
+        val offered = if (component.key == "terminal") versionText(component.offered) else null
+        if (offered != null && offered != currentText) add("可安装版本" to offered)
+        versionText(component.published)?.let { add("项目最新版本" to it) }
+    }
+}
+
+/** A saved venue: the current one has a tick and cannot be clicked, the others switch to it. */
+@Composable
+private fun SavedVenueRow(venue: SavedVenue, here: Boolean, onSwitch: (SavedVenue) -> Unit) {
+    val host = venue.origin.substringAfter("://")
+    BasicComponent(
+        title = venue.name.ifEmpty { host },
+        summary = host.takeIf { venue.name.isNotEmpty() },
+        endActions = {
+            if (here) {
+                Icon(
+                    com.abcccc.maimaiqueue.TickIcon,
+                    contentDescription = "当前机厅",
+                    tint = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        },
+        onClick = if (here) null else ({ onSwitch(venue) }),
+    )
+}
+
+/** One part of 版本信息: its name, the version summary, and the arrow opening its bottom sheet. */
+@Composable
+private fun VersionComponentRow(component: VersionComponent, onClick: () -> Unit) {
+    BasicComponent(
+        title = component.name,
+        endActions = {
+            Text(
+                versionSummary(component),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            )
+            Icon(
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                modifier = Modifier.padding(start = 4.dp).size(20.dp),
+            )
+        },
+        onClick = onClick,
+    )
 }

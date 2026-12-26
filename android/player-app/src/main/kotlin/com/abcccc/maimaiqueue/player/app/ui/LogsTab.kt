@@ -1,24 +1,19 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
 import com.abcccc.maimaiqueue.phone.*
-import com.abcccc.maimaiqueue.phone.SheetTopLine
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,37 +21,38 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.abcccc.maimaiqueue.CardBackground
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SecondaryText
-import com.abcccc.maimaiqueue.Separator
-import com.abcccc.maimaiqueue.SoftBlue
-import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.OperationIcon
 import com.abcccc.maimaiqueue.AuditLogGroup
-import com.abcccc.maimaiqueue.LOG_FILTER_ALL
 import com.abcccc.maimaiqueue.LOG_SOURCE_FILTER_OPTIONS
 import com.abcccc.maimaiqueue.LogFilterOption
 import com.abcccc.maimaiqueue.logSourceMatches
-import com.abcccc.maimaiqueue.phone.LogFilterChip
 import com.abcccc.maimaiqueue.player.LogEvent
 import com.abcccc.maimaiqueue.player.LogLayout
 import com.abcccc.maimaiqueue.player.LogRow
 import com.abcccc.maimaiqueue.player.PlayerApi
 import com.abcccc.maimaiqueue.player.QueueMachine
 import com.abcccc.maimaiqueue.player.QueueSnapshot
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 // 操作日志 (design 2.6, mockup L1): the website's log, its two groups of filters and its sentences
-// (QueueStatusPanel.vue, the logs section). Read when the tab opens and on pull to refresh only, so
+// (QueueStatusPanel.vue, the logs section). Read when the tab opens or on explicit retry/pagination, so
 // that the list being read does not move. Since 1.4.0 the rows are the visual log's (P1), grouped by
 // day, and a row opens (P2, P3): docs/plans/log-visualisation-2026-12.md.
 
@@ -67,10 +63,11 @@ class LogsState {
     var loadingMore by mutableStateOf(false)
     var error by mutableStateOf(false)
     var queueId by mutableStateOf<String?>(null)
-    // 机台, 类别 and 来源 (docs/plans/log-categories-titles-2026-12.md 一, 1.4.0), as the website's.
-    var machineFilter by mutableStateOf(LOG_FILTER_ALL)
-    var groupFilter by mutableStateOf(LOG_FILTER_ALL)
-    var sourceFilter by mutableStateOf(LOG_FILTER_ALL)
+    // 机台, 类别 and 来源 (docs/plans/log-categories-titles-2026-12.md 一, 1.4.0), now multi-select:
+    // an empty set is 全部, otherwise any selected value matches.
+    var machineFilter by mutableStateOf<Set<String>>(emptySet())
+    var groupFilter by mutableStateOf<Set<String>>(emptySet())
+    var sourceFilter by mutableStateOf<Set<String>>(emptySet())
     /** The entry opened (P2), over the list. */
     var opened by mutableStateOf<OpenedLogEntry?>(null)
     private var api: PlayerApi? = null
@@ -105,20 +102,19 @@ class LogsState {
 
     /** 机台 lists only that machine's entries; those of the venue (no machine) are under 全部 alone. */
     fun filtered(machines: List<QueueMachine>): List<LogEvent> {
-        val byMachine = when (machineFilter) {
-            LOG_FILTER_ALL -> logs
-            else -> logs.filter { event ->
+        val byMachine = if (machineFilter.isEmpty()) logs else logs.filter { event ->
+            machineFilter.any { filter ->
                 if (event.machineStableId != null) {
-                    event.machineStableId == machineFilter
+                    event.machineStableId == filter
                 } else {
                     !event.machineId.isNullOrEmpty() &&
-                        event.machineId == machines.firstOrNull { (it.stableId ?: it.id) == machineFilter }?.id
+                        event.machineId == machines.firstOrNull { (it.stableId ?: it.id) == filter }?.id
                 }
             }
         }
         return byMachine.filter { event ->
-            (groupFilter == LOG_FILTER_ALL || event.operationGroup == groupFilter) &&
-                logSourceMatches(event.operationSource, sourceFilter)
+            (groupFilter.isEmpty() || event.operationGroup in groupFilter) &&
+                (sourceFilter.isEmpty() || sourceFilter.any { logSourceMatches(event.operationSource, it) })
         }
     }
 }
@@ -126,27 +122,24 @@ class LogsState {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun LogsTab(state: LogsState, machines: List<QueueMachine>, ownRegistrationIds: Set<String>, onRetry: () -> Unit, onMore: () -> Unit) {
-    TabPageHeader("操作日志", OperationIcon.LOG)
     TestNoticeBox()
-    Text(
-        "操作日志记录加入排队、转至其他机台和结束本轮等操作，不显示联系方式或玩家资料。",
-        color = SecondaryText,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
-        modifier = Modifier.padding(top = 4.dp)
+    TipCard(
+        "操作日志记录加入排队、转至其他机台和结束本轮等操作。",
+        Modifier.padding(horizontal = 4.dp).padding(top = 12.dp),
     )
     // A machine the venue no longer has takes its filter back to 全部 (not an empty list under a
     // choice that is no longer offered).
     val machineValues = machines.map { it.stableId ?: it.id }
     LaunchedEffect(machineValues) {
-        if (machineValues.isNotEmpty() && state.machineFilter != LOG_FILTER_ALL && state.machineFilter !in machineValues) {
-            state.machineFilter = LOG_FILTER_ALL
+        if (machineValues.isNotEmpty()) {
+            val kept = state.machineFilter.filter { it in machineValues }.toSet()
+            if (kept.size != state.machineFilter.size) state.machineFilter = kept
         }
     }
     // One row of three filters; a tap opens its choices, each with what it holds (U54, log categories 一).
     // A long choice (类别：延后游玩和未到场) moves the next filter to a second row.
     androidx.compose.foundation.layout.FlowRow(
-        Modifier.padding(top = 12.dp).fillMaxWidth(),
+        Modifier.padding(top = 12.dp).padding(horizontal = 4.dp).fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -182,10 +175,10 @@ fun LogsTab(state: LogsState, machines: List<QueueMachine>, ownRegistrationIds: 
         else -> {
             val now = remember(state.logs) { System.currentTimeMillis() }
             QueueSnapshot.groupLogRowsByDay(QueueSnapshot.nestLogEvents(shown), now).forEach { (day, rows) ->
-                LogDayHeading(day)
-                Column(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardBackground)) {
-                    rows.forEachIndexed { index, row ->
-                        LogListRow(logRowContent(row, machines, ownRegistrationIds), divider = index > 0) { state.open(row.event) }
+                FormTitle(day)
+                FormCard {
+                    rows.forEach { row ->
+                        MiuixLogListRow(logRowContent(row, machines, ownRegistrationIds)) { state.open(row.event) }
                     }
                 }
             }
@@ -197,7 +190,7 @@ fun LogsTab(state: LogsState, machines: List<QueueMachine>, ownRegistrationIds: 
     Spacer(Modifier.height(16.dp))
     state.opened?.let { entry ->
         AppSheet(onDismiss = { state.opened = null }) {
-            LogEntryContent(entry, machines, "关闭") { state.opened = null }
+            LogEntryContent(entry)
         }
     }
 }
@@ -321,40 +314,113 @@ internal fun LogLayout.diagram(): List<LogDiagramMachine> = machines.map { machi
     )
 }
 
+private val LOG_QUOTED_NAME = Regex("“([^”]+)”")
+
 /**
- * One entry (P2, P3): the title with its operation's icon, time, machine and source, the whole sentence,
- * then 这项操作刚完成时 (or, for an entry of an older terminal, why there is none) and [closeLabel].
+ * The operation's sentence, with each quoted player name drawn as the same tint badge as the
+ * name tiles outside (the quotes are replaced by the badge; the surrounding text is untouched).
  */
 @Composable
-fun LogEntryContent(entry: OpenedLogEntry, machines: List<QueueMachine>, closeLabel: String, onClose: () -> Unit) {
+private fun LogDetailSentence(event: LogEvent, modifier: Modifier = Modifier) {
+    val detail = event.detail
+    val matches = remember(detail) { LOG_QUOTED_NAME.findAll(detail).toList() }
+    if (matches.isEmpty()) {
+        Text(detail, style = MiuixTheme.textStyles.body1, color = PrimaryText, modifier = modifier.fillMaxWidth())
+        return
+    }
+    val kinds = remember(event.subjects) {
+        buildMap<String, LogTileKind> {
+            event.subjects.forEach { subject ->
+                val kind = LogTileKind.of(subject.outcome)
+                subject.names.forEach { name -> putIfAbsent(name, kind) }
+            }
+        }
+    }
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val badgeStyle = remember { TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = (17f / 0.86f).sp) }
+    val inlineContent = mutableMapOf<String, InlineTextContent>()
+    val sentence = buildAnnotatedString {
+        var cursor = 0
+        matches.forEachIndexed { index, match ->
+            if (match.range.first > cursor) append(detail.substring(cursor, match.range.first))
+            val name = match.groupValues[1]
+            val id = "log-name-$index"
+            appendInlineContent(id, alternateText = name)
+            val measured = textMeasurer.measure(AnnotatedString(name), style = badgeStyle, maxLines = 1, softWrap = false)
+            val hPad = with(density) { 8.dp.roundToPx() }
+            val vPad = with(density) { 5.dp.roundToPx() }
+            val sideGap = with(density) { 4.dp.roundToPx() }
+            val w = measured.size.width + hPad * 2 + sideGap * 2
+            val h = measured.size.height + vPad * 2
+            inlineContent[id] = InlineTextContent(
+                Placeholder(
+                    width = with(density) { w.toSp() },
+                    height = with(density) { h.toSp() },
+                    placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+                )
+            ) { _ ->
+                // A tall CJK line box sits its glyphs a little lower than the line's centre, so
+                // nudge the badge down to line its text up with the sentence's text mid-line.
+                Box(Modifier.offset(y = 4.dp).padding(horizontal = 4.dp)) {
+                    LogNameTile(LogTile(listOf(name), kinds[name] ?: LogTileKind.UNCHANGED))
+                }
+            }
+            cursor = match.range.last + 1
+        }
+        if (cursor < detail.length) append(detail.substring(cursor))
+    }
+    top.yukonga.miuix.kmp.basic.Text(
+        text = sentence,
+        modifier = modifier.fillMaxWidth(),
+        color = PrimaryText,
+        inlineContent = inlineContent,
+        style = MiuixTheme.textStyles.body1,
+    )
+}
+
+/**
+ * One entry (P2, P3): the title with its operation's icon, time, machine and source, the whole sentence,
+ * then 这项操作刚完成时 (or, for an entry of an older terminal, why there is none).
+ */
+@Composable
+fun LogEntryContent(entry: OpenedLogEntry) {
     val event = entry.event
     LaunchedEffect(entry) { entry.load() }
     val now = remember(entry) { System.currentTimeMillis() }
     SheetTitle(event.title, logEntryIcon(event))
     SheetTopLine()
-    LogEntryFacts(
-        QueueSnapshot.logEntryTimeText(event.occurredAt, now).ifEmpty { null },
-        if (event.machineId.isNullOrEmpty()) null else QueueSnapshot.logMachineLabel(machines, event),
-        QueueSnapshot.operationSourceLabel(event.operationSource),
-        modifier = Modifier.padding(top = 3.dp)
+    // 时间 · 来源： above the sentence. The machine is shown by the queue diagram below it, so it
+    // is not repeated here. Both lines share the same size; the facts stay grey as before.
+    val timeSource = listOfNotNull(
+        QueueSnapshot.logEntryTimeText(event.occurredAt, now).takeIf { it.isNotEmpty() },
+        QueueSnapshot.operationSourceLabel(event.operationSource).takeIf { it.isNotEmpty() },
     )
+    if (timeSource.isNotEmpty()) {
+        Text(
+            "${timeSource.joinToString(" · ")}：",
+            style = MiuixTheme.textStyles.body1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
     if (event.detail.isNotEmpty()) {
-        Text(event.detail, color = SecondaryText, fontSize = 14.sp, lineHeight = (18f / 0.86f).sp, modifier = Modifier.padding(top = 8.dp))
+        LogDetailSentence(event, Modifier.padding(top = 2.dp))
     }
     when (entry.kind) {
         "LAYOUT" -> {
             val layout = entry.layout
             when {
                 entry.loading -> {
-                    SectionLabel("这项操作刚完成时", top = 14.dp)
+                    LogSectionTitle("这项操作刚完成时")
                     LogDiagramMessage("正在读取")
                 }
                 entry.error -> {
-                    SectionLabel("这项操作刚完成时", top = 14.dp)
+                    LogSectionTitle("这项操作刚完成时")
                     LogDiagramMessage("暂时无法读取这项操作刚完成时的排队情况。请稍后重新打开这一项。")
                 }
                 layout != null -> {
-                    SectionLabel("这项操作刚完成时", top = 14.dp)
+                    LogSectionTitle("这项操作刚完成时")
                     layout.diagram().forEach { LogDiagramMachineView(it) }
                 }
             }
@@ -362,7 +428,18 @@ fun LogEntryContent(entry: OpenedLogEntry, machines: List<QueueMachine>, closeLa
         "OLD" -> LogOldEntryNote()
     }
     Spacer(Modifier.height(6.dp))
-    SheetTextButton(closeLabel, onClose)
+    // Closing/going back is the sheet's top-right X; no bottom button here.
+}
+
+/** The native section heading of a log's detail, flush with the content below it. */
+@Composable
+private fun LogSectionTitle(text: String) {
+    Text(
+        text,
+        style = MiuixTheme.textStyles.subtitle,
+        color = MiuixTheme.colorScheme.onBackgroundVariant,
+        modifier = Modifier.padding(top = 16.dp, bottom = 2.dp),
+    )
 }
 
 @Composable
@@ -372,4 +449,3 @@ private fun EmptyLog(title: String?, text: String) {
         Text(text, color = SecondaryText, fontSize = 11.sp, lineHeight = 16.5.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
     }
 }
-

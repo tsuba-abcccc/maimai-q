@@ -151,7 +151,7 @@ class ReminderService : Service() {
                     registrations = registrations,
                     events = status.events,
                     latestEventCursor = status.latestEventCursor,
-                    settings = profile!!.notifications,
+                    settings = profile.notifications,
                     nowMillis = System.currentTimeMillis(),
                     notices = status.notices,
                     noticesSupported = status.noticesSupported
@@ -169,7 +169,7 @@ class ReminderService : Service() {
                         terminalOnline = terminalOnline,
                         offlineSince = context?.terminalOfflineSince,
                         noticeApplies = context?.terminalOfflineNotice == true,
-                        wanted = profile!!.notifications.wants(NotificationKind.VENUE),
+                        wanted = profile.notifications.wants(NotificationKind.VENUE),
                         queueing = registrations.any { !it.onlineRegistrationPendingCheckIn },
                         // On the server's clock, as terminal_offline_since is; the phone's against older servers.
                         nowMillis = context?.serverTimeMillis ?: System.currentTimeMillis()

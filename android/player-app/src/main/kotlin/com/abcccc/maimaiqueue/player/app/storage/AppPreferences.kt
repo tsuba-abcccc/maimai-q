@@ -1,5 +1,6 @@
 package com.abcccc.maimaiqueue.player.app.storage
 
+import androidx.core.content.edit
 import android.content.Context
 import com.abcccc.maimaiqueue.player.ReminderMemory
 import org.json.JSONArray
@@ -46,32 +47,21 @@ class AppPreferences(context: Context) {
     @Synchronized
     fun saveVenue(venue: SavedVenue, makeCurrent: Boolean = true) {
         val venues = venues().filterNot { it.origin == venue.origin } + venue
-        prefs.edit()
-            .putString(VENUES, JSONArray(venues.map(SavedVenue::toJson)).toString())
-            .apply { if (makeCurrent) putString(CURRENT, venue.origin) }
-            .apply()
-    }
-
-    @Synchronized
-    fun removeVenue(origin: String) {
-        val venues = venues().filterNot { it.origin == origin }
-        prefs.edit()
-            .putString(VENUES, JSONArray(venues.map(SavedVenue::toJson)).toString())
-            .apply { if (prefs.getString(CURRENT, null) == origin) remove(CURRENT) }
-            .remove(memoryKey(origin))
-            .remove(statusVersionKey(origin))
-            .apply()
+        prefs.edit {
+            putString(VENUES, JSONArray(venues.map(SavedVenue::toJson)).toString())
+            if (makeCurrent) putString(CURRENT, venue.origin)
+        }
     }
 
     /** 排队期间在这台手机上提醒 (P5). On until the player switches it off. */
     var remindersEnabled: Boolean
         get() = prefs.getBoolean(REMINDERS, true)
-        set(value) = prefs.edit().putBoolean(REMINDERS, value).apply()
+        set(value) = prefs.edit { putBoolean(REMINDERS, value) }
 
     /** Whether the explanation of 允许 maimai Q 在后台运行 (N3) was shown once. */
     var backgroundExplanationShown: Boolean
         get() = prefs.getBoolean(BACKGROUND_EXPLAINED, false)
-        set(value) = prefs.edit().putBoolean(BACKGROUND_EXPLAINED, value).apply()
+        set(value) = prefs.edit { putBoolean(BACKGROUND_EXPLAINED, value) }
 
     /**
      * Whether the player was asked 排队期间在这台手机上提醒 once (design 3.5): by J3 after the first
@@ -79,7 +69,7 @@ class AppPreferences(context: Context) {
      */
     var reminderAsked: Boolean
         get() = prefs.getBoolean(JOIN_REMINDER_ASKED, false)
-        set(value) = prefs.edit().putBoolean(JOIN_REMINDER_ASKED, value).apply()
+        set(value) = prefs.edit { putBoolean(JOIN_REMINDER_ASKED, value) }
 
     /**
      * The highest build closed with 暂不更新 in 发现新版本 (P9, design 4.8), or 0: that build and
@@ -87,7 +77,7 @@ class AppPreferences(context: Context) {
      */
     var declinedUpdateVersionCode: Long
         get() = prefs.getLong(UPDATE_DECLINED, 0L)
-        set(value) = prefs.edit().putLong(UPDATE_DECLINED, value).apply()
+        set(value) = prefs.edit { putLong(UPDATE_DECLINED, value) }
 
     @Synchronized
     fun reminderMemory(origin: String): ReminderMemory =
@@ -95,16 +85,7 @@ class AppPreferences(context: Context) {
 
     @Synchronized
     fun saveReminderMemory(origin: String, memory: ReminderMemory) {
-        prefs.edit().putString(memoryKey(origin), memory.toJson().toString()).apply()
-    }
-
-    /** The version of the account's status last read (GET /api/player-account/status?since=). */
-    @Synchronized
-    fun statusVersion(origin: String): String? = prefs.getString(statusVersionKey(origin), null)
-
-    @Synchronized
-    fun saveStatusVersion(origin: String, version: String?) {
-        prefs.edit().putString(statusVersionKey(origin), version).apply()
+        prefs.edit { putString(memoryKey(origin), memory.toJson().toString()) }
     }
 
     /** The offline period of the terminal whose notification was shown (现场终端离线, 1.4.0); null for none. */
@@ -114,7 +95,7 @@ class AppPreferences(context: Context) {
 
     @Synchronized
     fun saveOfflineNoticeSince(origin: String, since: Long?) {
-        prefs.edit().apply { if (since == null) remove(offlineNoticeKey(origin)) else putLong(offlineNoticeKey(origin), since) }.apply()
+        prefs.edit { if (since == null) remove(offlineNoticeKey(origin)) else putLong(offlineNoticeKey(origin), since) }
     }
 
     /**
@@ -125,13 +106,12 @@ class AppPreferences(context: Context) {
     fun forgetOfflineNotices(): Boolean {
         val keys = prefs.all.keys.filter { it.startsWith(OFFLINE_NOTICE_PREFIX) }
         if (keys.isEmpty()) return false
-        prefs.edit().apply { keys.forEach { remove(it) } }.apply()
+        prefs.edit { keys.forEach { remove(it) } }
         return true
     }
 
     private fun offlineNoticeKey(origin: String) = "$OFFLINE_NOTICE_PREFIX$origin"
     private fun memoryKey(origin: String) = "reminder_memory:$origin"
-    private fun statusVersionKey(origin: String) = "status_version:$origin"
 
     private companion object {
         const val OFFLINE_NOTICE_PREFIX = "offline_notice_since:"

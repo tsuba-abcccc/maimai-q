@@ -55,7 +55,7 @@ internal fun registrationHead(view: QueueView, location: RegistrationLocation): 
             location.registrations,
             machine,
             location.estimateUncertain,
-            EstimateState(view.state?.snapshotStale == true, online)
+            EstimateState(view.state.snapshotStale, online)
         )
     }
     val counts = listOfNotNull(

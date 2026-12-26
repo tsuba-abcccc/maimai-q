@@ -1,5 +1,6 @@
 package com.abcccc.maimaiqueue.player.app.storage
 
+import androidx.core.content.edit
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -39,11 +40,11 @@ class SecureTokens(context: Context) {
     fun write(venueOrigin: String, token: String, expiresAtSeconds: Long?, kind: String = ACCOUNT) {
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
         val sealed = cipher.iv + cipher.doFinal(token.toByteArray(Charsets.UTF_8))
-        prefs.edit()
-            .putString(tokenKey(venueOrigin), Base64.encodeToString(sealed, Base64.NO_WRAP))
-            .putLong(expiryKey(venueOrigin), expiresAtSeconds ?: 0L)
-            .putString(kindKey(venueOrigin), kind)
-            .apply()
+        prefs.edit {
+            putString(tokenKey(venueOrigin), Base64.encodeToString(sealed, Base64.NO_WRAP))
+            putLong(expiryKey(venueOrigin), expiresAtSeconds ?: 0L)
+            putString(kindKey(venueOrigin), kind)
+        }
     }
 
     /** [ACCOUNT] or [MEMORY] while a token is saved for the venue, otherwise null. */
@@ -77,7 +78,7 @@ class SecureTokens(context: Context) {
 
     @Synchronized
     fun remove(venueOrigin: String) {
-        prefs.edit().remove(tokenKey(venueOrigin)).remove(expiryKey(venueOrigin)).remove(kindKey(venueOrigin)).apply()
+        prefs.edit { remove(tokenKey(venueOrigin)).remove(expiryKey(venueOrigin)).remove(kindKey(venueOrigin)) }
     }
 
     private fun tokenKey(origin: String) = "token:$origin"

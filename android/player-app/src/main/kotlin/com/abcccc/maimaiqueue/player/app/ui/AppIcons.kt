@@ -7,7 +7,6 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 import com.abcccc.maimaiqueue.OperationIconPath
 import com.abcccc.maimaiqueue.circlePath
-import com.abcccc.maimaiqueue.roundedRectPath
 import com.abcccc.maimaiqueue.strokeIcon
 
 /**
