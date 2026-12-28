@@ -7,7 +7,8 @@
 #                          [--previous-manifest <url>] [--skip-tests]
 #        Checks, tests, builds, signs (apksigner asks for the keystore password once per APK;
 #        nothing is read or stored by this script), and writes output/release-1.0.2/.
-#   bash deploy/release.sh publish 1.0.2   Tag, push and create the GitHub Release (asks first).
+#   bash deploy/release.sh publish 1.0.2   Publish on GitHub and update the project site (asks first).
+#   bash deploy/release.sh sync-site 1.0.2 Retry just the project site for the latest release.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -139,6 +140,10 @@ build)
   echo "发布到 GitHub：bash deploy/release.sh publish $version"
   ;;
 
+sync-site)
+  python3 deploy/project_site.py sync "$version"
+  ;;
+
 publish)
   [ -f "$out/release.json" ] || { echo "停止：$out 里没有发布结果，请先运行 build。" >&2; exit 1; }
   require_clean
@@ -148,6 +153,7 @@ publish)
     echo "停止：标签 v$version 已存在。" >&2; exit 1
   fi
   command -v gh >/dev/null || { echo "需要 GitHub CLI（gh）并已登录。" >&2; exit 1; }
+  python3 deploy/project_site.py check "$version"
   branch="$(git rev-parse --abbrev-ref HEAD)"
   notes="$(mktemp)"; trap 'rm -f "$notes"' EXIT
   $tool notes "$version" > "$notes"
@@ -158,12 +164,17 @@ publish)
   echo "  3. 创建 GitHub Release “maimai Q ${version}”，附件："
   for asset in "${assets[@]}"; do echo "       $(basename "$asset")"; done
   echo "     说明取自 docs/update.md 的 $version 一节。"
+  echo "  4. 从发布标签构建并同步 https://maimaiq.abcccc.top/，保留上一版网站。"
   read -r -p "确认请输入 yes：" answer
   [ "$answer" = "yes" ] || { echo "未发布。"; exit 1; }
   git tag -a "v$version" -m "maimai Q $version"
   git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "$branch" "v$version"
   gh release create "v$version" "${assets[@]}" --title "maimai Q $version" --notes-file "$notes" --verify-tag
-  echo "已发布。各机厅的服务端会在下一次查询（默认 6 小时内）看到这个版本。"
+  if ! python3 deploy/project_site.py sync "$version"; then
+    echo "GitHub 已发布，项目网站同步或验证失败。请单独重试 bash deploy/release.sh sync-site $version" >&2
+    exit 1
+  fi
+  echo "GitHub 和项目网站已发布。各机厅的服务端会在下一次查询（默认 6 小时内）看到这个版本。"
   ;;
 
 *)
