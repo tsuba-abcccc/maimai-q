@@ -28,11 +28,11 @@ internal fun BarButton(
     danger: Boolean = false,
     icon: OperationIcon? = null,
 ) {
-    val accent = if (danger) DestructiveFill else SystemBlue
+    val accent = if (danger) DestructiveFill else ActionColor
     val ink =
         when {
             !enabled -> DisabledText
-            secondary -> if (danger) Destructive else SystemBlue
+            secondary -> if (danger) Destructive else ActionColor
             danger -> playerColors.onError
             else -> playerColors.onPrimary
         }

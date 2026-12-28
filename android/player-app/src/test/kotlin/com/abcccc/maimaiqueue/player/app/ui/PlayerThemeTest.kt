@@ -5,6 +5,16 @@ import org.junit.Test
 
 class PlayerThemeTest {
     @Test
+    fun themeColorsPersistByNameAndUnknownValuesKeepDefaultAppearance() {
+        assertEquals(ThemeColor.DEFAULT, ThemeColor.restore(null))
+        assertEquals(ThemeColor.DEFAULT, ThemeColor.restore("unknown"))
+        ThemeColor.entries.forEach { color ->
+            assertEquals(color, ThemeColor.restore(color.name))
+            assertEquals(color == ThemeColor.DEFAULT || color == ThemeColor.MONET, color.seed == null)
+        }
+    }
+
+    @Test
     fun visualEffectsHaveExplicitPrerequisites() {
         assertFalse(Effect.GLASS.available(34, emptySet()))
         assertFalse(Effect.PROGRESSIVE.available(34, setOf(Effect.FLOATING)))

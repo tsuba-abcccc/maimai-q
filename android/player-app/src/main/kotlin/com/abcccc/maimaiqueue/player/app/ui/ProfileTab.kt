@@ -24,7 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
+import com.abcccc.maimaiqueue.playerColors
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,7 +32,7 @@ import com.abcccc.maimaiqueue.CardBackground
 import com.abcccc.maimaiqueue.Destructive
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SecondaryText
-import com.abcccc.maimaiqueue.SystemBlue
+import com.abcccc.maimaiqueue.ActionColor
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.NotificationKind
 import com.abcccc.maimaiqueue.player.NotificationSettings
@@ -214,14 +214,14 @@ private fun ProfileHeaderCard(
                     Box(
                         Modifier.align(Alignment.BottomEnd).size(26.dp)
                             .drawBehind { drawCircle(gapColor, radius = size.minDimension / 2 + 3.dp.toPx()) }
-                            .clip(CircleShape).background(SystemBlue)
+                            .clip(CircleShape).background(ActionColor)
                             .clickable(onClickLabel = "修改头像", onClick = onEditAvatar),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             Icons.Rounded.Edit,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = playerColors.onPrimary,
                             modifier = Modifier.size(14.dp),
                         )
                     }

@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SecondaryText
 import com.abcccc.maimaiqueue.Text
-import com.abcccc.maimaiqueue.SystemBlue
+import com.abcccc.maimaiqueue.ActionColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 // 第一次使用 (design 2.1, mockup S1–S3-c), with the website's sentences for signing in
@@ -152,7 +152,7 @@ fun LoginScreen(state: AppState, onBack: () -> Unit, onScan: () -> Unit) {
                     Text(
                         "忘记密码？",
                         style = playerTextStyles.body2,
-                        color = SystemBlue,
+                        color = ActionColor,
                         // On the heading's line and ending on the text line; what is pressed reaches further by itself.
                         modifier = Modifier.align(Alignment.BottomEnd).padding(end = TitleInset, bottom = 8.dp).clickable {
                             login.forgotPasswordVisible = !login.forgotPasswordVisible
@@ -283,7 +283,7 @@ private fun LoginAccountRow(qq: String, onChange: (() -> Unit)?) {
                 Text(
                     "更换 QQ 号",
                     style = playerTextStyles.body1,
-                    color = SystemBlue,
+                    color = ActionColor,
                     // The words end on the text line; the pressed area reaches further.
                     modifier = Modifier.padding(start = 4.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onChange).padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
                 )

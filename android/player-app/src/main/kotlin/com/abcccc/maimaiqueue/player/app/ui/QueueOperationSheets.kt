@@ -18,6 +18,7 @@ import com.abcccc.maimaiqueue.ResultPositionCard
 import com.abcccc.maimaiqueue.ResultRow
 import androidx.compose.runtime.remember
 import com.abcccc.maimaiqueue.SystemBlue
+import com.abcccc.maimaiqueue.ActionColor
 import com.abcccc.maimaiqueue.player.PlayerApi
 import com.abcccc.maimaiqueue.player.PlayerQueueActionSender
 import com.abcccc.maimaiqueue.player.PlayerQueueActions
@@ -349,7 +350,7 @@ class QueueOperations(
 /** 结束本轮 or 进入游玩位置 on a machine's heading: the soft button of a card; grey, it still says why when pressed. */
 @Composable
 fun MachineRoundButtonView(round: MachineRound, modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier) {
-    SoftButton(round.title, round.icon, if (round.enabled) SystemBlue else com.abcccc.maimaiqueue.DisabledText, modifier, onClick = round.onClick)
+    SoftButton(round.title, round.icon, if (round.enabled) ActionColor else com.abcccc.maimaiqueue.DisabledText, modifier, onClick = round.onClick)
 }
 
 /**

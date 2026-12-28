@@ -45,7 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.abcccc.maimaiqueue.Destructive
 import com.abcccc.maimaiqueue.SecondaryText
 import com.abcccc.maimaiqueue.Text
-import com.abcccc.maimaiqueue.SystemBlue
+import com.abcccc.maimaiqueue.ActionColor
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -134,7 +134,7 @@ internal fun StateCard(text: String, note: String? = null, failed: Boolean = fal
             CardText(text, if (failed) Destructive else SecondaryText)
             if (!note.isNullOrEmpty()) CardText(note)
         }
-        if (onRetry != null) ListRow(title = "重新读取", titleColor = SystemBlue, onClick = onRetry)
+        if (onRetry != null) ListRow(title = "重新读取", titleColor = ActionColor, onClick = onRetry)
     }
 }
 
@@ -298,7 +298,7 @@ internal fun FormSwitchRow(
 /** A row with its value at the end and the ›, opening another page or sheet. */
 @Composable
 internal fun FormValueRow(title: String, value: String, notice: Boolean = false, onClick: () -> Unit) {
-    ListRow(title = title, value = value, valueColor = if (notice) SystemBlue else SecondaryText, arrow = true, onClick = onClick)
+    ListRow(title = title, value = value, valueColor = if (notice) ActionColor else SecondaryText, arrow = true, onClick = onClick)
 }
 
 /** A row with its value at the end and no ›, for what cannot be opened. */

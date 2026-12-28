@@ -24718,7 +24718,7 @@ private fun VersionHistoryDialog(onDismiss: () -> Unit) {
     // what changes use on site. Every release adds its entry here (docs/deploy.md, 二).
     val releases = listOfNotNull(
         Triple("1.7.1", "移动端兼容性与返回操作",
-            "修复部分手机输入机厅地址后闪退的问题。首页增加“排队状态”图标和标题。从扫码页返回原页面，底部面板不再重复打开。登记菜单中不相邻的日志用虚线分隔。"),
+            "修复部分手机输入机厅地址后闪退的问题。首页增加“排队状态”图标和标题。实验性功能新增主题色和 Monet 取色。从扫码页返回原页面，底部面板不再重复打开。登记菜单中不相邻的日志用虚线分隔。"),
         if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.7.0", "移动端界面重构与排队提醒",
             "移动端界面改用 Miuix 重新设计。开启网页端推送后，“即将轮到”和签到时限提醒也会推送到网页端。")
         else Triple("1.7.0", "移动端界面重构",

@@ -28,8 +28,15 @@ val TertiaryText
  */
 val DisabledText
     get() = lerp(CardBackground, PrimaryText, .42f)
+// Keep the original day/night blue for registrations, playing positions and other status marks.
+private val dayBlue = lightColorScheme().primary
+private val nightBlue = darkColorScheme().primary
 val SystemBlue
+    get() = if (night) nightBlue else dayBlue
+internal val ActionColor
     get() = playerColors.primary
+internal val SoftAction
+    get() = tone(ActionColor)
 
 private fun tone(c: Color, strength: Float = .13f) = lerp(CardBackground, c, strength)
 
@@ -101,9 +108,9 @@ val JoinCardBackground
 val JoinCardOutlineColor
     get() = tone(SystemBlue, .48f)
 val SelectedRowBackground
-    get() = tone(SystemBlue, .1f)
+    get() = tone(ActionColor, .1f)
 val SelectedRowDivider
-    get() = tone(SystemBlue, .24f)
+    get() = tone(ActionColor, .24f)
 val PlaceholderText
     get() = DisabledText
 val FaintMarkColor

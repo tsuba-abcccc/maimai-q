@@ -18,8 +18,8 @@ import com.abcccc.maimaiqueue.LOG_FILTER_ALL
 import com.abcccc.maimaiqueue.LogFilterOption
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.FaintMarkColor
-import com.abcccc.maimaiqueue.SoftBlue
-import com.abcccc.maimaiqueue.SystemBlue
+import com.abcccc.maimaiqueue.SoftAction
+import com.abcccc.maimaiqueue.ActionColor
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 
@@ -48,7 +48,7 @@ fun LogFilterChip(
     }
     // The small button of the app (corner 12, as 加入排队 in the venue card): white while it
     // shows everything, the soft blue ground and blue words once it filters.
-    val ink = if (filtering) SystemBlue else PrimaryText
+    val ink = if (filtering) ActionColor else PrimaryText
     Button(
         onClick = { open = true },
         modifier = Modifier.height(40.dp),
@@ -56,7 +56,7 @@ fun LogFilterChip(
         minWidth = 0.dp,
         minHeight = 40.dp,
         insideMargin = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-        colors = ButtonDefaults.buttonColors(color = if (filtering) SoftBlue else CardBackground, contentColor = ink),
+        colors = ButtonDefaults.buttonColors(color = if (filtering) SoftAction else CardBackground, contentColor = ink),
     ) {
         Text(
             "$name：$valueLabel",
@@ -66,7 +66,7 @@ fun LogFilterChip(
             maxLines = 1
         )
         Spacer(Modifier.width(6.dp))
-        Chevron(tint = if (filtering) SystemBlue else FaintMarkColor)
+        Chevron(tint = if (filtering) ActionColor else FaintMarkColor)
     }
     if (open) {
         AppSheet(onDismiss = { open = false }) {

@@ -28,7 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import com.abcccc.maimaiqueue.SoftBlue
+import com.abcccc.maimaiqueue.SoftAction
+import com.abcccc.maimaiqueue.ActionColor
 import com.abcccc.maimaiqueue.MenuAction
 import androidx.compose.foundation.shape.RoundedCornerShape
 import top.yukonga.miuix.kmp.basic.Icon
@@ -289,7 +290,7 @@ private fun VenueName(name: String) {
 
 @Composable
 private fun JoinButton(enabled: Boolean, modifier: Modifier, minHeight: Dp = 40.dp, onClick: () -> Unit) {
-    SoftButton("加入排队", OperationIcon.JOIN_QUEUE, if (enabled) SystemBlue else com.abcccc.maimaiqueue.DisabledText, modifier, minHeight, onClick = onClick)
+    SoftButton("加入排队", OperationIcon.JOIN_QUEUE, if (enabled) ActionColor else com.abcccc.maimaiqueue.DisabledText, modifier, minHeight, onClick = onClick)
 }
 
 /**
@@ -313,7 +314,7 @@ internal fun SoftButton(
                 ground ?: when (color) {
                     com.abcccc.maimaiqueue.DisabledText -> DisabledBackground
                     Destructive -> com.abcccc.maimaiqueue.SoftRed
-                    else -> SoftBlue
+                    else -> SoftAction
                 }
             )
             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
@@ -462,7 +463,7 @@ internal fun PendingCheckInCard(
         Text(facts.notice, color = PrimaryText, style = playerTextStyles.body1, modifier = Modifier.padding(horizontal = 16.dp))
         // A link of little weight: blue words, pressed over 48.
         Text(
-            "签到规则", color = SystemBlue, style = playerTextStyles.body1, fontWeight = FontWeight.Medium,
+            "签到规则", color = ActionColor, style = playerTextStyles.body1, fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(8.dp))
                 .clickable(role = androidx.compose.ui.semantics.Role.Button) { showRules.value = true }
                 .padding(horizontal = 8.dp, vertical = 12.dp),
@@ -769,12 +770,12 @@ private fun ActionCircle(action: MenuAction, showLabel: Boolean, modifier: Modif
     val ink = when {
         !action.enabled -> com.abcccc.maimaiqueue.DisabledText
         action.destructive -> Destructive
-        else -> SystemBlue
+        else -> ActionColor
     }
     val background = when {
         !action.enabled -> DisabledBackground
         action.destructive -> com.abcccc.maimaiqueue.SoftRed
-        else -> SoftBlue
+        else -> SoftAction
     }
     val context = LocalContext.current
     // An unavailable action still explains why when tapped.
@@ -808,7 +809,7 @@ internal fun SingleQueueAction(action: MenuAction, modifier: Modifier = Modifier
     val color = when {
         !action.enabled -> com.abcccc.maimaiqueue.DisabledText
         action.destructive -> Destructive
-        else -> SystemBlue
+        else -> ActionColor
     }
     QueueQuietButton(action.title, requireNotNull(action.icon), color, modifier, onClick = action.onClick)
 }

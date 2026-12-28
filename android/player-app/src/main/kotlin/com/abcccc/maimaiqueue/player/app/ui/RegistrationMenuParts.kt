@@ -1,6 +1,7 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
 import com.abcccc.maimaiqueue.SystemBlue
+import com.abcccc.maimaiqueue.ActionColor
 import androidx.compose.foundation.clickable
 import com.abcccc.maimaiqueue.overSideMargins
 import androidx.compose.ui.geometry.Offset
@@ -291,7 +292,7 @@ internal fun OnSiteGateCard(
     FormCard {
         ListRow(title = title, summary = text, titleColor = color, divider = false)
         if (result == null && gate?.scan == true) {
-            QueueQuietButton("扫码", OperationIcon.SCAN, SystemBlue, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), onClick = onScan)
+            QueueQuietButton("扫码", OperationIcon.SCAN, ActionColor, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), onClick = onScan)
         }
     }
 }

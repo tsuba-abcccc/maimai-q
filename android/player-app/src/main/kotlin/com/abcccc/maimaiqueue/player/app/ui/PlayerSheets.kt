@@ -160,7 +160,7 @@ internal fun SheetButton(
     onClick: () -> Unit,
 ) {
     val fill = when (kind) {
-        SheetButtonKind.PRIMARY -> SystemBlue
+        SheetButtonKind.PRIMARY -> ActionColor
         SheetButtonKind.DANGER -> DestructiveFill
         SheetButtonKind.SECONDARY -> CardBackground
         SheetButtonKind.QUIET -> PreviewBackground
@@ -169,7 +169,7 @@ internal fun SheetButton(
     val ink = when (kind) {
         SheetButtonKind.PRIMARY -> playerColors.onPrimary
         SheetButtonKind.DANGER -> playerColors.onError
-        SheetButtonKind.SECONDARY, SheetButtonKind.QUIET -> SystemBlue
+        SheetButtonKind.SECONDARY, SheetButtonKind.QUIET -> ActionColor
         SheetButtonKind.DISABLED -> DisabledText
     }
     Button(
@@ -285,14 +285,14 @@ fun RadioRow(
         summaryColor = descriptionColor,
         greyed = !enabled,
         divider = !continuesBelow,
-        startAction = icon?.let { { RowOperationIcon(it, if (!enabled) DisabledText else if (selected) SystemBlue else PrimaryText) } },
+        startAction = icon?.let { { RowOperationIcon(it, if (!enabled) DisabledText else if (selected) ActionColor else PrimaryText) } },
         trailing = when {
             wait != null -> ({ WaitEstimate(wait) })
             else -> trailing
         },
         // What qualifies the name stands right after it: 推荐, or the sign of a gender.
         afterTitle = when {
-            badge != null -> ({ Text(badge, color = SystemBlue, style = playerTextStyles.body2, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 8.dp).alignByBaseline()) })
+            badge != null -> ({ Text(badge, color = ActionColor, style = playerTextStyles.body2, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 8.dp).alignByBaseline()) })
             else -> afterTitle
         },
         // A choice that cannot be taken is grey; pressed, it says why, unless the reason stands under it.
@@ -415,7 +415,7 @@ internal fun PersistentResult(
             // A sign that can be pressed is not drawn in the colour of the words beside it.
             endActions = if (running) null else ({
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = SystemBlue)
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = ActionColor)
                 }
             }),
         )

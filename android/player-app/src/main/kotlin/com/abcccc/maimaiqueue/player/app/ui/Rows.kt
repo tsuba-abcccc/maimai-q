@@ -50,7 +50,7 @@ import com.abcccc.maimaiqueue.strokeIcon
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SecondaryText
 import com.abcccc.maimaiqueue.Separator
-import com.abcccc.maimaiqueue.SystemBlue
+import com.abcccc.maimaiqueue.ActionColor
 import com.abcccc.maimaiqueue.playerColors
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.TickIcon
@@ -122,7 +122,7 @@ private val ChevronIcon by lazy { strokeIcon("Chevron", OperationIconPath("M9.3 
 
 /** The one tick of a chosen row, at the row's end. A row that is not chosen has no mark. */
 @Composable
-internal fun RowTick(modifier: Modifier = Modifier, tint: Color = SystemBlue) {
+internal fun RowTick(modifier: Modifier = Modifier, tint: Color = ActionColor) {
     // The tick is drawn from 4.5 to 19.5 of its 24 box: cut to the drawing as [Chevron] is.
     Box(modifier.size(width = 13.dp, height = 20.dp), contentAlignment = Alignment.Center) {
         Icon(TickIcon, contentDescription = null, tint = tint, modifier = Modifier.requiredSize(20.dp))
@@ -338,7 +338,7 @@ internal fun ChoiceRow(
                         title, style = playerTextStyles.headline1,
                         color = when {
                             greyed -> DisabledText
-                            selected -> SystemBlue
+                            selected -> ActionColor
                             else -> PrimaryText
                         },
                         modifier = Modifier.alignByBaseline().weight(1f, fill = false),
@@ -357,7 +357,7 @@ internal fun ChoiceRow(
             // of the rows stand under each other.
             if (selected || trailing != null) {
                 Box(Modifier.padding(start = 12.dp).size(width = 13.dp, height = titleLine), contentAlignment = Alignment.Center) {
-                    if (selected) RowTick(tint = if (greyed) DisabledText else SystemBlue)
+                    if (selected) RowTick(tint = if (greyed) DisabledText else ActionColor)
                 }
             }
         }
@@ -382,7 +382,7 @@ internal fun lineHeightDp(style: androidx.compose.ui.text.TextStyle): Dp = with(
 internal fun CheckCircle(checked: Boolean, enabled: Boolean = true) {
     val fill = when {
         !checked -> Color.Transparent
-        enabled -> SystemBlue
+        enabled -> ActionColor
         else -> FaintMarkColor
     }
     Box(
@@ -436,8 +436,8 @@ internal fun CheckRow(
                     Modifier.requiredSize(48.dp).clip(CircleShape).clickable(onClickLabel = "查看说明", role = Role.Button, onClick = onHelp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(Modifier.size(22.dp).border(1.5.dp, SystemBlue, CircleShape), contentAlignment = Alignment.Center) {
-                        Text("?", color = SystemBlue, style = playerTextStyles.body2, fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.size(22.dp).border(1.5.dp, ActionColor, CircleShape), contentAlignment = Alignment.Center) {
+                        Text("?", color = ActionColor, style = playerTextStyles.body2, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

@@ -94,7 +94,7 @@ fun AppTabBar(selected: AppTab, checkIn: Boolean = false, onSelect: (AppTab) -> 
             ) {
                 BarPages.forEach { tab ->
                     val on = tab == selected
-                    val ink = if (on) SystemBlue else SecondaryText
+                    val ink = if (on) ActionColor else SecondaryText
                     Column(
                         Modifier.weight(1f).fillMaxHeight()
                             .selectable(on, role = Role.Tab, onClick = { onSelect(tab) }),
@@ -113,7 +113,7 @@ fun AppTabBar(selected: AppTab, checkIn: Boolean = false, onSelect: (AppTab) -> 
             val ink = playerColors.onPrimary
             val scanModifier = Modifier.height(height)
                 .shadow(8.dp, shape, clip = false, ambientColor = blockShadow, spotColor = blockShadow)
-                .clip(shape).background(SystemBlue)
+                .clip(shape).background(ActionColor)
                 .clickable(role = Role.Button, onClick = { onSelect(AppTab.SCAN) })
             if (stacked) {
                 Column(

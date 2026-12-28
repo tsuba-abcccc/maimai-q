@@ -310,7 +310,6 @@ internal fun PlayerTabContent(
                     AppTab.QUEUE -> OperationIcon.QUEUE_STATUS
                     AppTab.LOGS -> OperationIcon.LOG
                     AppTab.PROFILE -> OperationIcon.PLAYER_PROFILE
-                    else -> null
                 },
                 onAtTop = onLogsAtTop.takeIf { page == AppTab.LOGS },
             ) {
