@@ -3672,6 +3672,128 @@ class QueueStatusApiTest(unittest.TestCase):
             {"claimed_instance", "result_registration_id"} <= command_columns
         )
 
+    def test_migrates_a_single_venue_database_to_multi_venue(self):
+        legacy_path = str(Path(self.temporary_directory.name) / "legacy-single-venue.db")
+        connection = sqlite3.connect(legacy_path)
+        try:
+            connection.executescript(
+                """
+                CREATE TABLE venue (
+                    venue_id TEXT PRIMARY KEY,
+                    venue_code TEXT NOT NULL UNIQUE,
+                    profile_scope_id TEXT NOT NULL UNIQUE,
+                    display_name TEXT,
+                    business_hours_json TEXT,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                CREATE TABLE queue_snapshot (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    queue_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    payload TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    received_at INTEGER NOT NULL
+                );
+                CREATE TABLE terminal_status (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    device_id TEXT NOT NULL,
+                    last_contact_at INTEGER NOT NULL,
+                    last_successful_sync_at INTEGER,
+                    status_json TEXT,
+                    status_received_at INTEGER
+                );
+                CREATE TABLE player_queue_action_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    validity TEXT NOT NULL DEFAULT 'HOURS_2',
+                    revision INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER
+                );
+                CREATE TABLE player_profile (
+                    device_id TEXT NOT NULL,
+                    profile_id TEXT NOT NULL,
+                    nickname TEXT NOT NULL,
+                    gender TEXT NOT NULL,
+                    default_preference TEXT NOT NULL,
+                    qq_number TEXT,
+                    usage_count INTEGER NOT NULL,
+                    last_used_at INTEGER,
+                    recent_usage_at TEXT NOT NULL DEFAULT '[]',
+                    created_at INTEGER NOT NULL,
+                    profile_updated_at INTEGER NOT NULL,
+                    received_at INTEGER NOT NULL,
+                    PRIMARY KEY(device_id, profile_id)
+                );
+                INSERT INTO venue VALUES
+                    ('venue-old', 'OLDVENUE', 'default', '老机厅', NULL, 100, 200);
+                INSERT INTO queue_snapshot VALUES
+                    (1, 'queue-old', 7, '{"schema_version": 8}', 'terminal-1', 300);
+                INSERT INTO terminal_status VALUES (1, 'terminal-1', 400, 400, '{}', 400);
+                INSERT INTO player_queue_action_settings VALUES (1, 1, 'HOURS_2', 3, 500);
+                INSERT INTO player_profile VALUES
+                    ('default', 'profile-old', '老玩家', 'OTHER', 'SOLO', '12345678',
+                     5, 600, '[600]', 100, 200, 300);
+                """
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        initialize_database(legacy_path)
+
+        connection = sqlite3.connect(legacy_path)
+        connection.row_factory = sqlite3.Row
+        try:
+            (venue,) = connection.execute("SELECT * FROM venue").fetchall()
+            self.assertEqual("venue-old", venue["venue_id"])
+            self.assertEqual("OLDVENUE", venue["venue_code"])
+            self.assertEqual("老机厅", venue["display_name"])
+            self.assertEqual(1, venue["is_default"])
+            self.assertEqual("ACTIVE", venue["status"])
+            (instance,) = connection.execute("SELECT * FROM service_instance").fetchall()
+            self.assertEqual(1, instance["id"])
+            self.assertEqual(8, len(instance["instance_code"]))
+            (snapshot,) = connection.execute("SELECT * FROM queue_snapshot").fetchall()
+            self.assertEqual(1, snapshot["id"])
+            self.assertEqual("venue-old", snapshot["venue_id"])
+            self.assertEqual("queue-old", snapshot["queue_id"])
+            (status,) = connection.execute("SELECT * FROM terminal_status").fetchall()
+            self.assertEqual("venue-old", status["venue_id"])
+            (settings,) = connection.execute(
+                "SELECT * FROM player_queue_action_settings"
+            ).fetchall()
+            self.assertEqual("venue-old", settings["venue_id"])
+            self.assertEqual(3, settings["revision"])
+            (usage,) = connection.execute("SELECT * FROM player_venue_usage").fetchall()
+            self.assertEqual(("default", "profile-old", "venue-old", 5, 600),
+                             (usage["profile_scope_id"], usage["profile_id"],
+                              usage["venue_id"], usage["usage_count"], usage["last_used_at"]))
+            self.assertEqual(0, connection.execute(
+                "SELECT COUNT(*) FROM player_venue_visit").fetchone()[0])
+            migration = connection.execute(
+                "SELECT MAX(version) FROM schema_migrations").fetchone()
+            self.assertEqual(9, migration[0])
+            # The old venue no longer holds the profile scope unique: a second venue fits.
+            connection.execute(
+                """
+                INSERT INTO venue
+                    (venue_id, venue_code, profile_scope_id, display_name, status,
+                     is_default, sort_order, created_at, updated_at)
+                VALUES ('venue-new', 'NEWVENUE', 'default', '新机厅', 'ACTIVE', 0, 1, 700, 700)
+                """
+            )
+            connection.commit()
+            self.assertEqual(2, connection.execute("SELECT COUNT(*) FROM venue").fetchone()[0])
+            # Running the migration again changes nothing.
+            initialize_database(legacy_path, existing=True)
+            self.assertEqual(2, connection.execute("SELECT COUNT(*) FROM venue").fetchone()[0])
+            self.assertEqual(1, connection.execute(
+                "SELECT COUNT(*) FROM player_venue_usage").fetchone()[0])
+        finally:
+            connection.close()
+        self.assertTrue(Path(f"{legacy_path}.pre-v9.bak").exists())
+
     def test_publishes_public_snapshot_and_drops_unknown_private_fields(self):
         snapshot = self.snapshot()
         snapshot["qq_number"] = "123456789"
