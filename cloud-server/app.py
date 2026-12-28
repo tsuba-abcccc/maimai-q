@@ -480,6 +480,18 @@ MAX_VENUE_NAME_CHARACTERS = 40
 MAX_TERMINAL_NAME_CHARACTERS = 24
 VENUE_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 VENUE_CODE_LENGTH = 8
+INSTANCE_CODE_ALPHABET = VENUE_CODE_ALPHABET
+INSTANCE_CODE_LENGTH = 8
+# The database layout of this server (not the terminal protocol, PUBLIC_SCHEMA_VERSION).
+# 9: one service instance with several venues (service_instance, venue list, one queue snapshot
+# per venue, venue usage statistics). Recorded in schema_migrations.
+DATABASE_SCHEMA_VERSION = 9
+VENUE_STATUS_ACTIVE = "ACTIVE"
+VENUE_STATUS_DISABLED = "DISABLED"
+VENUE_STATUSES = {VENUE_STATUS_ACTIVE, VENUE_STATUS_DISABLED}
+MAX_VENUE_CITY_CHARACTERS = 20
+MAX_VENUE_DESCRIPTION_CHARACTERS = 200
+MAX_INSTANCE_NAME_CHARACTERS = 40
 # Only remove horizontal spacing around the middle dot.  A broad ``\s*``
 # would also consume a line break, joining otherwise separate log lines.
 MIDDLE_DOT_SPACING_PATTERN = re.compile(
@@ -549,16 +561,54 @@ OPERATION_SOURCES = {
 }
 
 REQUIRED_DATABASE_COLUMNS = {
-    "queue_snapshot": {"instance_id", "instance_generation", "venue_id", "rollback"},
+    "service_instance": {
+        "instance_id",
+        "instance_name",
+        "instance_code",
+        "created_at",
+        "updated_at",
+    },
     "venue": {
         "venue_id",
         "venue_code",
         "profile_scope_id",
         "display_name",
+        "city",
+        "description",
+        "status",
+        "is_default",
+        "sort_order",
         "business_hours_json",
         "created_at",
         "updated_at",
     },
+    "queue_snapshot": {
+        "id",
+        "venue_id",
+        "instance_id",
+        "instance_generation",
+        "rollback",
+        "last_accessed_at",
+    },
+    "player_venue_usage": {
+        "profile_scope_id",
+        "profile_id",
+        "venue_id",
+        "usage_count",
+        "last_used_at",
+        "recent_usage_at",
+        "updated_at",
+    },
+    "player_venue_visit": {
+        "visit_id",
+        "profile_scope_id",
+        "profile_id",
+        "venue_id",
+        "used_at",
+        "source",
+        "recorded_at",
+    },
+    "schema_migrations": {"version", "applied_at"},
     "registered_terminal": {
         "terminal_id",
         "venue_id",
@@ -658,6 +708,7 @@ REQUIRED_DATABASE_COLUMNS = {
         "created_at",
     },
     "terminal_command": {
+        "venue_id",
         "claimed_at",
         "claimed_terminal",
         "claimed_instance",
@@ -698,12 +749,14 @@ REQUIRED_DATABASE_COLUMNS = {
         "created_at",
     },
     "terminal_status": {
+        "venue_id",
         "device_id",
         "last_contact_at",
         "last_successful_sync_at",
         "status_json",
     },
     "terminal_connection": {
+        "venue_id",
         "device_id",
         "offline_from",
         "offline_until",
@@ -712,7 +765,13 @@ REQUIRED_DATABASE_COLUMNS = {
         "player_recipients",
     },
     "queue_private_contact": {"on_site_confirmed_at", "on_site_confirmation_voided_at"},
-    "player_queue_action_settings": {"enabled", "validity", "revision", "updated_at"},
+    "player_queue_action_settings": {
+        "venue_id",
+        "enabled",
+        "validity",
+        "revision",
+        "updated_at",
+    },
     "player_queue_action_block": {"profile_scope_id", "profile_id", "added_at"},
     "player_on_site_confirmation": {"queue_id", "registration_id", "confirmed_at"},
     "operation_confirmation": {"confirmation_id", "token_hash", "status", "expires_at", "consumed_at"},
@@ -1633,6 +1692,65 @@ def generate_venue_code(connection: sqlite3.Connection) -> str:
     raise RuntimeError("无法生成唯一机厅编号")
 
 
+def generate_instance_code(connection: sqlite3.Connection) -> str:
+    for _ in range(128):
+        candidate = "".join(
+            secrets.choice(INSTANCE_CODE_ALPHABET) for _ in range(INSTANCE_CODE_LENGTH)
+        )
+        if connection.execute(
+            "SELECT 1 FROM service_instance WHERE instance_code = ?", (candidate,)
+        ).fetchone() is None:
+            return candidate
+    raise RuntimeError("无法生成唯一服务端编号")
+
+
+def backup_database_before_migration(database_path: str, version: int) -> str | None:
+    """Keeps the database as it was before a migration (once), beside the file."""
+    path = Path(database_path)
+    if not path.is_file():
+        return None
+    backup_path = path.with_name(f"{path.name}.pre-v{version}.bak")
+    if backup_path.exists():
+        return str(backup_path)
+    temporary = backup_path.with_name(f"{backup_path.name}.tmp")
+    source = None
+    target = None
+    try:
+        source = sqlite3.connect(path, timeout=10)
+        target = sqlite3.connect(temporary)
+        source.backup(target)
+        target.close()
+        target = None
+        source.close()
+        source = None
+        temporary.replace(backup_path)
+        return str(backup_path)
+    except (sqlite3.Error, OSError):
+        logging.getLogger(__name__).exception("The database could not be backed up before migration")
+        return None
+    finally:
+        if target is not None:
+            target.close()
+        if source is not None:
+            source.close()
+        temporary.unlink(missing_ok=True)
+
+
+def database_migration_is_needed(connection: sqlite3.Connection) -> bool:
+    tables = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    if not tables & {"venue", "queue_snapshot", "player_profile"}:
+        return False
+    if "schema_migrations" not in tables:
+        return True
+    row = connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
+    return row is None or row[0] is None or row[0] < DATABASE_SCHEMA_VERSION
+
+
 def initialize_database(
     database_path: str, *, profile_scope_id: str = "default", existing: bool = False
 ) -> None:
@@ -1649,26 +1767,128 @@ def initialize_database(
         # Gunicorn workers import the app concurrently. Serialize schema inspection and
         # ALTER TABLE statements so two fresh workers cannot add the same column.
         connection.execute("BEGIN IMMEDIATE")
+        migration_needed = database_migration_is_needed(connection)
+        if migration_needed and not existing:
+            backup_database_before_migration(database_path, DATABASE_SCHEMA_VERSION)
         connection.execute(
             """
-            CREATE TABLE IF NOT EXISTS venue (
-                venue_id TEXT PRIMARY KEY,
-                venue_code TEXT NOT NULL UNIQUE,
-                profile_scope_id TEXT NOT NULL UNIQUE,
-                display_name TEXT,
-                business_hours_json TEXT,
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at INTEGER NOT NULL
+            )
+            """
+        )
+        # One service instance, one identity: every venue of this database belongs to it.
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS service_instance (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                instance_id TEXT NOT NULL UNIQUE,
+                instance_name TEXT,
+                instance_code TEXT NOT NULL UNIQUE,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             )
             """
         )
+        if connection.execute("SELECT 1 FROM service_instance WHERE id = 1").fetchone() is None:
+            now = int(time.time())
+            connection.execute(
+                """
+                INSERT INTO service_instance
+                    (id, instance_id, instance_name, instance_code, created_at, updated_at)
+                VALUES (1, ?, NULL, ?, ?, ?)
+                """,
+                (str(uuid4()), generate_instance_code(connection), now, now),
+            )
+        venue_table_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'venue'"
+        ).fetchone()
         venue_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(venue)")
         }
-        if "business_hours_json" not in venue_columns:
-            connection.execute(
-                "ALTER TABLE venue ADD COLUMN business_hours_json TEXT"
+        single_venue_profile_scope = bool(
+            venue_table_sql is not None
+            and re.search(
+                r"profile_scope_id\s+TEXT\s+NOT\s+NULL\s+UNIQUE",
+                venue_table_sql[0] or "",
+                re.IGNORECASE,
             )
+        )
+        if venue_table_sql is None:
+            connection.execute(
+                """
+                CREATE TABLE venue (
+                    venue_id TEXT PRIMARY KEY,
+                    venue_code TEXT NOT NULL UNIQUE,
+                    profile_scope_id TEXT NOT NULL,
+                    display_name TEXT,
+                    city TEXT,
+                    description TEXT,
+                    status TEXT NOT NULL DEFAULT 'ACTIVE',
+                    is_default INTEGER NOT NULL DEFAULT 0,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    business_hours_json TEXT,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )
+                """
+            )
+        elif single_venue_profile_scope:
+            # One venue per instance held profile_scope_id UNIQUE. Venues of one instance share
+            # its profile scope now; the venue identity (venue_id, venue_code) stays as it was.
+            connection.execute(
+                """
+                CREATE TABLE venue_migrating (
+                    venue_id TEXT PRIMARY KEY,
+                    venue_code TEXT NOT NULL UNIQUE,
+                    profile_scope_id TEXT NOT NULL,
+                    display_name TEXT,
+                    city TEXT,
+                    description TEXT,
+                    status TEXT NOT NULL DEFAULT 'ACTIVE',
+                    is_default INTEGER NOT NULL DEFAULT 0,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    business_hours_json TEXT,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )
+                """
+            )
+            business_hours = (
+                "business_hours_json" if "business_hours_json" in venue_columns else "NULL"
+            )
+            connection.execute(
+                f"""
+                INSERT INTO venue_migrating
+                    (venue_id, venue_code, profile_scope_id, display_name, city, description,
+                     status, is_default, sort_order, business_hours_json, created_at, updated_at)
+                SELECT venue_id, venue_code, profile_scope_id, display_name, NULL, NULL,
+                       'ACTIVE', 1, 0, {business_hours}, created_at, updated_at
+                FROM venue ORDER BY created_at ASC, venue_id ASC
+                """
+            )
+            connection.execute("DROP TABLE venue")
+            connection.execute("ALTER TABLE venue_migrating RENAME TO venue")
+        venue_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(venue)")
+        }
+        for column_name, declaration in (
+            ("business_hours_json", "TEXT"),
+            ("city", "TEXT"),
+            ("description", "TEXT"),
+            ("status", "TEXT NOT NULL DEFAULT 'ACTIVE'"),
+            ("is_default", "INTEGER NOT NULL DEFAULT 0"),
+            ("sort_order", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column_name not in venue_columns:
+                connection.execute(f"ALTER TABLE venue ADD COLUMN {column_name} {declaration}")
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS venue_instance
+            ON venue(profile_scope_id, sort_order, created_at)
+            """
+        )
         # The terminal's settings, kept for the venue and not for a terminal: a replaced or reset
         # terminal has a new id, and gets them back (docs/plans/settings-sync-plan-2026-11.md).
         connection.execute(
@@ -1700,7 +1920,10 @@ def initialize_database(
             """
         )
         active_venue = connection.execute(
-            "SELECT venue_id FROM venue WHERE profile_scope_id = ?",
+            """
+            SELECT venue_id FROM venue WHERE profile_scope_id = ?
+            ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1
+            """,
             (profile_scope_id,),
         ).fetchone()
         if active_venue is None:
@@ -1708,9 +1931,9 @@ def initialize_database(
             connection.execute(
                 """
                 INSERT INTO venue
-                    (venue_id, venue_code, profile_scope_id, display_name,
-                     created_at, updated_at)
-                VALUES (?, ?, ?, NULL, ?, ?)
+                    (venue_id, venue_code, profile_scope_id, display_name, status,
+                     is_default, sort_order, created_at, updated_at)
+                VALUES (?, ?, ?, NULL, 'ACTIVE', 1, 0, ?, ?)
                 """,
                 (
                     str(uuid4()),
@@ -1720,6 +1943,16 @@ def initialize_database(
                     now,
                 ),
             )
+        connection.execute(
+            """
+            UPDATE venue SET is_default = 1
+            WHERE venue_id = (
+                SELECT venue_id FROM venue WHERE profile_scope_id = ?
+                ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1
+            )
+            """,
+            (profile_scope_id,),
+        )
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS registered_terminal (
@@ -1734,10 +1967,12 @@ def initialize_database(
             )
             """
         )
+        # One snapshot row per venue (stage 9). Servers up to schema 8 held one row (id = 1);
+        # that row is kept with its id so the default venue's snapshot stays where it was.
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS queue_snapshot (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
                 queue_id TEXT NOT NULL,
                 revision INTEGER NOT NULL,
                 payload TEXT NOT NULL,
@@ -1745,7 +1980,10 @@ def initialize_database(
                 instance_id TEXT NOT NULL,
                 instance_generation INTEGER NOT NULL,
                 venue_id TEXT,
-                received_at INTEGER NOT NULL
+                received_at INTEGER NOT NULL,
+                handled_command_ids TEXT,
+                rollback TEXT,
+                last_accessed_at INTEGER
             )
             """
         )
@@ -1762,11 +2000,55 @@ def initialize_database(
             # From where the terminal can restore the queue (JSON, management additions 六),
             # for the management app only, like handled_command_ids.
             ("rollback", "TEXT"),
+            ("last_accessed_at", "INTEGER"),
         ):
             if column_name not in queue_snapshot_columns:
                 connection.execute(
                     f"ALTER TABLE queue_snapshot ADD COLUMN {column_name} {declaration}"
                 )
+        queue_snapshot_sql_row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'queue_snapshot'"
+        ).fetchone()
+        if queue_snapshot_sql_row is not None and re.search(
+            r"CHECK\s*\(\s*id\s*=\s*1\s*\)",
+            queue_snapshot_sql_row[0] or "",
+            re.IGNORECASE,
+        ):
+            connection.execute(
+                """
+                CREATE TABLE queue_snapshot_migrating (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    queue_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    payload TEXT NOT NULL,
+                    device_id TEXT NOT NULL,
+                    instance_id TEXT NOT NULL,
+                    instance_generation INTEGER NOT NULL,
+                    venue_id TEXT,
+                    received_at INTEGER NOT NULL,
+                    handled_command_ids TEXT,
+                    rollback TEXT,
+                    last_accessed_at INTEGER
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO queue_snapshot_migrating
+                    (id, queue_id, revision, payload, device_id, instance_id,
+                     instance_generation, venue_id, received_at, handled_command_ids,
+                     rollback, last_accessed_at)
+                SELECT id, queue_id, revision, payload, device_id, instance_id,
+                       instance_generation, venue_id, received_at, handled_command_ids,
+                       rollback, last_accessed_at
+                FROM queue_snapshot
+                ORDER BY id ASC
+                """
+            )
+            connection.execute("DROP TABLE queue_snapshot")
+            connection.execute(
+                "ALTER TABLE queue_snapshot_migrating RENAME TO queue_snapshot"
+            )
         connection.execute(
             """
             UPDATE queue_snapshot
@@ -1779,10 +2061,17 @@ def initialize_database(
             UPDATE queue_snapshot
             SET venue_id = (
                 SELECT venue_id FROM venue WHERE profile_scope_id = ?
+                ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1
             )
             WHERE venue_id IS NULL
             """,
             (profile_scope_id,),
+        )
+        connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS queue_snapshot_venue
+            ON queue_snapshot(venue_id) WHERE venue_id IS NOT NULL
+            """
         )
         connection.execute(
             """
@@ -1822,11 +2111,31 @@ def initialize_database(
             ("first_claimed_at", "INTEGER"),
             # When 操作未执行 was sent (or found not to be needed) for a refused command.
             ("failure_notified_at", "INTEGER"),
+            # The venue the command belongs to (stage 9); commands from before belong to the
+            # venue the instance had then.
+            ("venue_id", "TEXT"),
         ):
             if column_name not in terminal_command_columns:
                 connection.execute(
                     f"ALTER TABLE terminal_command ADD COLUMN {column_name} {declaration}"
                 )
+        connection.execute(
+            """
+            UPDATE terminal_command
+            SET venue_id = (
+                SELECT venue_id FROM venue WHERE profile_scope_id = ?
+                ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1
+            )
+            WHERE venue_id IS NULL
+            """,
+            (profile_scope_id,),
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS terminal_command_venue
+            ON terminal_command(venue_id, status, created_at)
+            """
+        )
         connection.execute(
             """
             UPDATE terminal_command SET first_claimed_at = claimed_at
@@ -2630,11 +2939,13 @@ def initialize_database(
             """
         )
         # What the venue's terminal last reported of itself, and when it was last heard of
-        # (management additions 四). One row; private, never in the public queue.
+        # (management additions 四). One row per venue since stage 9; private, never in the
+        # public queue. An old single-row table held id = 1 only and is rebuilt.
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS terminal_status (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                venue_id TEXT,
                 device_id TEXT NOT NULL,
                 last_contact_at INTEGER NOT NULL,
                 last_successful_sync_at INTEGER,
@@ -2643,12 +2954,72 @@ def initialize_database(
             )
             """
         )
+        terminal_status_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(terminal_status)")
+        }
+        if "venue_id" not in terminal_status_columns:
+            connection.execute("ALTER TABLE terminal_status ADD COLUMN venue_id TEXT")
+        terminal_status_sql_row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'terminal_status'"
+        ).fetchone()
+        if terminal_status_sql_row is not None and re.search(
+            r"CHECK\s*\(\s*id\s*=\s*1\s*\)",
+            terminal_status_sql_row[0] or "",
+            re.IGNORECASE,
+        ):
+            connection.execute(
+                """
+                CREATE TABLE terminal_status_migrating (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    venue_id TEXT,
+                    device_id TEXT NOT NULL,
+                    last_contact_at INTEGER NOT NULL,
+                    last_successful_sync_at INTEGER,
+                    status_json TEXT,
+                    status_received_at INTEGER
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO terminal_status_migrating
+                    (id, venue_id, device_id, last_contact_at, last_successful_sync_at,
+                     status_json, status_received_at)
+                SELECT id, venue_id, device_id, last_contact_at, last_successful_sync_at,
+                       status_json, status_received_at
+                FROM terminal_status
+                """
+            )
+            connection.execute("DROP TABLE terminal_status")
+            connection.execute(
+                "ALTER TABLE terminal_status_migrating RENAME TO terminal_status"
+            )
+        connection.execute(
+            """
+            UPDATE terminal_status
+            SET venue_id = (
+                SELECT venue_id FROM venue WHERE profile_scope_id = ?
+                ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1
+            )
+            WHERE venue_id IS NULL
+            """,
+            (profile_scope_id,),
+        )
+        connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS terminal_status_venue
+            ON terminal_status(venue_id) WHERE venue_id IS NOT NULL
+            """
+        )
         # The times the venue's terminal was offline, kept 30 days. offline_until is null
-        # while it still is.
+        # while it still is. Each period belongs to a venue since stage 9; a period written
+        # without one (older server code, or a test inserting it directly) is the default
+        # venue's.
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS terminal_connection (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                venue_id TEXT,
                 device_id TEXT NOT NULL,
                 offline_from INTEGER NOT NULL,
                 offline_until INTEGER,
@@ -2657,12 +3028,26 @@ def initialize_database(
             """
         )
         # Whether 现场终端离线 was sent when the period opened (none just after a restart).
-        if "notified" not in {
+        terminal_connection_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(terminal_connection)")
-        }:
+        }
+        if "notified" not in terminal_connection_columns:
             connection.execute(
                 "ALTER TABLE terminal_connection ADD COLUMN notified INTEGER NOT NULL DEFAULT 1"
             )
+        if "venue_id" not in terminal_connection_columns:
+            connection.execute("ALTER TABLE terminal_connection ADD COLUMN venue_id TEXT")
+        connection.execute(
+            """
+            UPDATE terminal_connection
+            SET venue_id = (
+                SELECT venue_id FROM venue WHERE profile_scope_id = ?
+                ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1
+            )
+            WHERE venue_id IS NULL
+            """,
+            (profile_scope_id,),
+        )
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS terminal_connection_time
@@ -2686,15 +3071,73 @@ def initialize_database(
         # whether players may operate the venue's queue remotely, and for how long a
         # confirmation at the venue lasts. Kept by this server alone, since it is this server
         # that lets the commands through; a test sync gets a copy like the server's other data.
+        # One row per venue since stage 9 (the old single row, id = 1, is rebuilt as the
+        # default venue's).
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS player_queue_action_settings (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                venue_id TEXT,
                 enabled INTEGER NOT NULL DEFAULT 0,
                 validity TEXT NOT NULL DEFAULT 'HOURS_2',
                 revision INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER
             )
+            """
+        )
+        pqa_settings_columns = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(player_queue_action_settings)")
+        }
+        if "venue_id" not in pqa_settings_columns:
+            connection.execute("ALTER TABLE player_queue_action_settings ADD COLUMN venue_id TEXT")
+        pqa_settings_sql_row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'player_queue_action_settings'"
+        ).fetchone()
+        if pqa_settings_sql_row is not None and re.search(
+            r"CHECK\s*\(\s*id\s*=\s*1\s*\)",
+            pqa_settings_sql_row[0] or "",
+            re.IGNORECASE,
+        ):
+            connection.execute(
+                """
+                CREATE TABLE player_queue_action_settings_migrating (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    venue_id TEXT,
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    validity TEXT NOT NULL DEFAULT 'HOURS_2',
+                    revision INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO player_queue_action_settings_migrating
+                    (id, venue_id, enabled, validity, revision, updated_at)
+                SELECT id, venue_id, enabled, validity, revision, updated_at
+                FROM player_queue_action_settings
+                """
+            )
+            connection.execute("DROP TABLE player_queue_action_settings")
+            connection.execute(
+                "ALTER TABLE player_queue_action_settings_migrating RENAME TO player_queue_action_settings"
+            )
+        connection.execute(
+            """
+            UPDATE player_queue_action_settings
+            SET venue_id = (
+                SELECT venue_id FROM venue WHERE profile_scope_id = ?
+                ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1
+            )
+            WHERE venue_id IS NULL
+            """,
+            (profile_scope_id,),
+        )
+        connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS player_queue_action_settings_venue
+            ON player_queue_action_settings(venue_id) WHERE venue_id IS NOT NULL
             """
         )
         # The players the management side does not let operate the queue (contract 一).
@@ -2760,6 +3203,84 @@ def initialize_database(
             CREATE INDEX IF NOT EXISTS operation_confirmation_expiry
             ON operation_confirmation(expires_at)
             """
+        )
+        # 机厅使用记录 (stage 9): what a profile used at one venue, apart from the instance-wide
+        # profile (usage_count, last_used_at on player_profile stay the profile's own totals).
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS player_venue_usage (
+                profile_scope_id TEXT NOT NULL,
+                profile_id TEXT NOT NULL,
+                venue_id TEXT NOT NULL,
+                usage_count INTEGER NOT NULL DEFAULT 0,
+                last_used_at INTEGER,
+                recent_usage_at TEXT NOT NULL DEFAULT '[]',
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(profile_scope_id, profile_id, venue_id)
+            )
+            """
+        )
+        # 到访记录 (stage 9): one row for each visit known for certain (a registration the
+        # terminal reported); appended, never rewritten. A row is never manufactured from usage
+        # counts, and a repeated report of the same visit is ignored.
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS player_venue_visit (
+                visit_id TEXT PRIMARY KEY,
+                profile_scope_id TEXT NOT NULL,
+                profile_id TEXT NOT NULL,
+                venue_id TEXT NOT NULL,
+                used_at INTEGER NOT NULL,
+                source TEXT NOT NULL,
+                recorded_at INTEGER NOT NULL,
+                UNIQUE(profile_scope_id, profile_id, venue_id, used_at, source)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS player_venue_visit_profile
+            ON player_venue_visit(profile_scope_id, profile_id, used_at DESC)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS player_venue_usage_venue
+            ON player_venue_usage(venue_id, last_used_at DESC)
+            """
+        )
+        # The old single-venue usage totals (usage_count, last_used_at, recent_usage_at on
+        # player_profile) become the default venue's usage record. The profile keeps its own
+        # totals untouched, so older terminals and readers still see the same numbers.
+        default_venue_row = connection.execute(
+            """
+            SELECT venue_id FROM venue WHERE profile_scope_id = ?
+            ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1
+            """,
+            (profile_scope_id,),
+        ).fetchone()
+        if default_venue_row is not None:
+            default_venue_id = default_venue_row[0]
+            now = int(time.time())
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO player_venue_usage
+                    (profile_scope_id, profile_id, venue_id, usage_count, last_used_at,
+                     recent_usage_at, updated_at)
+                SELECT device_id, profile_id, ?, usage_count, last_used_at,
+                       recent_usage_at, ?
+                FROM player_profile
+                WHERE usage_count > 0 OR last_used_at IS NOT NULL
+                   OR (recent_usage_at IS NOT NULL AND recent_usage_at != '[]')
+                """,
+                (default_venue_id, now),
+            )
+        connection.execute(
+            """
+            INSERT OR REPLACE INTO schema_migrations (version, applied_at)
+            VALUES (?, ?)
+            """,
+            (DATABASE_SCHEMA_VERSION, int(time.time())),
         )
         connection.commit()
     finally:
@@ -8321,8 +8842,9 @@ def publish_snapshot():
             """
             SELECT queue_id, revision, payload, device_id, instance_id,
                    instance_generation, venue_id, received_at
-            FROM queue_snapshot WHERE id = 1
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (venue["venue_id"],),
         ).fetchone()
         current_payload = json.loads(current["payload"]) if current is not None else None
         primary_device_id = current_app.config["PRIMARY_DEVICE_ID"]
@@ -8467,21 +8989,22 @@ def publish_snapshot():
         connection.execute(
             """
             INSERT INTO queue_snapshot
-                (id, queue_id, revision, payload, device_id, instance_id,
-                 instance_generation, venue_id, received_at, handled_command_ids, rollback)
+                (queue_id, revision, payload, device_id, instance_id,
+                 instance_generation, venue_id, received_at, handled_command_ids, rollback,
+                 last_accessed_at)
             VALUES
-                (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
+                (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(venue_id) WHERE venue_id IS NOT NULL DO UPDATE SET
                 queue_id = excluded.queue_id,
                 revision = excluded.revision,
                 payload = excluded.payload,
                 device_id = excluded.device_id,
                 instance_id = excluded.instance_id,
                 instance_generation = excluded.instance_generation,
-                venue_id = excluded.venue_id,
                 received_at = excluded.received_at,
                 handled_command_ids = excluded.handled_command_ids,
-                rollback = excluded.rollback
+                rollback = excluded.rollback,
+                last_accessed_at = excluded.last_accessed_at
             """,
             (
                 queue_id,
@@ -8498,12 +9021,14 @@ def publish_snapshot():
                 None
                 if rollback_info is None
                 else json.dumps(rollback_info, ensure_ascii=False, separators=(",", ":")),
+                now,
             ),
         )
         # A test records its terminal in its own copy, for a management app that looks at the
         # test (1.4.0); the venue's terminal status never hears of it.
         record_terminal_status(
             connection,
+            venue_id=venue["venue_id"],
             device_id=device_id,
             report=terminal_status_report,
             now=now,
@@ -9683,19 +10208,26 @@ def read_current_player_profile_ids(
     }
 
 
-def read_active_venue(connection: sqlite3.Connection) -> sqlite3.Row:
+def read_default_venue(connection: sqlite3.Connection, profile_scope_id: str) -> sqlite3.Row:
+    """The instance's first (default) venue: the one single-venue servers had."""
     venue = connection.execute(
         """
-        SELECT venue_id, venue_code, profile_scope_id, display_name,
-               business_hours_json,
-               created_at, updated_at
+        SELECT venue_id, venue_code, profile_scope_id, display_name, city, description,
+               status, is_default, sort_order, business_hours_json, created_at, updated_at
         FROM venue WHERE profile_scope_id = ?
+        ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC
+        LIMIT 1
         """,
-        (current_app.config["PROFILE_SCOPE_ID"],),
+        (profile_scope_id,),
     ).fetchone()
     if venue is None:
         raise RuntimeError("当前服务实例缺少机厅身份")
     return venue
+
+
+def read_active_venue(connection: sqlite3.Connection) -> sqlite3.Row:
+    # Stage 1: the default venue; stage 2 resolves the venue of the request.
+    return read_default_venue(connection, current_app.config["PROFILE_SCOPE_ID"])
 
 
 def read_stored_venue_business_hours(venue: sqlite3.Row) -> dict[str, Any] | None:
@@ -22569,6 +23101,7 @@ def normalize_terminal_status(source: Any) -> dict[str, Any] | None:
 def record_terminal_status(
     connection: sqlite3.Connection,
     *,
+    venue_id: str,
     device_id: str,
     report: dict[str, Any] | None,
     now: int,
@@ -22577,16 +23110,17 @@ def record_terminal_status(
     connection.execute(
         """
         INSERT INTO terminal_status
-            (id, device_id, last_contact_at, last_successful_sync_at, status_json,
+            (venue_id, device_id, last_contact_at, last_successful_sync_at, status_json,
              status_received_at)
-        VALUES (1, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(venue_id) WHERE venue_id IS NOT NULL DO UPDATE SET
             device_id = excluded.device_id,
             last_successful_sync_at = excluded.last_successful_sync_at,
             status_json = excluded.status_json,
             status_received_at = excluded.status_received_at
         """,
         (
+            venue_id,
             device_id,
             now,
             now,
@@ -22610,10 +23144,15 @@ def note_terminal_contact() -> None:
             return
         now = int(time.time())
         with open_official_database() as connection:
+            venue = read_active_venue(connection)
+            venue_id = venue["venue_id"]
             # The terminal asks for commands every few seconds: a contact of the last few
             # seconds needs no write (an offline period is never that recent).
             seen = connection.execute(
-                "SELECT device_id, last_contact_at FROM terminal_status WHERE id = 1"
+                """
+                SELECT device_id, last_contact_at FROM terminal_status WHERE venue_id = ?
+                """,
+                (venue_id,),
             ).fetchone()
             if (
                 seen is not None
@@ -22623,12 +23162,12 @@ def note_terminal_contact() -> None:
                 return
             connection.execute("BEGIN IMMEDIATE")
             current = connection.execute(
-                "SELECT device_id FROM queue_snapshot WHERE id = 1"
+                "SELECT device_id FROM queue_snapshot WHERE venue_id = ?", (venue_id,)
             ).fetchone()
             if current is None or current["device_id"] != device_id:
                 connection.rollback()
                 return
-            ended = record_terminal_contact(connection, device_id, now)
+            ended = record_terminal_contact(connection, device_id, now, venue_id=venue_id)
             deliveries, player_deliveries = (
                 terminal_recovery_deliveries(connection, ended) if ended is not None else ([], [])
             )
@@ -22651,42 +23190,51 @@ def just_started(now: int) -> bool:
 
 
 def record_terminal_contact(
-    connection: sqlite3.Connection, device_id: str, now: int
+    connection: sqlite3.Connection, device_id: str, now: int, *, venue_id: str
 ) -> sqlite3.Row | None:
     """
     Notes a contact. Answers the offline period it ends, if one was open, however soon after a
     restart: a browser told 现场终端离线 is always told 现场终端已恢复连接
     (terminal_recovery_deliveries).
     """
-    row = connection.execute("SELECT * FROM terminal_status WHERE id = 1").fetchone()
+    row = connection.execute(
+        "SELECT * FROM terminal_status WHERE venue_id = ?", (venue_id,)
+    ).fetchone()
     open_period = connection.execute(
         """
         SELECT * FROM terminal_connection
-        WHERE offline_until IS NULL ORDER BY id DESC LIMIT 1
-        """
+        WHERE offline_until IS NULL
+          AND (venue_id = ? OR venue_id IS NULL)
+        ORDER BY id DESC LIMIT 1
+        """,
+        (venue_id,),
     ).fetchone()
     timeout = current_app.config["ONLINE_TIMEOUT_SECONDS"]
     if open_period is not None:
         connection.execute(
-            "UPDATE terminal_connection SET offline_until = ? WHERE offline_until IS NULL",
-            (now,),
+            """
+            UPDATE terminal_connection SET offline_until = ?
+            WHERE offline_until IS NULL AND (venue_id = ? OR venue_id IS NULL)
+            """,
+            (now, venue_id),
         )
     elif row is not None and now - row["last_contact_at"] > timeout:
         # Offline for longer than 90 seconds while no check ran: kept, but nobody was told.
         connection.execute(
             """
-            INSERT INTO terminal_connection (device_id, offline_from, offline_until, notified)
-            VALUES (?, ?, ?, 0)
+            INSERT INTO terminal_connection
+                (venue_id, device_id, offline_from, offline_until, notified)
+            VALUES (?, ?, ?, ?, 0)
             """,
-            (row["device_id"], row["last_contact_at"], now),
+            (venue_id, row["device_id"], row["last_contact_at"], now),
         )
     if row is None:
         connection.execute(
             """
-            INSERT INTO terminal_status (id, device_id, last_contact_at)
-            VALUES (1, ?, ?)
+            INSERT INTO terminal_status (venue_id, device_id, last_contact_at)
+            VALUES (?, ?, ?)
             """,
-            (device_id, now),
+            (venue_id, device_id, now),
         )
     else:
         connection.execute(
@@ -22695,9 +23243,9 @@ def record_terminal_contact(
             SET last_contact_at = MAX(last_contact_at, ?),
                 device_id = ?,
                 status_json = CASE WHEN device_id = ? THEN status_json ELSE NULL END
-            WHERE id = 1
+            WHERE venue_id = ?
             """,
-            (now, device_id, device_id),
+            (now, device_id, device_id, venue_id),
         )
     return open_period
 
@@ -22708,23 +23256,28 @@ def check_terminal_connection(connection: sqlite3.Connection, now: int) -> None:
     statistics). Whom it is told to is decided later (take_terminal_offline_notices); a period
     found just after the server started is told to nobody.
     """
-    row = connection.execute("SELECT * FROM terminal_status WHERE id = 1").fetchone()
-    if row is None or now - row["last_contact_at"] <= current_app.config["ONLINE_TIMEOUT_SECONDS"]:
-        return
-    if connection.execute(
-        "SELECT 1 FROM terminal_connection WHERE offline_until IS NULL LIMIT 1"
-    ).fetchone() is not None:
-        return
-    decided = "[]" if just_started(now) else None
-    connection.execute(
-        """
-        INSERT INTO terminal_connection
-            (device_id, offline_from, offline_until, notified,
-             management_recipients, player_recipients)
-        VALUES (?, ?, NULL, 0, ?, ?)
-        """,
-        (row["device_id"], row["last_contact_at"], decided, decided),
-    )
+    for row in connection.execute("SELECT * FROM terminal_status").fetchall():
+        if now - row["last_contact_at"] <= current_app.config["ONLINE_TIMEOUT_SECONDS"]:
+            continue
+        if connection.execute(
+            """
+            SELECT 1 FROM terminal_connection
+            WHERE offline_until IS NULL AND (venue_id = ? OR venue_id IS NULL)
+            LIMIT 1
+            """,
+            (row["venue_id"],),
+        ).fetchone() is not None:
+            continue
+        decided = "[]" if just_started(now) else None
+        connection.execute(
+            """
+            INSERT INTO terminal_connection
+                (venue_id, device_id, offline_from, offline_until, notified,
+                 management_recipients, player_recipients)
+            VALUES (?, ?, ?, NULL, 0, ?, ?)
+            """,
+            (row["venue_id"], row["device_id"], row["last_contact_at"], decided, decided),
+        )
 
 
 def refresh_terminal_connection(now: int | None = None) -> None:
@@ -22766,6 +23319,17 @@ def take_terminal_offline_notices(
     ).fetchone()
     if period is None:
         return [], []
+    venue = read_active_venue(connection)
+    return take_terminal_offline_notices_for_period(connection, period, venue, now)
+
+
+def take_terminal_offline_notices_for_period(
+    connection: sqlite3.Connection,
+    period: sqlite3.Row,
+    venue: sqlite3.Row,
+    now: int,
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], list[tuple[dict[str, Any], dict[str, Any]]]]:
+    """[period]'s notices, in [venue]'s context."""
     silence = now - period["offline_from"]
     management_due = (
         period["management_recipients"] is None
@@ -22777,7 +23341,8 @@ def take_terminal_offline_notices(
     if not management_due and not players_due:
         return [], []
     snapshot_row = connection.execute(
-        "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE id = 1"
+        "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = ?",
+        (venue["venue_id"],),
     ).fetchone()
     snapshot = (
         json.loads(snapshot_row["payload"])
@@ -23005,7 +23570,10 @@ def serialize_terminal_status(
     now: int,
 ) -> dict[str, Any] | None:
     """terminal_status of the overview (四); null before the terminal was ever heard of."""
-    row = connection.execute("SELECT * FROM terminal_status WHERE id = 1").fetchone()
+    venue_id = snapshot_row["venue_id"] if "venue_id" in snapshot_row.keys() else read_active_venue(connection)["venue_id"]
+    row = connection.execute(
+        "SELECT * FROM terminal_status WHERE venue_id = ?", (venue_id,)
+    ).fetchone()
     if row is None or row["device_id"] != snapshot_row["device_id"]:
         return None
     reported = json.loads(row["status_json"]) if row["status_json"] else {}
@@ -23013,10 +23581,11 @@ def serialize_terminal_status(
     periods = connection.execute(
         """
         SELECT offline_from, offline_until FROM terminal_connection
-        WHERE offline_until IS NULL OR offline_until > ?
+        WHERE (venue_id = ? OR venue_id IS NULL)
+          AND (offline_until IS NULL OR offline_until > ?)
         ORDER BY offline_from ASC, id ASC
         """,
-        (day_start,),
+        (venue_id, day_start),
     ).fetchall()
     offline_seconds = sum(
         max(0, min(now, period["offline_until"] or now) - max(day_start, period["offline_from"]))
@@ -23061,8 +23630,10 @@ def terminal_reports_management_additions(
     same version. An older one drops an unknown command unanswered, and the management side
     would wait ten minutes for nothing.
     """
+    venue_id = snapshot_row["venue_id"] if "venue_id" in snapshot_row.keys() else read_active_venue(connection)["venue_id"]
     row = connection.execute(
-        "SELECT device_id, status_json FROM terminal_status WHERE id = 1"
+        "SELECT device_id, status_json FROM terminal_status WHERE venue_id = ?",
+        (venue_id,),
     ).fetchone()
     return bool(
         row is not None
@@ -24298,10 +24869,15 @@ def business_period(schedule: dict[str, Any], now: int) -> tuple[int, int]:
     return last_closing, next_opening
 
 
-def read_player_queue_action_settings(connection: sqlite3.Connection) -> dict[str, Any]:
+def read_player_queue_action_settings(
+    connection: sqlite3.Connection, venue_id: str | None = None
+) -> dict[str, Any]:
     """The switch and 有效时间 of 玩家操作现场队列 (contract 一); off until an admin turns it on."""
+    if venue_id is None:
+        venue_id = read_active_venue(connection)["venue_id"]
     row = connection.execute(
-        "SELECT enabled, validity, revision FROM player_queue_action_settings WHERE id = 1"
+        "SELECT enabled, validity, revision FROM player_queue_action_settings WHERE venue_id = ?",
+        (venue_id,),
     ).fetchone()
     if row is None:
         return {
@@ -24351,7 +24927,8 @@ def serialize_player_queue_action_settings(connection: sqlite3.Connection) -> di
     """The object of GET and PUT /api/queue-management/player-queue-actions (contract 二)."""
     settings = read_player_queue_action_settings(connection)
     snapshot_row = connection.execute(
-        "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE id = 1"
+        "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = ?",
+        (read_active_venue(connection)["venue_id"],),
     ).fetchone()
     snapshot = json.loads(snapshot_row["payload"]) if snapshot_row is not None else None
     profile_scope_id = active_profile_scope_id(connection)
@@ -24416,17 +24993,19 @@ def read_or_update_player_queue_action_settings():
             return jsonify(
                 {"ok": False, "code": "SETTINGS_CHANGED", "error": SETTINGS_CHANGED_DETAIL}
             ), 409
+        venue_id = read_active_venue(connection)["venue_id"]
         connection.execute(
             """
-            INSERT INTO player_queue_action_settings (id, enabled, validity, revision, updated_at)
-            VALUES (1, ?, ?, 1, ?)
-            ON CONFLICT(id) DO UPDATE SET
+            INSERT INTO player_queue_action_settings
+                (venue_id, enabled, validity, revision, updated_at)
+            VALUES (?, ?, ?, 1, ?)
+            ON CONFLICT(venue_id) WHERE venue_id IS NOT NULL DO UPDATE SET
                 enabled = excluded.enabled,
                 validity = excluded.validity,
                 revision = player_queue_action_settings.revision + 1,
                 updated_at = excluded.updated_at
             """,
-            (int(enabled), validity, now),
+            (venue_id, int(enabled), validity, now),
         )
         reject_unavailable_player_queue_actions(connection, now)
         connection.commit()
