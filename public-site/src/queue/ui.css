@@ -19,6 +19,7 @@
   /* iOS zooms into a field whose text is smaller. */
   --fs-input: 16px;
   --q-radio: #c7c7cc;
+  --q-switch-track: #e9e9eb;
   --q-page: #f5f5f7;
   --q-card: #ffffff;
   --q-position: #f9f9fb;
@@ -29,10 +30,12 @@
   --q-line: #e5e5ea;
   --q-dis: #e8e8ed;
   --q-blue: #007aff;
+  --q-blue-fill: var(--q-blue);
   --q-soft: #eaf3ff;
   --q-selected: #f5f9ff;
   --q-blue-line: #b9d7ff;
   --q-red: #ff3b30;
+  --q-red-fill: var(--q-red);
   --q-red-soft: rgba(255, 59, 48, .07);
   --q-red-line: rgba(255, 59, 48, .18);
   --q-noshow: #c9342c;
@@ -45,7 +48,8 @@
   --q-warn-bg: #fff4e5;
   --q-warn-line: #f1d5a8;
   --q-overtime-line: #e2a84b;
-  --q-online: #087f73;
+  --q-online-fill: #087f73;
+  --q-online: var(--q-online-fill);
   --q-online-bg: #e8f7f4;
   --q-online-line: #bfe6df;
   --q-success: #248a4b;
@@ -63,6 +67,7 @@
 
 html.dark .q-app, html.dark .q-tokens {
   --q-radio: #636366;
+  --q-switch-track: #39393d;
   --q-page: #000000;
   --q-card: #1c1c1e;
   --q-position: #242426;
@@ -72,28 +77,32 @@ html.dark .q-app, html.dark .q-tokens {
   --q-sep: #3a3a3c;
   --q-line: #2c2c2e;
   --q-dis: #2c2c2e;
-  --q-blue: #0a84ff;
-  --q-soft: #142b44;
-  --q-selected: #10233a;
-  --q-blue-line: #1f4f86;
-  --q-red: #ff6961;
-  --q-red-soft: rgba(255, 105, 97, .12);
-  --q-red-line: rgba(255, 105, 97, .3);
-  --q-noshow: #ff6961;
-  --q-noshow-bg: #3b1716;
-  --q-noshow-line: #6b2a27;
-  --q-absence: #ffb35c;
-  --q-absence-bg: #3b2b13;
-  --q-absence-line: #6b4a1c;
-  --q-warn: #ffc966;
-  --q-warn-bg: #362a12;
-  --q-warn-line: #6b5420;
+  /* Keep the light theme's OKLCH hue for each state. Text on a dark card needs a
+     lighter shade than a solid button behind a white label or mark. */
+  --q-blue: #579bfc;
+  --q-blue-fill: #0071ed;
+  --q-soft: #152842;
+  --q-selected: #122239;
+  --q-blue-line: #254e86;
+  --q-red: #fd7e6e;
+  --q-red-fill: #d72921;
+  --q-red-soft: rgba(253, 126, 110, .12);
+  --q-red-line: rgba(253, 126, 110, .3);
+  --q-noshow: #f76355;
+  --q-noshow-bg: #3b1814;
+  --q-noshow-line: #6c2b25;
+  --q-absence: #fc9a55;
+  --q-absence-bg: #3b2414;
+  --q-absence-line: #724527;
+  --q-warn: #ffbf80;
+  --q-warn-bg: #3c2815;
+  --q-warn-line: #724d27;
   --q-overtime-line: #a8792d;
-  --q-online: #63d8ca;
-  --q-online-bg: #143632;
-  --q-online-line: #22594f;
-  --q-success: #63d68a;
-  --q-success-bg: #143320;
+  --q-online: #63d7c7;
+  --q-online-bg: #163732;
+  --q-online-line: #205951;
+  --q-success: #65d689;
+  --q-success-bg: #16331e;
   --q-preview: #2c2c2e;
   --q-dim: rgba(0, 0, 0, .6);
   --q-shadow: 0 10px 32px rgba(0, 0, 0, .6);
@@ -120,7 +129,7 @@ html.dark .q-app, html.dark .q-tokens {
 .q-pull-spinner { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid var(--q-soft); border-top-color: var(--q-blue); animation: q-spin .9s linear infinite; }
 .q-top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .q-top h1 { margin: 0; font-size: var(--fs-page); font-weight: 600; line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
-.q-avatar { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-weight: 600; overflow: hidden; background: var(--q-blue); }
+.q-avatar { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-weight: 600; overflow: hidden; background: var(--q-blue-fill); }
 .q-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .q-account-btn { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 50%; }
 .q-login-btn { flex: none; height: 40px; padding: 0 16px; border-radius: 20px; background: var(--q-card); box-shadow: inset 0 0 0 1px var(--q-sep); color: var(--q-blue); font-size: var(--fs-body); font-weight: 600; }
@@ -134,7 +143,7 @@ html.dark .q-app, html.dark .q-tokens {
 .q-top-count { margin: 2px 0 0; font-size: var(--fs-caption); color: var(--q-muted); }
 .q-main-act { margin-top: 12px; }
 /* The icon 8 from the words (maintainer 2026-12-15: “扫码icon间距略大一点点”). */
-.q-main-btn { width: 100%; height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--q-blue); color: #fff; font-size: var(--fs-section); font-weight: 600; white-space: nowrap; }
+.q-main-btn { width: 100%; height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--q-blue-fill); color: #fff; font-size: var(--fs-section); font-weight: 600; white-space: nowrap; }
 .q-main-act p { margin: 6px 0 0; font-size: var(--fs-caption); line-height: 1.5; color: var(--q-muted); }
 .q-sub-acts { display: flex; gap: 8px; margin-top: 10px; }
 .q-sub-acts > button { flex: 1 1 0; min-width: 0; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: var(--fs-control); font-weight: 600; white-space: nowrap; }
@@ -299,10 +308,10 @@ html.dark .q-app, html.dark .q-tokens {
 
 /* ---------------------------------------------------------------- buttons and links */
 .q-primary, .q-secondary, .q-danger { width: 100%; min-height: 52px; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: var(--fs-control); font-weight: 600; text-align: center; padding: 0 16px; }
-.q-primary { background: var(--q-blue); color: #fff; }
+.q-primary { background: var(--q-blue-fill); color: #fff; }
 .q-primary.is-off { background: var(--q-dis); color: var(--q-tert); }
 .q-secondary { background: var(--q-card); color: var(--q-blue); box-shadow: inset 0 0 0 1px var(--q-blue-line); }
-.q-danger { background: var(--q-red); color: #fff; }
+.q-danger { background: var(--q-red-fill); color: #fff; }
 .q-text-btn { color: var(--q-blue); font-size: var(--fs-body); min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 .q-link { color: var(--q-blue); font-size: var(--fs-caption); font-weight: 600; }
 .q-link.has-icon { display: inline-flex; align-items: center; gap: 5px; }
@@ -407,7 +416,7 @@ html.dark .q-app, html.dark .q-tokens {
 .q-tick-text b { display: block; font-size: var(--fs-control); font-weight: 400; }
 .q-tick-text span { display: block; font-size: var(--fs-caption); color: var(--q-muted); margin-top: 2px; }
 .q-box { flex: none; width: 22px; height: 22px; border-radius: 6px; box-shadow: inset 0 0 0 2px var(--q-sep); margin-top: 1px; display: flex; align-items: center; justify-content: center; color: #fff; }
-.q-box.is-on { background: var(--q-blue); box-shadow: none; }
+.q-box.is-on { background: var(--q-blue-fill); box-shadow: none; }
 .q-help { flex: none; width: 44px; height: 44px; margin: -10px -10px -10px 0; display: flex; align-items: center; justify-content: center; color: var(--q-blue); }
 /* That both have agreed (the terminal's DialogConsent): framed as the lists are, the box under
    their radio dots. */
@@ -415,10 +424,9 @@ html.dark .q-app, html.dark .q-tokens {
 .q-consent .q-tick { align-items: center; gap: 10px; padding: 0; }
 .q-consent .q-box { margin-top: 0; }
 .q-consent .q-tick-text b { font-size: var(--fs-body); line-height: 19px; }
-.q-switch { flex: none; position: relative; width: 50px; height: 30px; border-radius: 15px; background: #e9e9eb; transition: background .18s; }
-html.dark .q-app .q-switch { background: #39393d; }
+.q-switch { flex: none; position: relative; width: 50px; height: 30px; border-radius: 15px; background: var(--q-switch-track); transition: background .18s; }
 .q-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform .18s; }
-.q-switch.is-on { background: var(--q-blue); }
+.q-switch.is-on { background: var(--q-blue-fill); }
 .q-switch.is-on::after { transform: translateX(20px); }
 .q-switch.is-off { opacity: .5; }
 
@@ -479,7 +487,7 @@ html.dark .q-app .q-switch { background: #39393d; }
 .q-menu-buttons { display: flex; gap: 12px; margin-top: 16px; }
 .q-menu-buttons > .q-primary { flex: 1.6; }
 .q-menu-buttons > .q-secondary { flex: 1; padding: 0 10px; }
-.q-primary.is-online { background: var(--q-online); }
+.q-primary.is-online:not(.is-off) { background: var(--q-online-fill); }
 .q-secondary.is-danger { color: var(--q-red); box-shadow: inset 0 0 0 1px var(--q-red-line); }
 .q-secondary.is-off { color: var(--q-tert); box-shadow: inset 0 0 0 1px var(--q-sep); }
 .q-menu-cancel { display: flex; justify-content: center; padding: 8px 0 2px; }
@@ -510,24 +518,24 @@ html.dark .q-app .q-switch { background: #39393d; }
 .q-op.is-off .q-op-circle, .q-op:disabled .q-op-circle { background: var(--q-dis); color: var(--q-tert); }
 .q-op.is-off .q-op-name, .q-op:disabled .q-op-name { color: var(--q-tert); }
 /* The folding band: 280 ms from the rounded box inside the margins to the edges. */
-.q-band { --q-band-line: rgba(127, 127, 127, .18); margin: 16px 0 0; border-radius: 14px; background: var(--q-page); transition: margin .28s ease, border-radius .28s ease, box-shadow .28s ease; }
+.q-band { --q-band-line: rgba(127, 127, 127, .18); margin: 16px 0 0; border-radius: 14px; background: var(--q-page); transition: margin .22s ease, border-radius .22s ease, box-shadow .22s ease; }
 .q-band.is-open { margin-left: calc(-1 * var(--q-inset)); margin-right: calc(-1 * var(--q-inset)); border-radius: 0; box-shadow: inset 0 1px 0 var(--q-band-line), inset 0 -1px 0 var(--q-band-line); }
 .q-band-item + .q-band-item { border-top: 1px solid var(--q-band-line); }
-.q-band-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 14px 12px 14px 16px; color: var(--q-text); text-align: left; transition: padding .28s ease; }
+.q-band-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 14px 12px 14px 16px; color: var(--q-text); text-align: left; transition: padding .22s ease; }
 .q-band.is-open .q-band-head { padding-left: var(--q-inset); padding-right: calc(var(--q-inset) - 4px); }
 .q-band-item.is-open .q-band-head { padding-bottom: 4px; }
 .q-band-head span { flex: 1; min-width: 0; font-size: var(--fs-control); font-weight: 600; line-height: 20px; }
 /* An operation done on the terminal only: its title in grey, its sentence without a button under it. */
 .q-band-item.is-told .q-band-head { color: var(--q-muted); }
 .q-app .q-band-item.is-told .q-band-body p { margin-bottom: 18px; }
-.q-band-chev { flex: none; color: var(--q-muted); transition: transform .28s ease; }
+.q-band-chev { flex: none; color: var(--q-muted); transition: transform .22s ease; }
 .q-band-item.is-open .q-band-chev { transform: rotate(180deg); }
-.q-band-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .28s ease, opacity .2s ease; }
+.q-band-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .22s ease, opacity .2s ease; }
 .q-band-item.is-open .q-band-body { grid-template-rows: 1fr; opacity: 1; }
 .q-band-body > div { overflow: hidden; min-height: 0; padding: 0 var(--q-inset); }
 .q-app .q-band-body p { margin: 0 0 12px; font-size: var(--fs-caption); line-height: 17px; color: var(--q-muted); }
 .q-band-act { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 48px; margin: 0 0 16px; border-radius: 12px; background: var(--q-card); color: var(--q-red); box-shadow: inset 0 0 0 1px var(--q-red-line); font-size: var(--fs-control); font-weight: 600; }
-.q-band-act.is-primary { background: var(--q-blue); color: #fff; box-shadow: none; }
+.q-band-act.is-primary { background: var(--q-blue-fill); color: #fff; box-shadow: none; }
 .q-band-act.is-off { background: rgba(127, 127, 127, .12); color: var(--q-tert); box-shadow: none; cursor: default; }
 /* 移除 is the lesser choice under 未到场: small red text (maintainer 2026-12-21). */
 .q-band-text { display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; min-height: 40px; margin: -10px 0 8px; color: var(--q-red); font-size: var(--fs-caption); font-weight: 600; }
