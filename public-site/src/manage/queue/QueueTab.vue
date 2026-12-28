@@ -1,10 +1,10 @@
 <script setup>
 // The tab 排队登记 (ManagementQueueTab; plan docs/plans/management-redesign-2026-12.md, 二 排队状态,
 // mockup m_queue; A1 and B2 of management-additions): the venue and its terminal, the operations
-// waiting for the terminal, the notices, the machine cards drawn as the player app draws them,
-// and the footer. A registration, a position or a machine opens its own sheet (QueueSheetHost);
+// waiting for the terminal, the notices, and the machine cards drawn as the player app draws
+// them. A registration, a position or a machine opens its own sheet (QueueSheetHost);
 // 创建登记 and 调整等待顺序 are full pages. From 900 px the cards stand in two columns (B2).
-// The 30-second refresh the footer promises runs in store.js, for every tab; pulling the page
+// The 30-second refresh runs in store.js, for every tab; pulling the page
 // down (PullRefresh in the shell) reads at once.
 import { computed, ref } from 'vue'
 import HeaderButton from '../components/HeaderButton.vue'
@@ -76,7 +76,6 @@ const emptyText = computed(() => {
         <QueueMachineCard v-for="machine in machines" :key="machine.id" :overview="overview" :machine="machine"
           :now-millis="nowMillis" :names="names" />
       </div>
-      <p class="m-footer-note">{{ isWide ? '数据每 30 秒自动刷新' : '数据每 30 秒自动刷新，下拉可立即刷新' }}</p>
     </template>
   </div>
 </template>

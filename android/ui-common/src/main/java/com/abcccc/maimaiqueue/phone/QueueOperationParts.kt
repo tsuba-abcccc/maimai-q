@@ -133,7 +133,11 @@ fun QueuePanelButton(
 /** The line that names who operates, above a confirmation's button (mockup .opnote). */
 @Composable
 fun OperatorNote(text: String) {
-    Text(text, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 12.dp).fillMaxWidth())
+    // Text outside a card: on the title's line where the sheet has one (LocalDialogTextInset).
+    Text(
+        text, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp,
+        modifier = Modifier.padding(top = 12.dp).fillMaxWidth().padding(horizontal = com.abcccc.maimaiqueue.LocalDialogTextInset.current)
+    )
 }
 
 /**

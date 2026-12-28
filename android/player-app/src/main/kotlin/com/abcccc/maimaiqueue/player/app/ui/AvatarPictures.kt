@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.abcccc.maimaiqueue.NeutralBadgeBackground
 import com.abcccc.maimaiqueue.player.app.appGraph
+import com.abcccc.maimaiqueue.player.readLimitedBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,11 +51,7 @@ object AvatarPictures {
                 connection.readTimeout = 15_000
                 val bytes = try {
                     if (connection.responseCode !in 200..299) return@withContext null
-                    connection.inputStream.use { input ->
-                        val data = input.readNBytes(MAX_BYTES + 1)
-                        if (data.size > MAX_BYTES) return@withContext null
-                        data
-                    }
+                    connection.inputStream.use { it.readLimitedBytes(MAX_BYTES) }
                 } finally {
                     connection.disconnect()
                 }

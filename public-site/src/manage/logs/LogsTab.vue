@@ -95,7 +95,7 @@ async function load(reset) {
   } catch (error) {
     if (mine !== generation) return
     if (reset && !list.logs.length) list.failed = true
-    else fail(failureText(error, '操作日志读取失败'), NOT_DONE_TITLE)
+    else fail(failureText(error, '暂时无法读取操作日志，请稍后重试。'), NOT_DONE_TITLE)
   }
   list.loading = false
   list.loadingMore = false
@@ -243,9 +243,8 @@ watch(machineChoices, (choices) => {
 
 // --- the entries and 回溯排队状态 (R1) ------------------------------------------------------------
 
-/** R1 of management-rollback: the second sentence where entries can be rolled back. */
-const intro = computed(() => '显示排队状态的变动，以及现场终端上的设置修改、玩家资料修改和系统记录，不包含联系方式。' +
-  (rollbackOffered.value ? '点按本次开启登记排队之后的一项操作，可以将排队状态回溯到这项操作刚完成时。' : ''))
+/** R1 of management-rollback: a sentence only where entries can be rolled back. */
+const intro = computed(() => (rollbackOffered.value ? '点按本次开启登记排队之后的一项操作，可以将排队状态回溯到这项操作刚完成时。' : ''))
 
 /**
  * Rolling back is offered where the terminal keeps states (available_since), as the app; a
@@ -317,7 +316,7 @@ watch(() => rollback.entry, (entry) => {
     <TabHeader title="操作日志" icon="log" />
     <OfflineNotice />
     <!-- The server's queue log plus the terminal's own records (contract 八). -->
-    <p class="m-logs-intro">{{ intro }}</p>
+    <p v-if="intro" class="m-logs-intro">{{ intro }}</p>
     <div class="m-logs-chips">
       <!-- C7: the day (today first, then the days the server keeps); the chip that is on. -->
       <button type="button" class="m-logs-chip is-date" @click="showSheet(DATE_SHEET)">
@@ -340,14 +339,13 @@ watch(() => rollback.entry, (entry) => {
     </div>
     <template v-else-if="list.failed && !list.logs.length">
       <div class="m-logs-empty">
-        <p class="m-logs-empty-title">暂时无法读取操作日志</p>
-        <p class="m-logs-empty-text">队列状态仍可正常查看。请稍后重新读取操作日志。</p>
+        <p class="m-logs-empty-text">暂时无法读取操作日志，请稍后重试。</p>
       </div>
       <TextLink text="重新读取" @click="load(true)" />
     </template>
     <div v-else-if="!list.logs.length" class="m-logs-empty">
       <p class="m-logs-empty-title">{{ filtering ? '这个筛选范围内没有操作日志' : '还没有可显示的操作日志' }}</p>
-      <p class="m-logs-empty-text">现场终端同步后发生的队列变动会显示在这里。</p>
+      <p v-if="!filtering" class="m-logs-empty-text">现场终端同步后发生的队列变动会显示在这里。</p>
     </div>
     <template v-else>
       <!-- M1: the rows under their day, each a white card (.lv); every row opens its entry. -->

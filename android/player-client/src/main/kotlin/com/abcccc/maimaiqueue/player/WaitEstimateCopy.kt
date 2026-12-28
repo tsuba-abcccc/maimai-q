@@ -76,6 +76,11 @@ object WaitEstimateCopy {
         return nowMillis + minutes * 60_000L > closesAtMillis
     }
 
+    /** 可能晚于 HH:mm 闭店, on a machine whose wait ends after closing time (the terminal's and the website's words); else null. */
+    fun lateForClosing(minutes: Int?, closesAtMillis: Long?, nowMillis: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String? =
+        if (closesAtMillis == null || !waitExtendsPastClosing(minutes, closesAtMillis, nowMillis)) null
+        else "可能晚于 ${PairedQueueCopy.clockTime(closesAtMillis, zone)} 闭店"
+
     /** The sentence of the closing-time warning; [closingTime] is HH:mm or null. */
     fun closingWarningText(
         machineName: String,

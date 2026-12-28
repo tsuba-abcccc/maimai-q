@@ -1,5 +1,5 @@
 <script setup>
-// 这台设备 › 在这台设备上推送, under the four kinds of 排队通知 (1.2.0, web-account-2026-12.html).
+// 网页推送 › 在这台设备上推送, under the four kinds of 排队通知 (1.2.0, web-account-2026-12.html).
 // It takes effect at once, apart from 保存设置: on asks the system's permission (only now, when
 // the player turns it on), subscribes this browser and saves the subscription with the server;
 // off removes both. Where it cannot be used the switch is grey and says why: an iPhone has to add
@@ -21,7 +21,7 @@ const props = defineProps({
 })
 
 const PUSH_LINES = {
-  AVAILABLE: '开启后，上面选择的排队通知也会推送到这台设备。即将轮到和签到时限将到的提醒仅在移动端提供。',
+  AVAILABLE: '开启后，上面选择的排队通知也会推送到这台设备。',
   IOS_NOT_INSTALLED: 'iPhone 需要先将网页端添加到主屏幕，并从主屏幕打开后才能开启推送。',
   DENIED: '这台设备已关闭网页端的通知权限，请在系统设置中允许后再开启。',
   UNSUPPORTED: '当前浏览器不支持推送通知。'
@@ -160,7 +160,7 @@ async function toggle() {
 
 <template>
   <template v-if="configured">
-    <p class="q-label">这台设备</p>
+    <p class="q-label">网页推送</p>
     <div class="q-list">
       <div class="q-li push-row" :class="{ 'is-off': !usable }">
         <span class="q-li-main">

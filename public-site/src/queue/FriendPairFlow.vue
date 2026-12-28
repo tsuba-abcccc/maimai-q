@@ -6,7 +6,7 @@ import OperationIcon from './OperationIcon.vue'
 import OperationResultList from './OperationResultList.vue'
 import SoloPassTickBox from './SoloPassTickBox.vue'
 import { CHANGES_TITLE, friendPairDialog } from './operationDialogs.js'
-import { FRIEND_PAIR_TEXT } from './queueActionAvailability.js'
+import { FRIEND_PAIR_NO_CANDIDATE_REASON, FRIEND_PAIR_TEXT } from './queueActionAvailability.js'
 
 // 与朋友共同游玩 with a registration that already waits at the same machine, on one page as the
 // terminal's 选择现有登记 (2026-12-22): the friends' registrations as a radio list, each with its
@@ -93,14 +93,15 @@ function confirm() {
         <span class="q-li-main"><b>{{ row.name }}</b><span><DotText :text="row.reason || row.description.replace(/。$/, '')" /></span></span>
       </button>
     </div>
-    <p v-else class="q-note-line">当前没有可用于组成固定组合的其他等待登记。</p>
+    <p v-else class="q-note-line">{{ FRIEND_PAIR_NO_CANDIDATE_REASON }}</p>
     <template v-if="friend">
       <SoloPassTickBox v-if="passingOffered" v-model="pairPassing" fixed-pair short :disabled="disabled"
         :explanation-shown="passingExplanationShown" :explanation-key="passingExplanationKey" />
       <span class="q-label">{{ CHANGES_TITLE }}</span>
       <OperationResultList v-if="outcome.rows.length" :rows="outcome.rows" />
       <p class="q-note-line" :class="{ 'is-first': !outcome.rows.length }">{{ outcome.note }}</p>
-      <div class="q-consent">
+      <span class="q-label">双方同意</span>
+      <div class="q-consent" style="margin-top: 0">
         <button type="button" class="q-tick" role="checkbox" :aria-checked="consent ? 'true' : 'false'" :disabled="disabled"
           @click="consent = !consent; reason = ''">
           <span class="q-box" :class="{ 'is-on': consent }"><TickMark v-if="consent" :size="15" :stroke-width="3" aria-hidden="true" /></span>
@@ -108,7 +109,7 @@ function confirm() {
         </button>
       </div>
     </template>
-    <p v-if="reason || error || selectionChanged" class="q-hint is-warn" role="alert">{{ reason || error || '等待顺序或登记状态已经发生变化，请重新选择朋友。' }}</p>
+    <p v-if="reason || error || selectionChanged" class="q-hint is-warn" role="alert">{{ reason || error || '等待顺序或登记状态已发生变化，请重新选择朋友的登记。' }}</p>
     <div class="q-confirm-row">
       <button type="button" class="q-secondary" @click="emit('back')">取消</button>
       <button type="button" class="q-primary" :class="{ 'is-off': !friend || !consent }"

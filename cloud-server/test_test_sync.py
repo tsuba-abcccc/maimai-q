@@ -1,5 +1,6 @@
 """Test sync (docs/plans/test-sync-plan-2026-12.md): a copy of the venue's data that leaves no trace."""
 
+import copy
 import json
 import sqlite3
 import time
@@ -1047,11 +1048,19 @@ class TestSyncTest(unittest.TestCase):
         snapshot["queue_id"] = "00000000-0000-0000-0000-0000000000aa"
         snapshot["player_notices_supported"] = True
         snapshot["recent_events"] = [
-            self.noticed_event(1, self.player_notice("PLAYING", "TURN", topic="turn"))
+            self.noticed_event(1, self.player_notice("WITHDRAWN", "TURN", topic="turn"))
         ]
         response = self.client.post("/api/queue-status", json=snapshot, headers=headers)
         self.assertEqual(204, response.status_code, response.get_json())
         self.assertEqual([self.push_endpoint], [message["endpoint"] for message in sent])
+        # So are the server's own reminders, of the registrations of the test only.
+        snapshot = copy.deepcopy(snapshot)
+        snapshot.update(revision=2, recent_events=[])
+        snapshot["machines"]["A"]["waiting_positions"][0]["registrations"][0]["next_group"] = True
+        for _ in range(2):
+            response = self.client.post("/api/queue-status", json=snapshot, headers=headers)
+            self.assertEqual(204, response.status_code, response.get_json())
+        self.assertEqual([self.push_endpoint] * 2, [message["endpoint"] for message in sent])
 
         before = self.rows()
         switched_off = self.phone.delete(

@@ -103,7 +103,10 @@ function confirm() {
     <SheetText :text="lead" />
     <div class="m-sheet-line"></div>
     <p v-if="grace" class="m-warning">闭店收尾期间，只能移除本轮玩家的登记并开始下一轮。</p>
-    <ChoiceList v-else :choices="choices" :selected="selected" @select="(choice) => { chosen = choice.key }" />
+    <template v-else>
+      <p class="m-dialog-heading is-first">结束方式</p>
+      <ChoiceList :choices="choices" :selected="selected" @select="(choice) => { chosen = choice.key }" />
+    </template>
     <p class="m-dialog-heading" :class="{ 'is-first': grace }">确认后的变化</p>
     <ResultList :rows="rows" />
     <SheetActions :danger="selected === 'remove'" :icon="selected === 'remove' ? 'remove-registration' : 'end-round'"

@@ -140,6 +140,25 @@ enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = 
         )
     ),
 
+    /** 排队状态: the playing position over two waiting rows, shared by the title and both phone apps. */
+    QUEUE_STATUS(
+        listOf(
+            OperationIconPath(roundedRectPath(3f, 3.5f, 18f, 7f, 2f)),
+            OperationIconPath("M3.5 15h17M3.5 20h11")
+        )
+    ),
+
+    /**
+     * 玩家资料, one's own: one person (the player app's chosen tab icon, 2026-11-28). Everybody's
+     * profiles are [PROFILE_LIBRARY] (maintainer 2026-12-27: “玩家资料是单人，玩家资料库是双人”).
+     */
+    PLAYER_PROFILE(
+        listOf(
+            OperationIconPath(circlePath(12f, 8f, 3.8f)),
+            OperationIconPath("M4.5 20.5v-.8a5.2 5.2 0 0 1 5.2-5.2h4.6a5.2 5.2 0 0 1 5.2 5.2v.8")
+        )
+    ),
+
     /** 组成固定组合: two links of a chain. */
     FORM_PAIR(
         listOf(
@@ -220,6 +239,19 @@ enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = 
         red = true
     ),
 
+    /**
+     * 扫码, 重新扫码 and 扫描现场终端上的二维码: the four corners of a viewfinder and a line across
+     * (candidate 甲 of the player app's 扫码, chosen 2026-11-30). An operation as the others, so its
+     * buttons, rows and titles carry it through the same parameters.
+     */
+    SCAN(
+        listOf(
+            OperationIconPath(
+                "M3 8V5.5A2.5 2.5 0 0 1 5.5 3H8M16 3h2.5A2.5 2.5 0 0 1 21 5.5V8M21 16v2.5a2.5 2.5 0 0 1-2.5 2.5H16M8 21H5.5A2.5 2.5 0 0 1 3 18.5V16M7 12h10"
+            )
+        )
+    ),
+
     /** 未到场: a person and a question mark. */
     NO_SHOW(
         listOf(
@@ -243,9 +275,11 @@ enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = 
         get() = when (this) {
             JOIN_QUEUE, LOG -> 4f
             FORM_PAIR -> 3.2f
+            PLAYER_PROFILE -> 3.5f
             LEAVE_QUEUE -> 3f
             CHANGE_PREFERENCE, POSTPONE -> 2.5f
             END_ROUND -> 2.4f
+            QUEUE_STATUS, SCAN -> 2f
             CHECK_IN, REMOVE_REGISTRATION, NO_SHOW, PROFILE_LIBRARY -> 1.8f
             RETURN_TO_WAITING, MOVE_INTO_PLAYING -> 1.5f
             DISSOLVE_PAIR -> 1.3f
@@ -254,14 +288,26 @@ enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = 
             ADVANCE_TO_POSITION -> 4.5f
         }
 
+    /**
+     * Where the eye puts the middle of the drawing on the 24 grid, top to bottom. Every icon is
+     * drawn around the middle of its grid but 结束本轮: the head of its arrow reaches below its line,
+     * and centred by that tip it looks too high. Its lower edge counts as half-way between the tip
+     * (21.7) and the line (16.4), so its middle is (4.4 + 19.05) / 2 (maintainer 2026-12-27:
+     * “把实际下边界和折线的下边界取中间值作为下边界”); the website has the same number.
+     */
+    val opticalCentreY: Float
+        get() = if (this == END_ROUND) 11.725f else 12f
+
     /** The empty room right of the drawing on the 24 grid. */
     val inkEnd: Float
         get() = when (this) {
             JOIN_QUEUE, LOG, LEAVE_QUEUE -> 4f
+            PLAYER_PROFILE -> 3.5f
             FORM_PAIR -> 3.2f
             END_ROUND -> 2.8f
             CHANGE_PREFERENCE, POSTPONE -> 2.5f
             ENTER_PLAYING -> 2.3f
+            QUEUE_STATUS, SCAN -> 2f
             RETURN_TO_WAITING, MOVE_INTO_PLAYING -> 2.1f
             PROFILE_LIBRARY -> 1.4f
             DISSOLVE_PAIR -> 1.3f

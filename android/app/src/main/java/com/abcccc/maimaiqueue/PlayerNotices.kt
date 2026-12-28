@@ -298,7 +298,7 @@ private fun keptRegistrationNotices(
         val partners = after.playing.filter { it.key != key }
         notice(
             PlayerNoticeKind.PLAYING,
-            "现在轮到本人游玩",
+            "现在轮到你游玩",
             "这份登记已进入游玩位置 ${context.machineId}" +
                 (if (partners.isEmpty()) "" else "，与${partners.quotedDisplayIds()}共同游玩") +
                 "。请前往 ${context.machineLabel}。"
@@ -596,7 +596,7 @@ internal fun transferNotices(
     }
 }.filterNot { actorKey != null && it.registrationKey == actorKey }
 
-/** 现在轮到本人游玩, after the system moved the registration to the other machine of its pair. */
+/** 现在轮到你游玩, after the system moved the registration to the other machine of its pair. */
 internal fun pairedArrivalNotices(
     destinationMachineId: String,
     destinationMachineLabel: String,
@@ -607,7 +607,7 @@ internal fun pairedArrivalNotices(
     PlayerNotice(
         registration.key,
         PlayerNoticeKind.ARRIVED,
-        "现在轮到本人游玩",
+        "现在轮到你游玩",
         "这份登记已自动转至 $destinationMachineLabel，并进入游玩位置 $destinationMachineId" +
             (if (partners.isEmpty()) "" else "，与${partners.quotedDisplayIds()}共同游玩") +
             "。请前往 $destinationMachineLabel。"

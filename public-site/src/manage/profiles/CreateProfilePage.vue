@@ -5,7 +5,6 @@ import { computed, nextTick, ref } from 'vue'
 import BarButton from '../components/BarButton.vue'
 import FieldHelp from '../components/FieldHelp.vue'
 import InputField from '../components/InputField.vue'
-import PageNote from '../components/PageNote.vue'
 import RadioRow from '../components/RadioRow.vue'
 import RowGroup from '../components/RowGroup.vue'
 import SectionLabel from '../components/SectionLabel.vue'
@@ -79,7 +78,7 @@ function create() {
 </script>
 
 <template>
-  <ProfileFullPage title="创建玩家资料" subtitle="创建后仍可在玩家资料库中编辑。">
+  <ProfileFullPage title="创建玩家资料">
     <SectionLabel text="昵称" />
     <InputField :model-value="nickname" placeholder="输入现场容易辨认的昵称" label="昵称" :error="Boolean(nicknameProblem)"
       @update:model-value="onNickname" />
@@ -90,16 +89,14 @@ function create() {
     <SectionLabel text="QQ 号" />
     <InputField :model-value="qq" placeholder="输入 QQ 号" label="QQ 号" inputmode="numeric" :error="Boolean(shownQqProblem)"
       @update:model-value="onQq" />
-    <FieldHelp :text="shownQqProblem || '5 至 12 位数字。'" :error="Boolean(shownQqProblem)" />
+    <FieldHelp v-if="shownQqProblem" :text="shownQqProblem" error />
     <SectionLabel text="QQ 显示范围" />
-    <PageNote text="现场终端的登记详情始终显示 QQ 号。请选择是否也在移动设备上显示。" style="margin-top: 6px" />
     <RowGroup style="--m-divider-inset: 48px">
-      <RadioRow :selected="visibility === 'TERMINAL_ONLY'" title="仅现场终端显示" description="移动设备上的登记详情不显示 QQ 号。" @click="visibility = 'TERMINAL_ONLY'" />
-      <RadioRow :selected="visibility === 'PUBLIC_WEBSITE'" title="在所有设备上显示" description="移动设备上的登记详情也会显示 QQ 号。" @click="visibility = 'PUBLIC_WEBSITE'" />
+      <RadioRow :selected="visibility === 'TERMINAL_ONLY'" title="仅现场终端显示" @click="visibility = 'TERMINAL_ONLY'" />
+      <RadioRow :selected="visibility === 'PUBLIC_WEBSITE'" title="在所有设备上显示" @click="visibility = 'PUBLIC_WEBSITE'" />
     </RowGroup>
 
     <SectionLabel text="默认游玩偏好" />
-    <PageNote text="使用这份资料创建登记时，默认采用这里的选择。" style="margin-top: 6px" />
     <RowGroup style="--m-divider-inset: 48px">
       <RadioRow :selected="preference === 'SOLO'" title="单人游玩" description="创建的登记将独自占用一个等待位置。" @click="preference = 'SOLO'" />
       <RadioRow :selected="preference === 'OPEN_TO_JOIN'" title="允许他人加入" description="创建的登记接受系统分配的共同游玩，以缩短等待时间。" @click="preference = 'OPEN_TO_JOIN'" />

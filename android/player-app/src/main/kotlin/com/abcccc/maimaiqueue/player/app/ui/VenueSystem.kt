@@ -2,25 +2,15 @@ package com.abcccc.maimaiqueue.player.app.ui
 
 import com.abcccc.maimaiqueue.phone.*
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.abcccc.maimaiqueue.PrimaryText
-import com.abcccc.maimaiqueue.SecondaryText
 import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.ComponentVersion
@@ -30,18 +20,21 @@ import com.abcccc.maimaiqueue.player.VersionComponent
 import com.abcccc.maimaiqueue.player.app.BuildConfig
 import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
+import com.abcccc.maimaiqueue.player.app.storage.SecureTokens
+import com.abcccc.maimaiqueue.player.app.storage.venueAfterRemoval
 
-// 机厅与系统 (design Q6, mockup Q6): the current venue as the website's dialog lists it, the saved
-// venues (switching, adding), and 版本信息 with the website's labels and lines (QueueStatusPanel.vue,
-// clientVersionRows), plus the app's own version on the 移动端 row.
+// 机厅与系统 (design Q6, mockup Q6), drawn with Miuix's own sections and rows: the current venue
+// as the website's dialog lists it, the saved venues (switching, adding), and 版本信息 with the
+// website's labels and lines (QueueStatusPanel.vue, clientVersionRows), plus the app's own
+// version on the 移动端 row.
 
 /** What the page has read. */
 class VenueSystemState {
     var versions by mutableStateOf<ServerVersions?>(null)
     var loading by mutableStateOf(false)
     var error by mutableStateOf(false)
-    /** The version row opened to its lines. */
-    var expanded by mutableStateOf<String?>(null)
+    /** The version component whose lines are shown in the bottom sheet. */
+    var selectedVersion by mutableStateOf<String?>(null)
 }
 
 /** The website's VERSION_STATUS_LABELS. */
@@ -79,91 +72,153 @@ fun VenueSystemScreen(
     current: SavedVenue?,
     onBack: () -> Unit,
     onSwitch: (SavedVenue) -> Unit,
+    loginKind: (SavedVenue) -> String?,
+    onRemove: (SavedVenue) -> Unit,
     onAdd: () -> Unit,
     onRetry: () -> Unit
 ) {
-    FullPage(title = "机厅与系统", subtitle = "当前机厅、现场终端和版本信息", onBack = onBack) {
+    var removing by remember(current, venues) { mutableStateOf(false) }
+    FullPage(title = "当前机厅", onBack = onBack) {
         val snapshot = data.snapshot
         val fields = snapshot?.fields
-        SectionLabel("当前机厅")
-        RowGroup {
-            KeyValueRow("机厅名称", fields?.venue?.name?.takeIf(String::isNotEmpty) ?: current?.name?.takeIf(String::isNotEmpty) ?: "尚未提供")
-            RowDivider()
-            KeyValueRow("机厅 ID", fields?.venue?.code?.takeIf(String::isNotEmpty) ?: "尚未分配")
-            RowDivider()
-            KeyValueRow("现场终端", data.terminalName ?: "尚未上报")
-            RowDivider()
+        FormTitle("机厅信息")
+        FormCard {
+            FormInfoRow("机厅名称", fields?.venue?.name?.takeIf(String::isNotEmpty) ?: current?.name?.takeIf(String::isNotEmpty) ?: "尚未提供")
+            FormInfoRow("机厅 ID", fields?.venue?.code?.takeIf(String::isNotEmpty) ?: "尚未分配")
+            FormInfoRow("现场终端名称", data.terminalName ?: "尚未上报")
             val pageState = snapshot?.let { QueueSnapshot.pageState(it, System.currentTimeMillis(), loading = false, loadError = data.loadError) }
-            KeyValueRow(
+            FormInfoRow(
                 "终端状态",
                 QueueSnapshot.terminalStatusLabel(snapshot != null, pageState?.snapshotStale == true, fields?.terminalReportsOffline == true)
             )
         }
-        SectionLabel("已保存的机厅")
-        RowGroup {
+        FormTitle("已保存的机厅")
+        FormCard {
             venues.forEach { venue ->
-                val here = venue.origin == current?.origin
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = !here) { onSwitch(venue) }.padding(start = 14.dp, end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                        Text(venue.name.ifEmpty { venue.origin.substringAfter("://") }, color = PrimaryText, fontSize = 15.sp)
-                        if (venue.name.isNotEmpty()) Text(venue.origin.substringAfter("://"), color = SecondaryText, fontSize = 12.sp, lineHeight = 16.sp)
-                    }
-                    if (here) Icon(com.abcccc.maimaiqueue.TickIcon, null, tint = SystemBlue, modifier = Modifier.size(20.dp)) else RowChevron(18.dp)
-                }
-                RowDivider()
+                SavedVenueRow(venue, here = venue.origin == current?.origin, onSwitch = onSwitch)
             }
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onAdd).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("添加机厅", color = SystemBlue, fontSize = 15.sp)
+            ListRow(title = "添加机厅", arrow = true, onClick = onAdd)
+            if (venues.isNotEmpty()) ListRow(title = "移除机厅", arrow = true, onClick = { removing = true })
+        }
+        if (removing) {
+            RemoveVenueSheet(venues, current, loginKind, onDismiss = { removing = false }) { venue ->
+                removing = false
+                onRemove(venue)
             }
         }
-        SectionLabel("版本信息")
+        FormTitle("版本信息")
         val versions = state.versions
+        val components = versions?.components.orEmpty().filter { it.name.isNotEmpty() }
         when {
-            state.loading && versions == null -> PageNote("正在读取版本信息", centred = true)
-            versions == null -> {
-                PageNote("暂时无法读取版本信息，请稍后重试。", centred = true)
-                TextLink("重新读取", onClick = onRetry)
-            }
+            // A heading has its card under it, while reading and after a failure too.
+            state.loading && versions == null -> StateCard("正在读取版本信息")
+            versions == null -> StateCard("暂时无法读取版本信息，请稍后重试。", failed = true, onRetry = onRetry)
             else -> {
-                if (state.error) PageNote("更新失败，以下为上次读取的结果。")
-                RowGroup {
-                    versions.components.filter { it.name.isNotEmpty() }.forEachIndexed { index, component ->
-                        if (index > 0) RowDivider()
-                        val open = state.expanded == component.key
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { state.expanded = if (open) null else component.key }
-                                .padding(start = 14.dp, end = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(component.name, color = PrimaryText, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                            Text(versionSummary(component), color = SecondaryText, fontSize = 14.sp)
-                            Spacer(Modifier.size(4.dp))
-                            RowChevron(18.dp)
-                        }
-                        if (open) {
-                            // The website's lines; the 移动端 row also says which app is installed here.
-                            val lines = buildList {
-                                if (component.key == "mobile") add("这台手机" to "${BuildConfig.VERSION_NAME}（构建 ${BuildConfig.VERSION_CODE}）")
-                                if (component.available) {
-                                    val currentText = versionText(component.current)
-                                    add("当前版本" to (currentText ?: if (component.key == "terminal") "尚未上报" else "未知"))
-                                    val offered = if (component.key == "terminal") versionText(component.offered) else null
-                                    if (offered != null && offered != currentText) add("可安装版本" to offered)
-                                    versionText(component.published)?.let { add("项目最新版本" to it) }
-                                }
-                            }
-                            lines.forEach { (label, value) -> KeyValueRow(label, value) }
-                            component.notice?.let {
-                                Text(it, color = SecondaryText, fontSize = 11.sp, lineHeight = 16.5.sp, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
-                            }
-                        }
+                FormCard {
+                    components.forEach { component ->
+                        VersionComponentRow(
+                            component = component,
+                            onClick = { state.selectedVersion = component.key },
+                        )
                     }
                 }
+                // A note about the card stands under it.
+                if (state.error) FormHelp("更新失败，以上为上次读取的结果。", error = true)
             }
         }
-        Spacer(Modifier.size(12.dp))
+        // One part's versions, in the app's own sheet: its name as the title, the rows in one card
+        // (one group needs no heading), what there is to say about them under the card.
+        components.firstOrNull { it.key == state.selectedVersion }?.let { component ->
+            AppSheet(onDismiss = { state.selectedVersion = null }) {
+                SheetTitle(component.name)
+                SheetTopLine()
+                FormCard { versionLines(component).forEach { (label, value) -> FormInfoRow(label, value) } }
+                component.notice?.let { FormHelp(it) }
+            }
+        }
     }
+}
+
+/** The website's lines of a version component; 移动端 also says which app is installed here. */
+private fun versionLines(component: VersionComponent): List<Pair<String, String>> = buildList {
+    if (component.key == "mobile") add("这台手机" to "${BuildConfig.VERSION_NAME}（构建 ${BuildConfig.VERSION_CODE}）")
+    if (component.available) {
+        val currentText = versionText(component.current)
+        add("当前版本" to (currentText ?: if (component.key == "terminal") "尚未上报" else "未知"))
+        val offered = if (component.key == "terminal") versionText(component.offered) else null
+        if (offered != null && offered != currentText) add("可安装版本" to offered)
+        versionText(component.published)?.let { add("项目最新版本" to it) }
+    }
+}
+
+private val SavedVenue.host get() = origin.substringAfter("://")
+private val SavedVenue.label get() = name.ifEmpty { host }
+
+/** Keep the destructive action separate from the rows that switch immediately. */
+@Composable
+private fun RemoveVenueSheet(
+    venues: List<SavedVenue>,
+    current: SavedVenue?,
+    loginKind: (SavedVenue) -> String?,
+    onDismiss: () -> Unit,
+    onRemove: (SavedVenue) -> Unit
+) {
+    var selected by remember(venues) { mutableStateOf(venues.singleOrNull()) }
+    AppSheet(onDismiss = onDismiss) {
+        SheetTitle("移除机厅")
+        val target = selected
+        if (venues.size > 1) {
+            SheetText("请选择要从这台手机移除的机厅。")
+            SheetTopLine()
+            FormCard {
+                venues.forEach { venue ->
+                    ChoiceRow(
+                        selected = venue == target,
+                        title = venue.label,
+                        summary = listOfNotNull(
+                            "当前机厅".takeIf { venue.origin == current?.origin },
+                            venue.host.takeIf { venue.name.isNotEmpty() }
+                        ).joinToString("·").ifEmpty { null },
+                        onClick = { selected = venue },
+                    )
+                }
+            }
+        } else if (target != null) {
+            SheetText("从这台手机移除“${target.label}”？")
+        }
+        if (target != null) {
+            val session = when (loginKind(target)) {
+                SecureTokens.ACCOUNT -> "这台手机将退出该机厅的玩家账户，停止接收该机厅的排队通知。"
+                SecureTokens.MEMORY -> "这台手机将不再记住该机厅的玩家资料，停止接收该机厅的排队通知。"
+                else -> ""
+            }
+            val next = venueAfterRemoval(venues, current, target)
+            val switch = if (target.origin == current?.origin && next != null) "移除后将切换到“${next.label}”。" else ""
+            SheetText("${session}玩家资料和登记不受影响。", follows = true)
+            if (switch.isNotEmpty()) SheetText(switch, follows = true)
+        }
+        SheetActions(
+            confirmText = "移除", onConfirm = { target?.let(onRemove) }, onCancel = onDismiss,
+            danger = true, enabled = target != null, disabledReason = "请先选择机厅。",
+        )
+    }
+}
+
+/** A saved venue: the current one has a tick and cannot be clicked, the others switch to it. */
+@Composable
+private fun SavedVenueRow(venue: SavedVenue, here: Boolean, onSwitch: (SavedVenue) -> Unit) {
+    // The saved venues are a choice of one: the current one is blue with the tick, as any chosen
+    // row; pressing another switches to it.
+    ChoiceRow(
+        selected = here,
+        title = venue.label,
+        summary = venue.host.takeIf { venue.name.isNotEmpty() },
+        onClick = { if (!here) onSwitch(venue) },
+    )
+}
+
+/** One part of 版本信息: its name, the version summary, and the arrow opening its bottom sheet. */
+@Composable
+private fun VersionComponentRow(component: VersionComponent, onClick: () -> Unit) {
+    ListRow(title = component.name, value = versionSummary(component), arrow = true, onClick = onClick)
 }

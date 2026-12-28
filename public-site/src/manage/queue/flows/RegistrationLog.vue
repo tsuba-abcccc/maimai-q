@@ -55,7 +55,7 @@ function more() {
   <div class="m-sheet-line"></div>
   <PageNote v-if="loading && !logs.length" text="正在读取日志" centred class="q-note-18" />
   <template v-else-if="failed && !logs.length">
-    <PageNote text="暂时无法读取日志" centred class="q-note-18" />
+    <PageNote text="暂时无法读取日志，请稍后重试。" centred class="q-note-18" />
     <TextLink text="重新读取" @click="load" />
   </template>
   <PageNote v-else-if="!logs.length" text="这份登记还没有日志" centred class="q-note-18" />

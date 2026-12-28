@@ -2,7 +2,7 @@ package com.abcccc.maimaiqueue.player.app.update
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +41,8 @@ object AppUpdater {
         private set
     var status by mutableStateOf("")
         private set
+    var feedback by mutableStateOf("")
+        private set
     /** The percent downloaded while a download runs. */
     var progress by mutableStateOf<Int?>(null)
         private set
@@ -62,6 +64,7 @@ object AppUpdater {
         update = null
         apk = null
         status = ""
+        feedback = ""
         progress = null
         quietCheckedAt = 0L
     }
@@ -92,7 +95,6 @@ object AppUpdater {
                 (known == null || found.versionCode > known.versionCode)
             ) {
                 update = found
-                status = "发现新版本 ${found.versionName}。"
             }
         }
     }
@@ -114,11 +116,14 @@ object AppUpdater {
             else -> "安装更新"
         }
 
-    /** What the page shows under the button. */
-    val shownStatus: String get() = progress?.let { "正在下载安装包，已完成 $it%。" } ?: status
+    fun dismissFeedback(message: String) {
+        if (feedback == message) feedback = ""
+    }
 
     fun act(context: Context, api: PlayerApi) {
         if (origin == null || busy) return
+        status = ""
+        feedback = ""
         val appContext = context.applicationContext
         val candidate = update
         val ready = apk
@@ -133,16 +138,15 @@ object AppUpdater {
                     status = "正在检查更新。"
                     val result = withContext(Dispatchers.IO) { api.checkMobileUpdate(BuildConfig.VERSION_CODE.toLong()) }
                     update = result
-                    status = if (result == null) "当前已是最新版本。" else "发现新版本 ${result.versionName}。"
+                    status = ""
+                    if (result == null) feedback = "当前已是最新版本。"
                 } else {
                     progress = 0
-                    status = "正在下载安装包。"
                     val file = withContext(Dispatchers.IO) {
                         download(appContext, candidate) { percent -> scope.launch { if (busy) progress = percent } }
                     }
                     progress = null
                     apk = file
-                    status = "安装包已校验。确认安装后，应用将关闭。"
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -193,7 +197,7 @@ object AppUpdater {
             }
             require(hash.digest().joinToString("") { "%02x".format(it) } == update.sha256)
             val info = context.packageManager.getPackageArchiveInfo(temp.path, 0)
-            require(info?.packageName == context.packageName && info.longVersionCode == update.versionCode)
+            require(info != null && info.packageName == context.packageName && info.longVersionCode == update.versionCode)
             val apk = File(dir, "${update.sha256}.apk")
             check(temp.renameTo(apk))
             return apk
@@ -207,7 +211,7 @@ object AppUpdater {
             if (!context.packageManager.canRequestPackageInstalls()) {
                 status = "请在系统设置中允许安装应用。返回后点按“安装更新”。"
                 context.startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
                 )
             } else {
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", ready)

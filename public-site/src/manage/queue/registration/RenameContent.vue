@@ -64,7 +64,7 @@ function save() {
 
 <template>
   <SheetTitle title="修改登记昵称" />
-  <SheetText text="只修改这份登记显示的昵称，不会修改玩家资料。" />
+  <SheetText v-if="registration.profileId !== null" text="只修改这份登记显示的昵称，不会修改玩家资料。" />
   <div class="m-sheet-line"></div>
   <SectionLabel text="昵称" />
   <InputField :model-value="text" placeholder="例如：Rin" :error="Boolean(error) || taken" autofocus label="昵称"

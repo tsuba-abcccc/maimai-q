@@ -46,9 +46,7 @@ class UrlConnectionPlayerHttp : PlayerHttp {
             val stream = if (status in 200..399) connection.inputStream else connection.errorStream
             val body = stream?.use { input ->
                 // Answers are small JSON objects; anything larger is not from this server.
-                val bytes = input.readNBytes(MAX_RESPONSE_BYTES + 1)
-                if (bytes.size > MAX_RESPONSE_BYTES) throw IOException("response too large")
-                String(bytes, Charsets.UTF_8)
+                String(input.readLimitedBytes(MAX_RESPONSE_BYTES), Charsets.UTF_8)
             }.orEmpty()
             return PlayerHttpResponse(status, body)
         } catch (error: IOException) {

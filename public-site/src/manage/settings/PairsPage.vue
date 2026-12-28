@@ -8,7 +8,6 @@ import FieldHelp from '../components/FieldHelp.vue'
 import FullPage from '../components/FullPage.vue'
 import NoticeBox from '../components/NoticeBox.vue'
 import RowGroup from '../components/RowGroup.vue'
-import SectionLabel from '../components/SectionLabel.vue'
 import SwitchRow from '../components/SwitchRow.vue'
 import { canOperate, closeSheet, isPending, state } from '../store.js'
 import AddPairSheet from './AddPairSheet.vue'
@@ -85,14 +84,13 @@ function save() {
   <FullPage v-if="!saved || !draft" title="一对机台">
     <NoticeBox text="当前终端版本不支持这项设置。" tone="warning" />
   </FullPage>
-  <FullPage v-else title="一对机台" subtitle="修改后点按“保存”，由现场终端执行。">
+  <FullPage v-else title="一对机台">
     <SettingsLockNotice :access="access" :capability="access.capabilities.pairedMachineQueueEdit" />
     <RowGroup :top="14">
       <SwitchRow title="允许系统在一对机台之间安排登记" description="开启后，玩家可以允许系统在一对机台之间安排自己的登记。"
         :checked="draft.enabled" :enabled="editable" @change="draft = { ...draft, enabled: $event }" />
     </RowGroup>
-    <SectionLabel text="一对机台" />
-    <RowGroup>
+    <RowGroup :top="14">
       <SettingsKeyValueRow v-if="!draft.pairs.length" label="尚未添加一对机台。" />
       <div v-for="(pair, index) in draft.pairs" :key="pair.join(':')" class="s-pair">
         <span class="s-pair-name"><DotText :text="pairName(pair)" /></span>

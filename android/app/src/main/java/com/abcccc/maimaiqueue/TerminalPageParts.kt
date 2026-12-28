@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,8 @@ internal fun TerminalPageHeader(
     backText: String = "返回",
     /** One sentence under the title; ⋮ in it is drawn as the 更多 button. */
     subtitle: String? = null,
+    /** Leaves the sentence's line free on a page without one. */
+    keepsSubtitleLine: Boolean = false,
     /** The operation's icon before the title, as a dialog's title has it (加入排队, 操作日志). */
     icon: OperationIcon? = null,
     /** After the time, such as 完成. */
@@ -110,6 +113,8 @@ internal fun TerminalPageHeader(
                 fontSize = QueueTextSize.Body,
                 lineHeight = 20.sp
             )
+        } else if (keepsSubtitleLine) {
+            Spacer(Modifier.height(2.dp + with(LocalDensity.current) { 20.sp.toDp() }))
         }
     }
 }

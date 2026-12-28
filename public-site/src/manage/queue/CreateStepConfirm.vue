@@ -112,6 +112,7 @@ function submit() {
 
 /** A machine's line, as the terminal's: its wait for a new registration. */
 function machineDescription(candidate) {
+  if (candidate.registrationCount === 0) return '当前没有登记，可以直接开始。'
   const wait = newRegistrationWait(candidate)
   if (wait === '很快可以游玩') return '新登记很快可以游玩。'
   if (wait === '暂时无法估算') return '新登记预计等待时间暂时无法估算。'
@@ -158,8 +159,11 @@ function machineDescription(candidate) {
     }))" :selected="machineId" @select="(choice) => chooseMachine(choice.machine)" />
 
     <SectionLabel text="本次游玩偏好" />
-    <PageNote v-if="singlePlayer" style="margin-top: 10px"
-      :text="`${machine ? machine.name : '所选机台'} 仅能容纳一人游玩，本次将使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。`" />
+    <template v-if="singlePlayer">
+      <PageNote style="margin-top: 10px" text="本次将使用“单人游玩”。" />
+      <PageNote style="margin-top: 4px"
+        :text="`${machine ? machine.name : '所选机台'} 仅能容纳一人游玩。${profile ? '玩家资料中的默认游玩偏好不会改变。' : ''}`" />
+    </template>
     <template v-else-if="asks">
       <ChoiceList :choices="[
         { key: 'SOLO', title: '单人游玩', description: '这份登记将独自占用一个等待位置。' },

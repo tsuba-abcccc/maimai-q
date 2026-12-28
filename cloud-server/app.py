@@ -128,7 +128,7 @@ SEMANTIC_VERSION_PATTERN = re.compile(
 )
 # The version of this project server code, shown by /api/versions as 服务端. Raised with every
 # release (docs/plans/version-api-plan.md).
-SERVER_VERSION = "1.6.0"
+SERVER_VERSION = "1.7.1"
 # Where the project publishes its releases. A deployer running a fork sets QUEUE_RELEASE_REPOSITORY.
 DEFAULT_RELEASE_REPOSITORY = "tsuba-abcccc/maimai-q"
 RELEASE_REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
@@ -323,7 +323,7 @@ NO_SHOW_RESOLUTIONS = {
     "MOVE_TO_TAIL",
     "REMOVE",
 }
-# 玩家操作现场队列 (1.4.0; contract 一, 三, 六). The seven operations a player may ask for; the
+# 玩家操作现场队列 (1.4.0; contract 一, 三, 六). The operations a player may ask for; the
 # first three end the current round and name no registration.
 PLAYER_QUEUE_ACTIONS = (
     "FINISH_ROUND",
@@ -336,8 +336,13 @@ PLAYER_QUEUE_ACTIONS = (
     # 1.4.1 (maintainer 2026-12-15: every grey-card operation of the terminal's menus): only for
     # a terminal that lists it in player_queue_action_types.
     "MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND",
+    # Maintainer 2026-12-27: the next group enters a playing position nobody plays at; likewise
+    # only for a terminal that lists it.
+    "ENTER_PLAYING_POSITION",
 )
 PLAYER_ROUND_END_ACTIONS = frozenset(PLAYER_QUEUE_ACTIONS[:3])
+# Those of the machine as a whole: they name no registration.
+PLAYER_MACHINE_ACTIONS = PLAYER_ROUND_END_ACTIONS | {"ENTER_PLAYING_POSITION"}
 # What a 1.4.0 terminal carries out without saying so (it sends no player_queue_action_types).
 PLAYER_QUEUE_ACTIONS_OF_1_4_0 = frozenset(PLAYER_QUEUE_ACTIONS[:7])
 # How long a confirmation at the venue lasts (有效时间); the default is HOURS_2.
@@ -368,16 +373,16 @@ PLAYER_QUEUE_ACTION_REFUSALS = {
 }
 PLAYER_QUEUE_ACTIONS_UNAVAILABLE_DETAIL = "当前不能使用移动设备操作队列，请刷新后查看。"
 # 扫码确认 from 在现场扫码后可以操作 (1.4.1) by a player with no registration in the queue.
-PLAYER_NOT_QUEUED_DETAIL = "本人当前没有正在排队的登记。"
+PLAYER_NOT_QUEUED_DETAIL = "你当前没有正在排队的登记。"
 PLAYER_QUEUE_CONTEXT_CHANGED_DETAIL = "现场队列已经更新，请刷新后重试。"
 PLAYER_ROUND_JUST_STARTED_DETAIL = "这一轮刚刚开始，请稍后再结束本轮。"
-PLAYER_OWN_REMOVAL_DETAIL = "移除本人的登记，请使用“退出排队”。"
-PLAYER_OWN_NO_SHOW_DETAIL = "这个位置中有本人的登记，不能记录为未到场。"
+PLAYER_OWN_REMOVAL_DETAIL = "移除你的登记，请使用“退出排队”。"
+PLAYER_OWN_NO_SHOW_DETAIL = "这个位置中有你的登记，不能记录为未到场。"
 PLAYER_OWN_POSITION_DETAIL = (
-    "不能推进至本人登记所在的位置；需要时，请由其他玩家或现场终端操作。"
+    "不能推进至你的登记所在的位置；需要时，请由其他玩家或现场终端操作。"
 )
 PLAYER_OWN_MOVE_INTO_PLAYING_DETAIL = (
-    "不能将本人的登记补入至游玩位置；需要时，请由其他玩家或现场终端操作。"
+    "不能将你的登记补入至游玩位置；需要时，请由其他玩家或现场终端操作。"
 )
 PLAYER_QUEUE_ACTION_UNSUPPORTED_DETAIL = "现场终端不能执行这项操作。"
 PLAYER_QUEUE_ACTION_PENDING_DETAIL = "这台机台已有一项操作正在等待现场终端处理，请稍后重试。"
@@ -713,6 +718,7 @@ REQUIRED_DATABASE_COLUMNS = {
     "operation_confirmation": {"confirmation_id", "token_hash", "status", "expires_at", "consumed_at"},
     "queue_event_recipient": {"stored_at", "for_bot", "for_app"},
     "queue_event_notice": {"stored_at", "pushed_at"},
+    "queue_push_reminder": {"queue_id", "registration_id", "kind", "occasion", "reminded_at"},
     "player_profile_memory": {
         "memory_id",
         "profile_scope_id",
@@ -1458,6 +1464,7 @@ def copy_database_for_test(database_path: str, path: str) -> None:
             "queue_private_contact",
             "queue_event_recipient",
             "queue_event_notice",
+            "queue_push_reminder",
             "terminal_command",
             # The management side is always served from the venue's own data.
             "management_web_session",
@@ -2472,6 +2479,20 @@ def initialize_database(
             # When the notice was taken up for the website's push notifications: each is sent
             # once, by whichever server process gets it first.
             connection.execute("ALTER TABLE queue_event_notice ADD COLUMN pushed_at INTEGER")
+        # What the server's own reminders were sent for (take_up_reminders): each occasion once,
+        # by whichever server process gets it first. Only of registrations still in the queue.
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS queue_push_reminder (
+                queue_id TEXT NOT NULL,
+                registration_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                occasion TEXT NOT NULL,
+                reminded_at INTEGER NOT NULL,
+                PRIMARY KEY(queue_id, registration_id, kind, occasion)
+            )
+            """
+        )
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS queue_event_notice_profile
@@ -6377,6 +6398,14 @@ PUSH_URGENT_CATEGORIES = {"TURN", "CHECK_IN"}
 # How long a push service keeps a message for a browser that is not reachable.
 PUSH_URGENT_TTL_SECONDS = 10 * 60
 PUSH_TTL_SECONDS = 60 * 60
+# The server's own reminders (take_up_reminders), as Reminders.kt of the player app has them.
+# Internal rule, not told to players: the check-in reminder comes with this much time left.
+CHECK_IN_REMINDER_BEFORE_MS = 10 * 60 * 1000
+REMINDER_NEXT_GROUP = "NEXT_GROUP"
+REMINDER_CHECK_IN_LIMIT = "CHECK_IN_LIMIT"
+NO_SHOW_STAYING_KINDS = {"NO_SHOW_DEFERRED", "NO_SHOW_PASSED", "NO_SHOW_MOVED"}
+# 现在轮到你游玩.
+TURN_HAS_COME_KINDS = {"PLAYING", "ARRIVED"}
 PUSH_WORKERS = 2
 PUSH_MAX_PENDING_JOBS = 100
 PUSH_FORBIDDEN_HOSTS = ("localhost", ".localhost", ".local", ".internal", ".arpa")
@@ -7504,7 +7533,7 @@ def queue_notice_pushes(
 
 
 def start_notice_pushes(
-    notices: list[dict[str, Any]], *, profile_scope_id: str, captured_at: int
+    notices: list[dict[str, Any]], *, profile_scope_id: str, captured_at: int, job_class=None
 ) -> None:
     # Measured on the terminal's own clock, which wrote both times.
     fresh = [
@@ -7518,7 +7547,7 @@ def start_notice_pushes(
     if configuration is None:
         return
     session = request_test_session()
-    job = NoticePushJob(
+    job = (job_class or NoticePushJob)(
         # The notices of a test sync are in its copy, and so are the subscriptions it reaches.
         database_path=(
             test_database_path(current_app.config["DATABASE_PATH"], session["session_id"])
@@ -7539,12 +7568,13 @@ def profile_push_subscriptions(
     connection: sqlite3.Connection,
     profile_scope_id: str,
     profile_id: str,
-    setting_field: str,
+    setting_field: str | None,
     now: int,
 ) -> list[sqlite3.Row]:
     """The browsers a player's notice of one kind reaches ([setting_field], one of
     NOTICE_SETTING_FIELDS), by the profile's settings as they stand: an account's subscriptions,
-    or those of the browsers that keep a profile without an account (1.4.0)."""
+    or those of the browsers that keep a profile without an account (1.4.0). Without a kind, all
+    of them, whatever the settings are."""
     profile = connection.execute(
         """
         SELECT account.account_id, profile.*
@@ -7567,10 +7597,10 @@ def profile_push_subscriptions(
             """,
             (profile_scope_id, profile_id),
         ).fetchone()
-    if (
-        profile is None
-        or not profile["notification_enabled"]
-        or not notice_settings(profile)[setting_field]
+    if profile is None:
+        return []
+    if setting_field is not None and not (
+        profile["notification_enabled"] and notice_settings(profile)[setting_field]
     ):
         return []
     if profile["account_id"] is not None:
@@ -7788,6 +7818,291 @@ class NoticePushJob:
         except BaseException:
             connection.rollback()
             raise
+
+
+# ---- 即将轮到 and 签到时限将到, which the terminal does not upload as notices (2026-12-27) -----------
+#
+# The player app works these out of its registrations (Reminders.kt of android/player-client). A
+# browser cannot while its page is closed, so the server does it for the push notifications: by
+# the same rules and in the same words. They are only pushed. In the notices of
+# /api/player-account/status the app would tell the player a second time.
+
+
+def wait_amount_text(minutes: int, earliest: bool = False) -> str:
+    """formatWaitAmount of the website (waitEstimateCopy.js)."""
+    if minutes > 120:
+        return "2 小时以上"
+    hours, rest = divmod(minutes, 60)
+    if hours:
+        amount = f"{hours} 小时" + (f" {rest} 分钟" if rest else "")
+    else:
+        amount = f"{minutes} 分钟"
+    return ("最快约 " if earliest else "约 ") + amount
+
+
+def registration_wait_text(registration: dict[str, Any]) -> str | None:
+    """How long it waits, as the pages say it; None while it cannot be estimated."""
+    minutes = registration["estimated_wait_minutes"]
+    if not registration["machine_operational"] or minutes is None:
+        return None
+    if registration["estimated_wait_uncertain"]:
+        return "可能很快可以游玩" if minutes <= 0 else f"{wait_amount_text(minutes, True)}后游玩"
+    return "预计很快可以游玩" if minutes <= 0 else f"{wait_amount_text(minutes)}后游玩"
+
+
+def check_in_how_text(rule: dict[str, Any], has_account: bool) -> str:
+    """onlineCheckInHow of the website (queueActionAvailability.js). A profile kept without an
+    account is bound first: the scan checks in accounts only."""
+    if not rule["scan"]:
+        return "请到现场扫描现场终端首页的二维码，或在现场终端点按你的登记并选择“已到场”。"
+    if has_account:
+        return "请到现场扫描现场终端首页的二维码完成签到。"
+    return (
+        "签到前需要绑定玩家账户。请在现场终端点按这份登记并选择“扫码签到”，"
+        "再用此设备扫描现场终端上的二维码，绑定后自动完成签到。"
+    )
+
+
+def next_group_reminder(registration: dict[str, Any], settings: dict[str, bool]) -> dict[str, Any] | None:
+    """即将轮到; for one that has not checked in, what its turn would do, which either of the two
+    kinds asks for. None where the player wants neither."""
+    unsigned = registration["online_registration_pending_check_in"]
+    category = "CHECK_IN" if unsigned and settings["notify_check_in"] else "TURN"
+    if not settings[NOTICE_SETTING_FIELDS[category]]:
+        return None
+    if unsigned:
+        missed = registration["temporary_away_skipped_turns"]
+        outcome = (
+            "这份登记会轮空一次并移至队尾。"
+            if missed < registration["online_check_in"]["skipped_turns"]
+            else "这份登记会自动移除。"
+        )
+        return {
+            "category": category,
+            "topic": "check_in",
+            "title": "即将轮到，请尽快签到",
+            "text": f"这份线上登记尚未签到。轮到进入游玩位置时仍未签到，{outcome}",
+        }
+    wait = registration_wait_text(registration)
+    return {
+        "category": category,
+        "topic": "turn",
+        "title": "即将轮到这份登记",
+        "text": (
+            f"这份登记当前在位置 {registration['machine_id']}{registration['position_index'] or ''}"
+            + (f"，{wait}" if wait else "")
+            + f"。请回到 {registration['machine_name']} 附近。"
+        ),
+    }
+
+
+def check_in_limit_reminder(
+    registration: dict[str, Any], settings: dict[str, bool], deadline: int, has_account: bool
+) -> dict[str, Any] | None:
+    if not settings["notify_check_in"]:
+        return None
+    clock = datetime.fromtimestamp(deadline / 1000, VENUE_TIMEZONE).strftime("%H:%M")
+    return {
+        "category": "CHECK_IN",
+        "topic": "check_in",
+        "title": f"请在 {clock} 前签到",
+        "text": "这份线上登记尚未签到，超过时限会自动移除。"
+        + check_in_how_text(registration["online_check_in"], has_account),
+    }
+
+
+def take_up_reminders(
+    connection: sqlite3.Connection,
+    *,
+    queue_storage_id: str,
+    profile_scope_id: str,
+    snapshot: dict[str, Any],
+    terminal_now: int,
+    now: int,
+    turns: bool,
+    no_show_registration_ids: set[str],
+    told: set[tuple[str, str]],
+) -> list[dict[str, Any]]:
+    """The reminders [snapshot] brings, each taken up in the database so that it is sent once.
+
+    [terminal_now] is the present time on the terminal's clock, which wrote the times of the
+    registrations. [turns]: with 即将轮到, for a snapshot that has just arrived. A notice of the
+    terminal in the same upload about the same registration and topic ([told]) says it better: the
+    reminder then counts as given, as in the app, which shows the latest of the two.
+    """
+    contexts = index_snapshot_registrations(snapshot)
+    next_group_given = set()
+    for row in connection.execute("SELECT * FROM queue_push_reminder").fetchall():
+        if row["queue_id"] == queue_storage_id and row["registration_id"] in contexts:
+            if row["kind"] == REMINDER_NEXT_GROUP:
+                next_group_given.add(row["registration_id"])
+        else:
+            connection.execute(
+                "DELETE FROM queue_push_reminder WHERE queue_id = ? AND registration_id = ?",
+                (row["queue_id"], row["registration_id"]),
+            )
+
+    def first_time(player: sqlite3.Row, kind: str, occasion: str) -> bool:
+        # A player without a browser to push to has been told nothing: one switched on later
+        # still is. A kind that is switched off counts as given, as in the app.
+        return bool(
+            profile_push_subscriptions(connection, profile_scope_id, player["profile_id"], None, now)
+        ) and connection.execute(
+            "INSERT OR IGNORE INTO queue_push_reminder VALUES (?, ?, ?, ?, ?)",
+            (queue_storage_id, player["registration_id"], kind, occasion, now),
+        ).rowcount == 1
+
+    reminders = []
+    for player in connection.execute(
+        """
+        SELECT contact.registration_id, account.account_id, profile.*
+        FROM queue_private_contact AS contact
+        JOIN player_profile AS profile
+          ON profile.device_id = ? AND profile.profile_id = contact.player_id
+        LEFT JOIN player_account AS account
+          ON account.profile_scope_id = profile.device_id
+         AND account.profile_id = profile.profile_id
+         AND profile.web_account_bound = 1
+        WHERE contact.queue_id = ?
+        """,
+        (profile_scope_id, queue_storage_id),
+    ).fetchall():
+        registration_id = player["registration_id"]
+        if registration_id not in contexts:
+            continue
+        registration = serialize_account_registrations(snapshot, [contexts[registration_id]])[0]
+        # A round, and a turn that passes without playing (暂缓一次, 轮空一次, 暂时离开 and
+        # 未到场): 即将轮到 counts again after it. Merely pushed back, it is not said again.
+        playing = registration["position"] == "PLAYING"
+        postponed = (
+            registration["deferred_once"]
+            or registration["skips_one_turn"]
+            or registration["temporarily_away"]
+        )
+        if registration_id in next_group_given and (
+            playing
+            or (postponed and not registration["next_group"])
+            or registration_id in no_show_registration_ids
+        ):
+            connection.execute(
+                """
+                DELETE FROM queue_push_reminder
+                WHERE queue_id = ? AND registration_id = ? AND kind = ?
+                """,
+                (queue_storage_id, registration_id, REMINDER_NEXT_GROUP),
+            )
+        if playing:
+            continue
+
+        settings = notice_settings(player)
+        reminder = None
+        if turns and registration["next_group"]:
+            # At another machine, or with one more turn missed, it is another turn.
+            occasion = f"{registration['machine_id']}:{registration['temporary_away_skipped_turns']}"
+            if first_time(player, REMINDER_NEXT_GROUP, occasion):
+                reminder = next_group_reminder(registration, settings)
+                source = (REMINDER_NEXT_GROUP, occasion)
+        started_at = registration["online_check_in_started_at"]
+        # On a stopped machine the time to check in stands still and begins anew once it is
+        # restored; the snapshot goes on naming the old start. (即将轮到 needs no such rule: the
+        # terminal has no next group there.)
+        if (
+            registration["machine_operational"]
+            and registration["online_registration_pending_check_in"]
+            and started_at is not None
+        ):
+            deadline = started_at + registration["online_check_in"]["minutes"] * 60_000
+            if 0 < deadline - terminal_now <= CHECK_IN_REMINDER_BEFORE_MS and first_time(
+                player, REMINDER_CHECK_IN_LIMIT, str(deadline)
+            ):
+                limit = check_in_limit_reminder(
+                    registration, settings, deadline, player["account_id"] is not None
+                )
+                # Of the two about the check-in, the one with the time.
+                if limit is not None:
+                    reminder, source = limit, (REMINDER_CHECK_IN_LIMIT, str(deadline))
+        if reminder is None or (registration_id, reminder["topic"]) in told:
+            continue
+        reminders.append(
+            {
+                **reminder,
+                "event_id": f"{source[0]}:{registration_id}",
+                "position": source[1],
+                "registration_id": registration_id,
+                "profile_id": player["profile_id"],
+                "quiet": False,
+                "occurred_at": terminal_now,
+            }
+        )
+    return reminders
+
+
+def push_reminders(
+    open_connection,
+    now: int,
+    *,
+    turns: bool,
+    no_show_registration_ids: set[str] = frozenset(),
+    told: set[tuple[str, str]] = frozenset(),
+) -> None:
+    """Sends the reminders of the snapshot now stored, when push is configured.
+
+    Called after an upload was stored, and by the periodic checks for a time to check in that
+    ends while the terminal is offline. Whatever goes wrong here is logged and stops nothing else.
+    """
+    try:
+        if push_configuration() is None:
+            return
+        with open_connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            snapshot_row = connection.execute(
+                "SELECT * FROM queue_snapshot WHERE id = 1"
+            ).fetchone()
+            if snapshot_row is None:
+                connection.rollback()
+                return
+            snapshot = json.loads(snapshot_row["payload"])
+            queue_storage_id, profile_scope_id = snapshot_storage_context(snapshot_row, snapshot)
+            terminal_now = snapshot["captured_at"] + (now - snapshot_row["received_at"]) * 1000
+            reminders = take_up_reminders(
+                connection,
+                queue_storage_id=queue_storage_id,
+                profile_scope_id=profile_scope_id,
+                snapshot=snapshot,
+                terminal_now=terminal_now,
+                now=now,
+                turns=turns,
+                no_show_registration_ids=no_show_registration_ids,
+                told=told,
+            )
+            connection.commit()
+        start_notice_pushes(
+            reminders,
+            profile_scope_id=profile_scope_id,
+            captured_at=terminal_now,
+            job_class=ReminderPushJob,
+        )
+    except Exception:
+        PUSH_LOGGER.exception("The players' reminders could not be sent")
+
+
+class ReminderPushJob(NoticePushJob):
+    """Sends the reminders of push_reminders, which took each of them up already; the settings
+    and the subscriptions are read again here, as for a notice."""
+
+    def take_up(self, connection: sqlite3.Connection) -> list[tuple[sqlite3.Row, dict[str, Any]]]:
+        now = int(time.time())
+        return [
+            (subscription, reminder)
+            for reminder in self.notices
+            for subscription in profile_push_subscriptions(
+                connection,
+                self.profile_scope_id,
+                reminder["profile_id"],
+                NOTICE_SETTING_FIELDS[reminder["category"]],
+                now,
+            )
+        ]
 
 
 def publish_snapshot():
@@ -8421,6 +8736,7 @@ def publish_snapshot():
             if notice["kind"] == "ARRIVED"
         }
         stored_notices: list[dict[str, Any]] = []
+        no_show_registration_ids: set[str] = set()
         for event in sorted(events, key=lambda value: value["occurred_at"]):
             event_registration_ids = (
                 list(previous_queue_contacts)
@@ -8555,6 +8871,11 @@ def publish_snapshot():
                         if for_bot or for_app
                     ],
                 )
+                no_show_registration_ids |= {
+                    notice["registration_id"]
+                    for notice in event["player_notices"]
+                    if notice["kind"] in NO_SHOW_STAYING_KINDS
+                }
                 stored_notices += store_event_notices(
                     connection,
                     queue_storage_id=queue_storage_id,
@@ -8647,6 +8968,20 @@ def publish_snapshot():
 
     if request_test_session() is not None:
         extend_test_session(request_test_session()["session_id"], visible=True)
+    # 现在轮到你游玩 is not pushed once the round is over again, which an upload after a while
+    # without a connection can bring together. The app works its turn out of the registrations and
+    # does not say it then either. Nor does it stand for 即将轮到 (told).
+    playing_registration_ids = {
+        registration["registration_id"]
+        for machine in normalized["machines"].values()
+        for registration in machine["playing"]
+    }
+    stored_notices = [
+        notice
+        for notice in stored_notices
+        if notice["kind"] not in TURN_HAS_COME_KINDS
+        or notice["registration_id"] in playing_registration_ids
+    ]
     if stored_notices:
         # After the commit and outside the request: a push service never slows or fails an upload.
         queue_notice_pushes(
@@ -8654,6 +8989,17 @@ def publish_snapshot():
             profile_scope_id=profile_scope_id,
             captured_at=normalized["captured_at"],
         )
+    push_reminders(
+        open_database,
+        now,
+        turns=True,
+        no_show_registration_ids=no_show_registration_ids,
+        told={
+            (notice["registration_id"], notice["topic"])
+            for notice in stored_notices
+            if normalized["captured_at"] - notice["occurred_at"] <= PUSH_NOTICE_MAX_AGE_SECONDS * 1000
+        },
+    )
     return "", 204
 
 
@@ -15997,7 +16343,7 @@ def submit_mobile_registration_session(session_token: str):
                     {
                         "ok": False,
                         "code": "MOBILE_OWN_PROFILE_ONLY",
-                        "error": "移动端只能使用本人的玩家资料登记。",
+                        "error": "移动端只能使用你自己的玩家资料登记。",
                     }
                 ), 403
         if session["status"] == "SUBMITTED":
@@ -17891,7 +18237,8 @@ def profile_allows_event_in_app(
     """Whether the player app is given an event of a terminal that sends no notices of its own.
 
     The four kinds decide. 游玩位置变化 alone is the round moving on, which no longer notifies
-    anybody: the app works out 即将轮到 and 现在轮到本人游玩 by itself.
+    anybody: the app works out 即将轮到 and 现在轮到你游玩 by itself (for the browsers, the
+    server does: take_up_reminders).
     """
     if settings is None or not settings["notification_enabled"]:
         return False
@@ -17977,6 +18324,7 @@ def store_event_notices(
             "position": row[2],
             "registration_id": row[3],
             "profile_id": row[4],
+            "kind": row[6],
             "category": row[7],
             "topic": row[8],
             "title": row[9],
@@ -23286,6 +23634,9 @@ def run_management_checks(now: int | None = None) -> None:
         connection.commit()
     refresh_terminal_connection(now)
     send_command_failure_notifications()
+    # The uploads look at it as well, every 30 seconds; this is for a terminal that is offline.
+    # Without 即将轮到, which a snapshot no longer current cannot tell.
+    push_reminders(open_official_database, now, turns=False)
 
 
 _MANAGEMENT_CHECK_THREADS: set[tuple[int, int]] = set()
@@ -24434,6 +24785,7 @@ PLAYER_QUEUE_ACTION_FIELDS = {
     "expected_waiting_positions",
     "registration_ids",
     "no_show_resolution",
+    "start_next_when_playing_becomes_empty",
 }
 
 
@@ -24456,7 +24808,7 @@ def read_player_queue_action_request(source: Any) -> dict[str, Any]:
         if source.get("registration_ids") is not None
         else []
     )
-    if action in PLAYER_ROUND_END_ACTIONS:
+    if action in PLAYER_MACHINE_ACTIONS:
         if registration_ids:
             raise ValidationError("这项机台操作不接受登记编号。")
     elif not registration_ids:
@@ -24469,6 +24821,14 @@ def read_player_queue_action_request(source: Any) -> dict[str, Any]:
             raise ValidationError("请选择未到场处理方式。")
     elif no_show_resolution is not None:
         raise ValidationError("这项操作不接受 no_show_resolution。")
+    # After a no-show from the playing position it stays empty, as on the terminal and the
+    # management side (maintainer 2026-12-27). Pages of before say that the next round starts by
+    # itself and leave the field out: for them it still does.
+    start_next = None
+    if "start_next_when_playing_becomes_empty" in source:
+        if action != "MARK_NO_SHOW":
+            raise ValidationError("这项操作不接受 start_next_when_playing_becomes_empty。")
+        start_next = read_boolean(source, "start_next_when_playing_becomes_empty")
     return {
         "request_id": read_uuid(source, "request_id"),
         "action": action,
@@ -24489,6 +24849,7 @@ def read_player_queue_action_request(source: Any) -> dict[str, Any]:
         ),
         "registration_ids": registration_ids,
         "no_show_resolution": no_show_resolution,
+        "start_next": start_next,
     }
 
 
@@ -24540,6 +24901,8 @@ def create_player_queue_action():
             "registration_ids": fields["registration_ids"],
             "no_show_resolution": fields["no_show_resolution"],
         }
+        if fields["start_next"] is not None:
+            request_identity["start_next_when_playing_becomes_empty"] = fields["start_next"]
         existing = connection.execute(
             "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
         ).fetchone()
@@ -24644,7 +25007,9 @@ def create_player_queue_action():
         # the playing position or of one waiting position, all or some; 补入至游玩位置 one waiting
         # registration while one plays.
         chosen = set(registration_ids)
-        if action not in PLAYER_ROUND_END_ACTIONS:
+        if action == "ENTER_PLAYING_POSITION" and (current_playing or not current_waiting):
+            return context_changed()
+        if action not in PLAYER_MACHINE_ACTIONS:
             playing_chosen = bool(chosen) and chosen <= set(current_playing)
             whole_waiting = any(chosen == set(position) for position in current_waiting)
             within_waiting = bool(chosen) and any(chosen <= set(position) for position in current_waiting)
@@ -24752,8 +25117,7 @@ def create_player_queue_action():
             "expected_playing_registration_ids": current_playing,
             "expected_waiting_positions": current_waiting,
             "registration_ids": registration_ids,
-            # As the management side sends them by default.
-            "start_next_when_playing_becomes_empty": True,
+            "start_next_when_playing_becomes_empty": fields["start_next"] is not False,
             "advance_when_playing_empty": False,
             "actor_profile_id": profile_id,
             "actor_name": account["nickname"],

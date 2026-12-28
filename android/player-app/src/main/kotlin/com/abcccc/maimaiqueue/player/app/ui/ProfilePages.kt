@@ -1,29 +1,30 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import com.abcccc.maimaiqueue.phone.*
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.basic.SnackbarDuration
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.abcccc.maimaiqueue.DisabledBackground
-import com.abcccc.maimaiqueue.SuccessText
-import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.player.FormProblems
 import com.abcccc.maimaiqueue.player.NotificationSettings
 import com.abcccc.maimaiqueue.player.PlayerProfile
 import com.abcccc.maimaiqueue.player.app.BuildConfig
 import com.abcccc.maimaiqueue.player.app.update.AppUpdater
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 
 // 玩家资料 → the pages of its rows (design 4.6, mockup P2–P8). P2, P3 and 默认游玩偏好 are the
 // terminal's profile steps of the same names with 保存玩家资料; the rules of saving are the
@@ -50,8 +51,17 @@ class ProfileEditState(val page: ProfilePage, profile: PlayerProfile?) {
     var confirmation by mutableStateOf("")
     var saving by mutableStateOf(false)
     var error by mutableStateOf("")
-    var notice by mutableStateOf("")
+    /** The field [error] is about, under which it is written; null for one of the whole form, over the button. */
+    var errorField by mutableStateOf<ProfileField?>(null)
+
+    /** Something typed or chosen that leaving the page would lose; the switches save when pressed. */
+    val changed: Boolean
+        get() = nickname.trim() != originalNickname || gender != originalGender || qq.trim() != originalQq ||
+            qqVisibility != originalVisibility || preference != originalPreference ||
+            currentPassword.isNotEmpty() || newPassword.isNotEmpty() || confirmation.isNotEmpty()
 }
+
+enum class ProfileField { NICKNAME, QQ, PASSWORD }
 
 /** What the pages ask of AppState. */
 class ProfilePageCallbacks(
@@ -62,7 +72,12 @@ class ProfilePageCallbacks(
     val onSystemSettings: () -> Unit,
     val onBackgroundExplanation: () -> Unit,
     val onUpdate: () -> Unit
-)
+) {
+    /** The same, with [back] in the place of leaving at once. */
+    fun leavingBy(back: () -> Unit) =
+        ProfilePageCallbacks(back, onSave, onNotification, onReminders, onSystemSettings, onBackgroundExplanation, onUpdate)
+}
+
 
 @Composable
 fun ProfilePageScreen(
@@ -81,191 +96,240 @@ fun ProfilePageScreen(
      */
     profileKept: Boolean = false
 ) {
-    val save: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
-        BarButton(if (state.saving) "正在保存" else "保存玩家资料", onClick = callbacks.onSave, enabled = !state.saving)
+    // Maintainer 2026-12-27: “改过就询问”; the terminal asks the same on its profile page.
+    var asking by remember(state) { mutableStateOf(false) }
+    val leave: () -> Unit = {
+        when {
+            asking -> asking = false
+            state.changed && !state.saving -> asking = true
+            else -> callbacks.onBack()
+        }
     }
+    // The system's back as well as the arrow.
+    PlayerBack(leave)
+    Box(Modifier.fillMaxSize()) {
+        ProfilePageContent(
+            state, profile, venueName, notificationsError, remindersEnabled, remindersError, notificationsAllowed, backgroundAllowed,
+            callbacks.leavingBy(leave),
+            profileKept,
+        )
+        if (asking) {
+            DiscardDialog(
+                DiscardQuestion.page(if (state.page == ProfilePage.PASSWORD) "密码" else "玩家资料"),
+                MiuixTheme.colorScheme.windowDimming,
+                onDiscard = callbacks.onBack,
+                onKeep = { asking = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfilePageContent(
+    state: ProfileEditState,
+    profile: PlayerProfile?,
+    venueName: String,
+    notificationsError: String,
+    remindersEnabled: Boolean,
+    remindersError: String,
+    notificationsAllowed: Boolean,
+    backgroundAllowed: Boolean,
+    callbacks: ProfilePageCallbacks,
+    profileKept: Boolean,
+) {
     when (state.page) {
         // P2
         ProfilePage.NICKNAME_GENDER -> FullPage(
-            title = "填写昵称和性别",
-            subtitle = "昵称会显示在排队登记中，应便于现场辨认。性别以符号显示在登记详情中；选择“不愿透露”时不显示符号。",
+            title = "昵称和性别",
+            subtitle = NICKNAME_GENDER_TIP,
             onBack = callbacks.onBack,
-            bottom = save
+            bottom = { SaveProfileButton(state, callbacks) },
         ) {
-            SectionLabel("昵称")
-            InputField(
-                value = state.nickname,
-                onValueChange = {
+            NicknameGenderForm(
+                nickname = state.nickname,
+                onNicknameChange = {
                     state.nickname = it.take(36)
                     state.error = ""
                 },
-                placeholder = "输入现场容易辨认的昵称",
-                error = state.error.isNotEmpty()
+                gender = state.gender,
+                onGenderChange = { state.gender = it },
+                error = state.error.takeIf { state.errorField == ProfileField.NICKNAME }.orEmpty(),
+                onDone = callbacks.onSave,
             )
-            FieldHelp(state.error.ifEmpty { "最多 18 个字符。" }, error = state.error.isNotEmpty())
-            SectionLabel("性别")
-            GenderCells(state.gender) { state.gender = it }
         }
         // P3
         ProfilePage.QQ -> FullPage(
-            title = "填写 QQ 号",
-            subtitle = "QQ 号用于登录玩家账户，也会显示在登记详情中，供现场联系。",
+            title = "QQ 号",
+            subtitle = QQ_PROFILE_TIP,
             onBack = callbacks.onBack,
-            bottom = save
+            bottom = { SaveProfileButton(state, callbacks) },
         ) {
-            SectionLabel("QQ 号")
-            InputField(
+            val changing = state.qq.trim() != state.originalQq
+            QqField(
                 value = state.qq,
                 onValueChange = {
                     state.qq = it.filter(Char::isDigit).take(12)
                     state.error = ""
                 },
-                placeholder = "输入 QQ 号",
-                keyboardType = KeyboardType.Number
+                error = state.error.isNotEmpty() && state.errorField == ProfileField.QQ,
+                hasNext = changing,
             )
+            if (state.error.isNotEmpty() && state.errorField == ProfileField.QQ) FormHelp(state.error, error = true)
             // The website's rule: a new QQ number needs the current password.
-            if (state.qq.trim() != state.originalQq) {
-                SectionLabel("当前账户密码")
-                InputField(
+            if (changing) {
+                FormTitle("当前账户密码")
+                FormTextField(
                     value = state.currentPassword,
                     onValueChange = {
                         state.currentPassword = it.take(128)
                         state.error = ""
                     },
-                    placeholder = "修改 QQ 号时必须填写",
-                    password = true
+                    label = "修改 QQ 号时必须填写",
+                    error = state.error.isNotEmpty() && state.errorField == ProfileField.PASSWORD,
+                    password = true,
+                    onDone = callbacks.onSave,
                 )
+                if (state.error.isNotEmpty() && state.errorField == ProfileField.PASSWORD) FormHelp(state.error, error = true)
             }
-            SectionLabel("QQ 显示范围")
-            ChoiceCells(
-                listOf("TERMINAL_ONLY" to "仅现场终端显示", "PUBLIC_WEBSITE" to "在所有设备上显示"),
-                state.qqVisibility,
-                onSelect = { state.qqVisibility = it }
-            )
-            if (state.error.isNotEmpty()) FieldHelp(state.error, error = true)
+            QqVisibilityChoices(state.qqVisibility) { state.qqVisibility = it }
         }
         ProfilePage.PREFERENCE -> FullPage(
-            title = "选择默认游玩偏好",
-            subtitle = "使用这份资料创建登记时，默认采用这里的选择。已有登记的本次游玩偏好不会改变。",
+            title = "默认游玩偏好",
+            subtitle = PREFERENCE_PROFILE_TIP,
             onBack = callbacks.onBack,
-            bottom = save
+            bottom = { SaveProfileButton(state, callbacks) },
         ) {
-            RowGroup(top = 16.dp) {
-                RadioRow(state.preference == "SOLO", "单人游玩", "创建的登记将独自占用一个等待位置。") { state.preference = "SOLO" }
-                RowDivider(0.dp)
-                RadioRow(state.preference == "OPEN_TO_JOIN", "允许他人加入", "创建的登记接受系统分配的共同游玩，以缩短等待时间。") {
-                    state.preference = "OPEN_TO_JOIN"
-                }
-                RowDivider(0.dp)
-                RadioRow(state.preference == "ASK_EVERY_TIME", "每次询问", "每次创建登记时，再选择本次游玩偏好。") {
-                    state.preference = "ASK_EVERY_TIME"
-                }
-            }
-            if (state.error.isNotEmpty()) FieldHelp(state.error, error = true)
+            PlayPreferenceChoices(state.preference) { state.preference = it }
         }
         // P4: each switch saves when tapped and springs back with the reason when it cannot.
         ProfilePage.NOTIFICATIONS -> FullPage(
-            title = "设置排队通知",
+            title = "排队通知",
             subtitle = NOTIFICATIONS_SUBTITLE,
             onBack = callbacks.onBack
         ) {
             val settings = profile?.notifications ?: NotificationSettings(enabled = false)
-            if (profileKept) {
-                RowGroup(top = 14.dp) {
-                    SwitchRow("排队期间在这台手机上提醒", remindersError.ifEmpty { "在现场终端创建的登记，打开一次移动端后开始提醒。" }, remindersEnabled, errorText = remindersError.isNotEmpty()) {
-                        callbacks.onReminders(it)
-                    }
-                }
-            }
-            RowGroup(top = if (profileKept) 10.dp else 14.dp) {
-                SwitchRow("接收排队通知", NOTIFICATIONS_OFF_LINE, settings.enabled, enabled = !profileKept) { callbacks.onNotification(mapOf("notification_enabled" to it)) }
-            }
-            RowGroup {
-                NotificationKindRows(settings, enabled = !profileKept) { kind, on -> callbacks.onNotification(settings.fieldsOf(kind).associateWith { on }) }
-            }
-            if (profileKept) PageNote(KEPT_NOTIFICATIONS_NOTE)
-            if (notificationsError.isNotEmpty()) FieldHelp(notificationsError, error = true)
+            NotificationSwitches(
+                settings = settings,
+                enabled = !profileKept,
+                onEnabledChange = { callbacks.onNotification(mapOf("notification_enabled" to it)) },
+                onKindChange = { kind, on -> callbacks.onNotification(settings.fieldsOf(kind).associateWith { on }) },
+            )
+            if (profileKept) FormHelp(KEPT_NOTIFICATIONS_NOTE)
+            if (notificationsError.isNotEmpty()) FormHelp(notificationsError, error = true)
         }
         // P5
         ProfilePage.REMINDERS -> FullPage(
             title = "排队期间在这台手机上提醒",
-            subtitle = "有本人的有效登记时，通知栏常驻显示位置和预计时间，并按“排队通知”中的选择提醒。",
+            subtitle = "有正在排队的登记时，通知栏常驻显示位置和预计时间，并按“排队通知”中的选择提醒。",
             onBack = callbacks.onBack,
-            bottom = if (notificationsAllowed) null else ({ BarButton("前往系统设置", onClick = callbacks.onSystemSettings) })
+            bottom = if (notificationsAllowed) null else ({ BarButton("前往系统设置", onClick = callbacks.onSystemSettings) }),
         ) {
-            RowGroup(top = 14.dp) {
-                SwitchRow("排队期间在这台手机上提醒", remindersError, remindersEnabled, errorText = remindersError.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            FormCard {
+                FormSwitchRow(
+                    title = "排队期间在这台手机上提醒",
+                    description = remindersError.takeIf(String::isNotEmpty),
+                    checked = remindersEnabled,
+                    errorText = remindersError.isNotEmpty(),
+                ) {
                     callbacks.onReminders(it)
                 }
+                FormValueRow("通知权限", if (notificationsAllowed) "已允许" else "未允许", onClick = callbacks.onSystemSettings)
+                FormValueRow("后台运行", if (backgroundAllowed) "已允许" else "未设置", onClick = callbacks.onBackgroundExplanation)
             }
-            RowGroup {
-                DetailRow("通知权限", if (notificationsAllowed) "已允许" else "未允许", onClick = callbacks.onSystemSettings)
-                RowDivider()
-                DetailRow("后台运行", if (backgroundAllowed) "已允许" else "未设置", onClick = callbacks.onBackgroundExplanation)
-            }
-            PageNote("在现场终端创建的登记，打开一次移动端后开始提醒。")
+            FormHelp("在现场终端创建的登记，打开一次移动端后开始提醒。")
         }
         // P6
-        ProfilePage.PASSWORD -> FullPage(
-            title = "修改密码",
-            subtitle = "修改密码后，此设备保持登录，其他设备上的登录将立即退出。",
-            onBack = callbacks.onBack,
-            bottom = {
-                BarReason(
-                    if (state.currentPassword.isEmpty()) "请输入当前密码。" else FormProblems.newPassword(state.newPassword, state.confirmation, "新密码")
+        ProfilePage.PASSWORD -> {
+            val reason = if (state.currentPassword.isEmpty()) "请输入当前密码。" else FormProblems.newPassword(state.newPassword, state.confirmation, "新密码")
+            val ready = !state.saving && state.currentPassword.isNotEmpty() && state.newPassword.length >= 8 && state.confirmation.isNotEmpty()
+            FullPage(
+                title = "修改密码",
+                subtitle = "修改密码后，此设备保持登录，其他设备上的登录将立即退出。",
+                onBack = callbacks.onBack,
+                bottom = {
+                    if (state.error.isNotEmpty()) BarReason(state.error, error = true) else BarReason(reason)
+                    BarButton(if (state.saving) "正在修改" else "修改密码", onClick = callbacks.onSave, enabled = ready)
+                },
+            ) {
+                FormTitle("当前密码")
+                FormTextField(
+                    value = state.currentPassword,
+                    onValueChange = {
+                        state.currentPassword = it.take(128)
+                        state.error = ""
+                    },
+                    label = "输入当前密码",
+                    password = true,
+                    autoFocus = true,
+                    hasNext = true,
                 )
-                BarButton(
-                    if (state.saving) "正在修改" else "修改密码",
-                    onClick = callbacks.onSave,
-                    enabled = !state.saving && state.currentPassword.isNotEmpty() && state.newPassword.length >= 8 && state.confirmation.isNotEmpty()
+                FormTitle("新密码")
+                FormTextField(
+                    value = state.newPassword,
+                    onValueChange = {
+                        state.newPassword = it.take(128)
+                        state.error = ""
+                    },
+                    label = "至少 8 个字符",
+                    password = true,
+                    hasNext = true,
+                )
+                FormTitle("再次输入新密码")
+                FormTextField(
+                    value = state.confirmation,
+                    onValueChange = {
+                        state.confirmation = it.take(128)
+                        state.error = ""
+                    },
+                    label = "再次输入新密码",
+                    password = true,
+                    onDone = { if (ready) callbacks.onSave() },
                 )
             }
-        ) {
-            SectionLabel("当前密码")
-            InputField(state.currentPassword, { state.currentPassword = it.take(128); state.error = ""; state.notice = "" }, placeholder = "输入当前密码", password = true, autoFocus = true)
-            SectionLabel("新密码")
-            InputField(state.newPassword, { state.newPassword = it.take(128); state.error = ""; state.notice = "" }, placeholder = "至少 8 个字符", password = true)
-            SectionLabel("再次输入新密码")
-            InputField(state.confirmation, { state.confirmation = it.take(128); state.error = ""; state.notice = "" }, placeholder = "再次输入新密码", password = true)
-            if (state.error.isNotEmpty()) FieldHelp(state.error, error = true)
-            if (state.notice.isNotEmpty()) PageNote(state.notice, color = SuccessText)
         }
         // P8
         ProfilePage.APP_DETAILS -> FullPage(
             title = "应用详情",
-            onBack = callbacks.onBack,
             bottom = {
-                BarButton(AppUpdater.action, onClick = callbacks.onUpdate, enabled = !AppUpdater.busy)
-            }
-        ) {
-            RowGroup(top = 16.dp) {
-                InfoRow("当前版本", "${BuildConfig.VERSION_NAME}（构建 ${BuildConfig.VERSION_CODE}）")
-                RowDivider()
-                InfoRow("安装包来源", venueName.ifEmpty { "当前机厅" })
-            }
-            val status = AppUpdater.shownStatus
-            if (status.isNotEmpty()) {
-                NoticeBox(null, status, NoticeTone.INFO)
-                AppUpdater.progress?.let { percent ->
-                    Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(DisabledBackground)) {
-                        Box(Modifier.fillMaxWidth(percent / 100f).height(6.dp).background(SystemBlue))
+                val host = remember { SnackbarHostState() }
+                val message = AppUpdater.feedback
+                ResultSnackbarHost(host, edge = 0.dp)
+                LaunchedEffect(message) {
+                    if (message.isNotEmpty()) {
+                        host.showSnackbar(message, duration = SnackbarDuration.Short)
+                        AppUpdater.dismissFeedback(message)
                     }
                 }
+                // The page's one operation stands at its foot, as on every other page, with what it failed on over it.
+                if (!AppUpdater.busy) BarReason(AppUpdater.status, error = true)
+                BarButton(AppUpdater.action, onClick = callbacks.onUpdate, enabled = !AppUpdater.busy)
+            },
+            onBack = callbacks.onBack,
+        ) {
+            FormCard(Modifier.padding(top = 12.dp)) {
+                FormInfoRow("当前版本", "${BuildConfig.VERSION_NAME}（构建 ${BuildConfig.VERSION_CODE}）")
+                AppUpdater.update?.let { FormInfoRow("新版本", "${it.versionName}（构建 ${it.versionCode}）") }
+                FormInfoRow("安装包来源", venueName.ifEmpty { "当前机厅" })
             }
-            PageNote("安装包校验通过后才能安装。确认安装后，应用将关闭。")
+            AppUpdater.progress?.let { percent ->
+                FormHelp("正在下载安装包，已完成 $percent%。")
+                LinearProgressIndicator(
+                    progress = { percent / 100f },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            }
+            if (AppUpdater.apk != null) {
+                FormHelp("安装包已校验。确认安装后，应用将关闭。")
+            }
+            if (AppUpdater.busy && AppUpdater.status.isNotEmpty()) FormHelp(AppUpdater.status)
         }
     }
 }
 
-/** A row of a group without an arrow: its name and value (.kv). */
+/** 保存玩家资料 at the page's foot, with what the whole form failed on over it. */
 @Composable
-private fun InfoRow(label: String, value: String) {
-    androidx.compose.foundation.layout.Row(
-        Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 14.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-    ) {
-        com.abcccc.maimaiqueue.Text(label, color = com.abcccc.maimaiqueue.PrimaryText, fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp))
-        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-        com.abcccc.maimaiqueue.Text(value, color = com.abcccc.maimaiqueue.SecondaryText, fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp))
-    }
+private fun SaveProfileButton(state: ProfileEditState, callbacks: ProfilePageCallbacks) {
+    if (state.errorField == null) BarReason(state.error, error = true)
+    BarButton(if (state.saving) "正在保存" else "保存玩家资料", onClick = callbacks.onSave, enabled = !state.saving)
 }

@@ -28,7 +28,7 @@ const groups = computed(() => {
       ['删除玩家资料', capabilities.profileDelete],
       ['修改玩家密码', capabilities.profileResetPassword]
     ]],
-    ['管理端', [
+    ['设置与操作日志', [
       ['修改由管理端接管的设置', capabilities.terminalPolicyEdit],
       ['查看操作日志', capabilities.auditRead]
     ]]

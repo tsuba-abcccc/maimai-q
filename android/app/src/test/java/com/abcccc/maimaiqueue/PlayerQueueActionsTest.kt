@@ -106,7 +106,7 @@ class PlayerQueueActionsTest {
             appliedAtMillis = 900_000L
         )
         assertEquals(PLAYER_OWN_REMOVAL, (own as ManagementQueueActionDecision.Reject).detail)
-        assertEquals("移除本人的登记，请使用“退出排队”。", own.detail)
+        assertEquals("移除你的登记，请使用“退出排队”。", own.detail)
 
         // Ending the round normally stays possible; so does removing a round the player is not in.
         assertTrue(
@@ -145,7 +145,7 @@ class PlayerQueueActionsTest {
             current,
             appliedAtMillis = 900_000L
         )
-        assertEquals("这个位置中有本人的登记，不能记录为未到场。", (own as ManagementQueueActionDecision.Reject).detail)
+        assertEquals("这个位置中有你的登记，不能记录为未到场。", (own as ManagementQueueActionDecision.Reject).detail)
         assertEquals(PLAYER_OWN_NO_SHOW, own.detail)
     }
 
@@ -545,6 +545,62 @@ class PlayerQueueActionsTest {
                 appliedAtMillis = later
             ) as ManagementQueueActionDecision.Reject).detail
         )
+    }
+
+    @Test
+    fun aPlayerLetsTheNextGroupEnterAnEmptyPlayingPosition() {
+        // Maintainer 2026-12-27: also where the player's own registration is the one that enters.
+        val empty = state(MachineQueue(waiting = listOf(profiled(3, "北川", ACTOR_PROFILE_ID), registration(2, "乙"), registration(4, "丙"))))
+        val request = command(ManagementQueueAction.ENTER_PLAYING_POSITION, empty, actorKey = 3)
+        val entered = decidePlayerQueueAction(request, empty, appliedAtMillis = 5_000L)
+        assertTrue(entered.toString(), entered is ManagementQueueActionDecision.Apply)
+        val applied = entered as ManagementQueueActionDecision.Apply
+        assertEquals(listOf(3, 2), applied.state.queues.getValue("A").playing.map { it.key })
+        assertEquals(
+            PlayerQueueActionFeedback("登记已进入游玩位置", "“北川”在网页端开始了下一轮，现在由“北川”、“乙”进入游玩位置 A。", warning = false),
+            playerQueueActionFeedback(request, applied.action, empty.queues.getValue("A"), applied.state)
+        )
+
+        // Not while someone plays, not without anybody who can enter.
+        val playing = state(MachineQueue(playing = listOf(registration(1, "甲")), waiting = listOf(profiled(3, "北川", ACTOR_PROFILE_ID)), playingStartedAtMillis = 1_000L))
+        assertEquals(
+            PLAYER_QUEUE_CHANGED,
+            (decidePlayerQueueAction(command(ManagementQueueAction.ENTER_PLAYING_POSITION, playing, actorKey = 3), playing, appliedAtMillis = 900_000L)
+                as ManagementQueueActionDecision.Reject).detail
+        )
+        val nobody = state(MachineQueue())
+        val refused = decidePlayerQueueAction(command(ManagementQueueAction.ENTER_PLAYING_POSITION, nobody), nobody, appliedAtMillis = 900_000L)
+        assertTrue(refused.toString(), refused is ManagementQueueActionDecision.Reject)
+        assertTrue((refused as ManagementQueueActionDecision.Reject).detail, "管理端" !in refused.detail)
+    }
+
+    @Test
+    fun aNoShowLeavesThePlayingPositionEmptyWhereThePhoneAsksForIt() {
+        val current = state(
+            MachineQueue(
+                playing = listOf(registration(1, "甲")),
+                waiting = listOf(profiled(3, "北川", ACTOR_PROFILE_ID), registration(2, "乙")),
+                playingStartedAtMillis = 1_000L
+            )
+        )
+        fun report(resolution: NoShowResolution, startNext: Boolean): Pair<ManagementQueueActionDecision.Apply, PlayerQueueActionFeedback> {
+            val base = command(ManagementQueueAction.MARK_NO_SHOW, current, keys = listOf(1), actorKey = 3)
+            val request = base.copy(action = base.action.copy(noShowResolution = resolution, startNextWhenPlayingBecomesEmpty = startNext))
+            val decision = decidePlayerQueueAction(request, current, appliedAtMillis = 360_000L)
+            assertTrue(decision.toString(), decision is ManagementQueueActionDecision.Apply)
+            val applied = decision as ManagementQueueActionDecision.Apply
+            return applied to playerQueueActionFeedback(request, applied.action, current.queues.getValue("A"), applied.state)
+        }
+        for (resolution in listOf(NoShowResolution.DEFER_ONE_ROUND, NoShowResolution.MOVE_TO_TAIL, NoShowResolution.REMOVE)) {
+            val (kept, banner) = report(resolution, startNext = false)
+            assertTrue(resolution.name, kept.state.queues.getValue("A").playing.isEmpty())
+            assertTrue(banner.detail, "已进入" !in banner.detail)
+            // Pages of before say that the next round starts by itself, and it does.
+            assertTrue(resolution.name, report(resolution, startNext = true).first.state.queues.getValue("A").playing.isNotEmpty())
+        }
+        val (_, deferred) = report(NoShowResolution.DEFER_ONE_ROUND, startNext = false)
+        assertEquals("未到场，登记将暂缓一次", deferred.title)
+        assertEquals("“北川”在网页端报告“甲”未到场，这份登记已回到队首，将暂缓一次。", deferred.detail)
     }
 
     @Test

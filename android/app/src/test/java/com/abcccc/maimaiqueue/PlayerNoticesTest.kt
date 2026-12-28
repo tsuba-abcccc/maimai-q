@@ -70,7 +70,7 @@ class PlayerNoticesTest {
         val after = change(before, QueueAction.FinishRound("A"))
         val told = notices(before, after, QueueAction.FinishRound("A"))
         assertEquals(listOf(2), told.map { it.registrationKey })
-        assertEquals("现在轮到本人游玩／这份登记已进入游玩位置 A。请前往 左侧·机台 A。", told.single().line())
+        assertEquals("现在轮到你游玩／这份登记已进入游玩位置 A。请前往 左侧·机台 A。", told.single().line())
         assertEquals(PlayerNoticeCategory.TURN, told.single().kind.category)
     }
 
@@ -364,7 +364,7 @@ class PlayerNoticesTest {
             playing = listOf(registration(9, "北川"), registration(8, "小雨"))
         )!!
         assertEquals(
-            "现在轮到本人游玩／这份登记已自动转至 右侧·机台 B，并进入游玩位置 B，与“小雨”共同游玩。请前往 右侧·机台 B。",
+            "现在轮到你游玩／这份登记已自动转至 右侧·机台 B，并进入游玩位置 B，与“小雨”共同游玩。请前往 右侧·机台 B。",
             arrived.playerNotices.single().line()
         )
         val announced = createPairedArrangementNoticeAuditLog(

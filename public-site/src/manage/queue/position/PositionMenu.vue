@@ -165,7 +165,7 @@ const bandCells = computed(() => {
   if ((playing.value || rules.isNext) && machine.playing.length) {
     cells.push({
       title: '游玩结束时',
-      description: `结束${playingLabel.value} 的本轮游玩，再选择结束方式。`,
+      description: `结束${playingLabel.value} 的本轮游玩。`,
       button: bandButton('结束本轮', 'end-round', () => scope.go({ kind: 'endRound', machineId: machine.id }), rules.playReason || null, 'primary')
     })
   } else if ((playing.value && machine.waiting.length) || rules.isNext) {
@@ -185,8 +185,8 @@ const bandCells = computed(() => {
     cells.push({
       title: CORRECTION_SECTION_TITLE,
       description: group.value
-        ? `将整组按原顺序撤回至等待顺序最前，${playingLabel.value} 会保持空缺。`
-        : `将这份登记撤回至等待顺序最前，${playingLabel.value} 会保持空缺。`,
+        ? `将整组按原顺序撤回至队首，${playingLabel.value} 会保持空缺。`
+        : `将这份登记撤回至队首，${playingLabel.value} 会保持空缺。`,
       button: bandButton('撤回至等待顺序', 'return-to-waiting', () => step('withdraw'), rules.playReason || null)
     })
   }
@@ -195,7 +195,7 @@ const bandCells = computed(() => {
     const removeTitle = group.value ? '移除这组登记' : '移除登记'
     cells.push({
       title: NO_SHOW_SECTION_TITLE,
-      description: reason || '由现场其他玩家记录未到场，再选择处理方式。',
+      description: reason || `由现场其他玩家记录未到场，并处理${group.value ? '这组登记' : '这份登记'}。`,
       button: bandButton(group.value ? '这组玩家未到场' : '这名玩家未到场', 'no-show', () => step('noShow'), reason || null),
       // Removing is the lesser choice under 未到场 (maintainer 2026-12-21).
       textAction: scope.canEdit

@@ -3,7 +3,6 @@ package com.abcccc.maimaiqueue.phone
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.abcccc.maimaiqueue.OperationIconPath
 import com.abcccc.maimaiqueue.circlePath
-import com.abcccc.maimaiqueue.roundedRectPath
 import com.abcccc.maimaiqueue.strokeIcon
 
 /**
@@ -14,13 +13,7 @@ import com.abcccc.maimaiqueue.strokeIcon
  */
 object PhoneIcons {
     /** 排队状态: the playing position over two waiting rows. */
-    val QueueTab: ImageVector by lazy {
-        strokeIcon(
-            "QueueTab",
-            OperationIconPath(roundedRectPath(3f, 3.5f, 18f, 7f, 2f)),
-            OperationIconPath("M3.5 15h17M3.5 20h11")
-        )
-    }
+    val QueueTab: ImageVector get() = com.abcccc.maimaiqueue.OperationIcon.QUEUE_STATUS.imageVector
 
     /** 设置: a gear of eight teeth. */
     val SettingsTab: ImageVector by lazy {

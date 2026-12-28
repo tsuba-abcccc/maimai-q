@@ -1,58 +1,42 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
+import com.abcccc.maimaiqueue.QueueTextSize
 import com.abcccc.maimaiqueue.GenderMark
 import com.abcccc.maimaiqueue.phone.*
-import com.abcccc.maimaiqueue.phone.SheetActions
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.abcccc.maimaiqueue.CardBackground
 import com.abcccc.maimaiqueue.OperationIcon
 import com.abcccc.maimaiqueue.OperationIconPath
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.strokeIcon
 import com.abcccc.maimaiqueue.SecondaryText
-import com.abcccc.maimaiqueue.Separator
-import com.abcccc.maimaiqueue.SoftBlue
 import com.abcccc.maimaiqueue.SystemBlue
-import com.abcccc.maimaiqueue.TertiaryText
 import com.abcccc.maimaiqueue.TickIcon
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.FormProblems
 import com.abcccc.maimaiqueue.player.CommandDelivery
 import com.abcccc.maimaiqueue.player.DetailBlock
-import com.abcccc.maimaiqueue.player.NotificationSettings
+import com.abcccc.maimaiqueue.player.OnlineJoinRules
 import com.abcccc.maimaiqueue.player.PairedQueueCopy
 import com.abcccc.maimaiqueue.player.PlayPreference
 import com.abcccc.maimaiqueue.player.QrLink
@@ -117,7 +101,9 @@ class ScanJoinCallbacks(
     /** 查看排队状态 / 返回排队状态. */
     val onLeave: () -> Unit,
     /** A machine of 排队机台, for a code without one (design J1-p2). */
-    val onChooseMachine: (String) -> Unit = {}
+    val onChooseMachine: (String) -> Unit = {},
+    /** 重新扫码: back to the camera. */
+    val onRescan: () -> Unit = {}
 )
 
 /** The terminal's sentence while the result is being confirmed, without 请保持页面打开 (copy table). */
@@ -131,12 +117,10 @@ fun ScanJoinScreen(join: ScanJoinState, view: QueueView?, callbacks: ScanJoinCal
         // U35: the online join's 已在排队 page, before anything is filled in.
         ResultPage(
             mark = null,
-            top = 180.dp,
-            title = "已在排队",
-            text = "这名玩家已经有一份有效登记，不能重复加入。",
-            note = alreadyQueued,
+            title = ALREADY_QUEUED_TITLE,
+            text = ALREADY_QUEUED_TEXT,
             primary = "查看我的排队" to callbacks.onLeave
-        )
+        ) { TextCard(alreadyQueued, SystemBlue, Modifier.padding(top = 24.dp)) }
         return
     }
     when (state.step) {
@@ -146,15 +130,15 @@ fun ScanJoinScreen(join: ScanJoinState, view: QueueView?, callbacks: ScanJoinCal
         ScanStep.SUCCESS -> JoinedPage(join, view, callbacks)
         ScanStep.REJECTED -> ResultPage(
             mark = ResultMark.FAILED,
-            top = 150.dp,
             title = "这次登记没有执行",
             text = state.resultDetail,
             note = scanAgainNote(state.resultDetail),
-            primary = "返回排队状态" to callbacks.onLeave
+            primary = "重新扫码" to callbacks.onRescan,
+            primaryIcon = OperationIcon.SCAN,
+            secondary = "返回排队状态" to callbacks.onLeave
         )
         ScanStep.ERROR -> ResultPage(
             mark = ResultMark.WARNING,
-            top = 150.dp,
             title = "无法继续使用这张二维码",
             text = state.errorDetail,
             primary = "重试" to callbacks.onRetryOpen,
@@ -162,8 +146,7 @@ fun ScanJoinScreen(join: ScanJoinState, view: QueueView?, callbacks: ScanJoinCal
         )
         ScanStep.SUBMIT_ERROR -> ResultPage(
             mark = ResultMark.WARNING,
-            top = 150.dp,
-            title = "暂时无法确认提交结果",
+            title = "暂时无法确认登记是否已经提交",
             text = state.resultDetail,
             note = "重新提交不会创建重复的登记。",
             primary = "重新提交" to callbacks.onResend,
@@ -171,7 +154,6 @@ fun ScanJoinScreen(join: ScanJoinState, view: QueueView?, callbacks: ScanJoinCal
         )
         ScanStep.RESULT_ERROR -> ResultPage(
             mark = ResultMark.WARNING,
-            top = 150.dp,
             title = "暂时无法读取处理结果",
             text = state.resultDetail,
             primary = "重新读取处理结果" to callbacks.onRetryResult,
@@ -181,6 +163,11 @@ fun ScanJoinScreen(join: ScanJoinState, view: QueueView?, callbacks: ScanJoinCal
     join.explanation?.let { explanation -> ExplanationSheet(explanation) { join.explanation = null } }
     if (join.closingWarningVisible) ClosingWarningSheet(join, callbacks)
 }
+
+const val ALREADY_QUEUED_TITLE = "已在排队"
+/** To the player themself; somebody else's registration is “这名玩家” ([ALREADY_QUEUED_TEXT_OTHER]). */
+const val ALREADY_QUEUED_TEXT = "你已经有一份有效登记，不能重复加入。"
+const val ALREADY_QUEUED_TEXT_OTHER = "这名玩家已经有一份有效登记，不能重复加入。"
 
 /** The scan page's sentence for a session that has ended (J3-a, C2-a), when no reason is given. */
 // The code itself is named, as the terminal names its card 使用移动设备扫码 (maintainer 2026-12-21).
@@ -204,34 +191,32 @@ private fun ConfirmPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJo
     FullPage(
         title = "加入排队",
         icon = OperationIcon.JOIN_QUEUE,
-        subtitle = ScanRegistrationRules.confirmationSubtitle(session),
         onBack = callbacks.onBack,
         bottom = {
-            BarReason(blockedReason)
+            if (state.errorDetail.isNotEmpty()) BarReason(state.errorDetail, error = true) else BarReason(blockedReason)
+            // No plus: the page's title has it, and a title's icon is not repeated under it.
             BarButton(
                 "完成并加入排队",
                 onClick = callbacks.onSubmit,
-                icon = OperationIcon.JOIN_QUEUE.imageVector,
                 enabled = blockedReason == null
             )
         }
     ) {
         ProfileSummaryCard(profile, view.ownAvatarUrl(profile.profileId, profile.publicPlayerId))
-        SectionLabel("机台")
-        if (session.machineChoice && state.machineCaption.isNotEmpty()) FieldHelp(state.machineCaption)
-        RowGroup {
+        FormTitle("机台")
+        FormCard(if (session.machineChoice) Modifier.selectableGroup() else Modifier) {
             if (session.machineChoice) {
                 // J1-p2: the code on the terminal's home page names no machine; the machines are
                 // listed as the website's 选择机台 lists them, chosen as in the online join (J4).
-                data.machines.filter { !it.id.isNullOrEmpty() }.forEachIndexed { index, machine ->
-                    if (index > 0) RowDivider(0.dp)
+                data.machines.filter { !it.id.isNullOrEmpty() }.forEach { machine ->
                     val chosen = machine.id == session.machineId
                     MachineRadioRow(
                         selected = chosen,
                         name = com.abcccc.maimaiqueue.player.MachineConfigurations.formatMiddleDots(machine.name.ifEmpty { machine.id.orEmpty() }),
                         description = ScanRegistrationRules.machineChoiceDescription(machine),
                         badge = "",
-                        wait = if (chosen) {
+                        late = WaitEstimateCopy.lateForClosing(machine.estimatedWaitMinutes, data.closesAtMillis, System.currentTimeMillis()).takeIf { machine.available },
+                        wait = if (machine.registrationCount == 0) "" else if (chosen) {
                             ScanRegistrationRules.newRegistrationWaitSummary(data, session, choices) ?: ScanRegistrationRules.machineChoiceWait(machine)
                         } else {
                             ScanRegistrationRules.machineChoiceWait(machine)
@@ -243,66 +228,19 @@ private fun ConfirmPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJo
                 val machine = view?.machines?.firstOrNull { it.id == session.machineId }
                 JoinMachineRow(
                     name = session.machineName,
-                    summary = machine?.let(QueueSnapshot::machineSummary),
-                    wait = ScanRegistrationRules.newRegistrationWaitSummary(data, session, choices)
+                    // An empty machine as in the choice of machines: nothing to wait for.
+                    summary = machine?.let { if (QueueSnapshot.totalRegistrationCount(listOf(it)) == 0) "当前没有登记，可以直接开始。" else QueueSnapshot.machineSummary(it) },
+                    wait = if (machine != null && QueueSnapshot.totalRegistrationCount(listOf(machine)) == 0) null else ScanRegistrationRules.newRegistrationWaitSummary(data, session, choices)
                 )
             }
         }
-        val passingTick: @Composable (Boolean) -> Unit = { nested ->
-            TickRow(
-                nested = nested,
-                checked = choices.allowsPassing,
-                title = SoloPassCopy.SOLO_TICK_BOX_LABEL,
-                description = SoloPassCopy.SOLO_TICK_BOX_NOTE,
-                onHelp = { join.explanation = passingExplanation(0) }
-            ) {
-                val turnedOn = !choices.allowsPassing
-                join.choices = choices.copy(allowsPassing = turnedOn)
-                if (turnedOn && !profile.passingExplanationShown && join.explained.add("passing")) {
-                    join.explanation = passingExplanation(5)
-                }
-            }
-        }
-        if (needsCurrent) {
-            SectionLabel("本次游玩偏好")
-            RowGroup {
-                RadioRow(
-                    choices.selectedPreference == "SOLO",
-                    PlayPreference.SOLO.label,
-                    QueueActions.preferenceDescription(PlayPreference.SOLO)
-                ) { join.choices = choices.copy(selectedPreference = "SOLO") }
-                if (ScanRegistrationRules.showsPassingTickBox(data, session, profile, choices)) passingTick(true)
-                RowDivider(0.dp)
-                RadioRow(
-                    choices.selectedPreference == "OPEN_TO_JOIN",
-                    PlayPreference.OPEN_TO_JOIN.label,
-                    QueueActions.preferenceDescription(PlayPreference.OPEN_TO_JOIN),
-                    badge = QueueActions.PREFERENCE_RECOMMENDED_BADGE
-                ) { join.choices = choices.copy(selectedPreference = "OPEN_TO_JOIN") }
-            }
-        } else if (passingForSoloDefault) {
-            SectionLabel("本次游玩偏好")
-            RowGroup {
-                Text(
-                    "本次将使用“单人游玩”。",
-                    color = PrimaryText,
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)
-                )
-                passingTick(false)
-            }
-        }
-        if (ScanRegistrationRules.rememberOffered(data, session, profile)) {
-            RowGroup {
-                TickRow(choices.rememberPreference, QueueActions.REMEMBER_PREFERENCE_LABEL, null) {
-                    join.choices = choices.copy(rememberPreference = !choices.rememberPreference)
-                }
-            }
-        }
+        // What there is to say about the machines stands under their card, not between it and its heading.
+        val caption = if (session.machineChoice) state.machineCaption else ScanRegistrationRules.CODE_MACHINE_CAPTION
+        if (caption.isNotEmpty()) FormHelp(caption)
+        // About the machine chosen, so it stands with the machines (as on the terminal and the website).
         val pairedName = session.pairedMachineName
         if (ScanRegistrationRules.showsPairedTickBox(session) && pairedName != null) {
-            RowGroup {
+            FormCard {
                 TickRow(
                     choices.allowsPairedArrangement,
                     PairedQueueCopy.tickBoxLabel(pairedName),
@@ -317,11 +255,76 @@ private fun ConfirmPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJo
                 }
             }
         }
-        if (ScanRegistrationRules.singlePlayerMachine(session)) {
-            PageNote("${session.machineName} 仅能容纳一人游玩，本次将使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。")
+        val passingTick: @Composable () -> Unit = {
+            TickRow(
+                checked = choices.allowsPassing,
+                title = SoloPassCopy.SOLO_TICK_BOX_LABEL,
+                description = SoloPassCopy.SOLO_TICK_BOX_NOTE,
+                onHelp = { join.explanation = passingExplanation(0) }
+            ) {
+                val turnedOn = !choices.allowsPassing
+                join.choices = choices.copy(allowsPassing = turnedOn)
+                if (turnedOn && !profile.passingExplanationShown && join.explained.add("passing")) {
+                    join.explanation = passingExplanation(5)
+                }
+            }
         }
-        PageNote("这份登记在现场扫码创建，提交成功后无需签到。")
-        if (state.errorDetail.isNotEmpty()) FieldHelp(state.errorDetail, error = true)
+        if (ScanRegistrationRules.singlePlayerMachine(session)) {
+            OneSeatPreference(session.machineName)
+        } else if (needsCurrent) {
+            val showsPassing = ScanRegistrationRules.showsPassingTickBox(data, session, profile, choices)
+            FormTitle("本次游玩偏好")
+            RadioGroupCard {
+                RadioRow(
+                    choices.selectedPreference == "SOLO",
+                    PlayPreference.SOLO.label,
+                    QueueActions.preferenceDescription(PlayPreference.SOLO),
+                    continuesBelow = showsPassing
+                ) { join.choices = choices.copy(selectedPreference = "SOLO") }
+                if (showsPassing) passingTick()
+                RadioRow(
+                    choices.selectedPreference == "OPEN_TO_JOIN",
+                    PlayPreference.OPEN_TO_JOIN.label,
+                    QueueActions.preferenceDescription(PlayPreference.OPEN_TO_JOIN),
+                    badge = QueueActions.PREFERENCE_RECOMMENDED_BADGE
+                ) { join.choices = choices.copy(selectedPreference = "OPEN_TO_JOIN") }
+                if (ScanRegistrationRules.rememberOffered(data, session, profile)) {
+                    TickRow(choices.rememberPreference, QueueActions.REMEMBER_PREFERENCE_LABEL, null) {
+                        join.choices = choices.copy(rememberPreference = !choices.rememberPreference)
+                    }
+                }
+            }
+        } else {
+            DefaultPreference(profile.defaultPreference, if (view?.profileKept == true) OnlineJoinRules.KEPT_PREFERENCE_NOTE else OnlineJoinRules.DEFAULT_PREFERENCE_NOTE, tick = passingTick.takeIf { passingForSoloDefault })
+        }
+    }
+}
+
+/** 本次游玩偏好 on a machine for one player: nothing to choose, and why. */
+@Composable
+internal fun OneSeatPreference(machineName: String) {
+    FormTitle("本次游玩偏好")
+    FormCard {
+        ListRow(title = PlayPreference.SOLO.label, summary = "$machineName 仅能容纳一人游玩。玩家资料中的默认游玩偏好不会改变。", divider = false)
+    }
+}
+
+/**
+ * 本次游玩偏好 where the profile does not ask every time: which one will be used and where to change
+ * it later. The group is always there, as on the terminal and the website: the page asks to
+ * check it. [tick]: 允许下一份登记…, for a profile that plays alone.
+ */
+@Composable
+internal fun DefaultPreference(preference: String?, note: String, tick: (@Composable () -> Unit)?) {
+    val label = PlayPreference.fromWire(preference)?.label ?: return
+    FormTitle("本次游玩偏好")
+    FormCard {
+        ListRow(
+            title = label,
+            summary = note,
+            divider = tick != null,
+        )
+        tick?.invoke()
     }
 }
 
@@ -348,53 +351,37 @@ fun ProfileSummaryCard(
     nickname: String,
     gender: String?,
     publicPlayerId: String?,
-    qqNumber: String?,
     /** The profile's own picture, where it is known (see [ownAvatarUrl]); else the letter circle. */
-    avatarUrl: String? = null
+    avatarUrl: String? = null,
+    /** A row under the profile, for another one than this (为他人线上加入排队). */
+    more: (@Composable () -> Unit)? = null
 ) {
-    Row(
-        Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBackground)
-            .border(1.dp, Separator, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (avatarUrl != null) PlayerAvatarPicture(avatarUrl, 48) else PlayerAvatarCircle(profileId, nickname, 48)
-        Spacer(Modifier.width(12.dp))
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(nickname, color = PrimaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, modifier = Modifier.alignByBaseline())
-                GenderMark(gender, 17.sp)
-            }
-            // The card says who it is, as the terminal's profile card: the nickname and the player
-            // number only (2026-12-22); the QQ is the player's own and is not repeated here.
-            publicPlayerId?.let {
-                Text("玩家编号 $it", color = SecondaryText, fontSize = com.abcccc.maimaiqueue.QueueTextSize.Caption, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
-            }
-        }
+    // The groups after it (机台, 本次游玩偏好, 签到, 设置密码) are headed, so this one is too:
+    // headings of one level stand everywhere or nowhere.
+    FormTitle("玩家资料")
+    FormCard {
+        ListRow(
+            title = nickname,
+            summary = publicPlayerId?.let { "玩家编号 $it" },
+            picture = {
+                if (avatarUrl != null) PlayerAvatarPicture(avatarUrl, 48)
+                else PlayerAvatarCircle(profileId, nickname, 48)
+            },
+            endActions = { GenderMark(gender, QueueTextSize.Control) },
+            divider = more != null,
+        )
+        more?.invoke()
     }
 }
 
 @Composable
 private fun ProfileSummaryCard(profile: ScanProfile, avatarUrl: String?) =
-    ProfileSummaryCard(profile.profileId, profile.nickname, profile.gender, profile.publicPlayerId, profile.qqNumber, avatarUrl)
+    ProfileSummaryCard(profile.profileId, profile.nickname, profile.gender, profile.publicPlayerId, avatarUrl)
 
-/** The one read-only row of 排队机台 (J1): the machine's name, counts, 新登记预计等待. */
+/** The one read-only row of 机台 (J1): the machine's name, counts, 新登记预计等待. */
 @Composable
 private fun JoinMachineRow(name: String, summary: String?, wait: String?) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(name, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 20.sp)
-            if (!summary.isNullOrEmpty()) Text(summary, color = SecondaryText, fontSize = 12.sp, lineHeight = 18.sp)
-        }
-        if (wait != null) {
-            Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 10.dp)) {
-                Text(WaitEstimateCopy.NEW_REGISTRATION_WAIT_LABEL, color = TertiaryText, fontSize = 12.sp, lineHeight = 16.sp)
-                Text(wait, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
-            }
-        }
-    }
+    ListRow(title = name, summary = summary?.ifEmpty { null }, endActions = wait?.takeIf(String::isNotEmpty)?.let { { WaitEstimate(it) } })
 }
 
 /** J1-a 补全资料: the scan page's step for a profile the terminal created without these settings. */
@@ -408,7 +395,8 @@ private fun CompletionPage(join: ScanJoinState, callbacks: ScanJoinCallbacks) {
         subtitle = "确认 QQ 显示范围和排队通知设置后，才能继续使用“${profile.nickname}”这份资料。",
         onBack = callbacks.onBack,
         bottom = {
-            if (!ScanRegistrationRules.completionValid(profile, completion)) BarReason(FormProblems.qqNumber(completion.qqNumber))
+            if (state.errorDetail.isNotEmpty()) BarReason(state.errorDetail, error = true)
+            else if (!ScanRegistrationRules.completionValid(profile, completion)) BarReason(FormProblems.qqNumber(completion.qqNumber))
             BarButton(
                 "继续核对",
                 onClick = callbacks.onContinueCompletion,
@@ -416,40 +404,23 @@ private fun CompletionPage(join: ScanJoinState, callbacks: ScanJoinCallbacks) {
             )
         }
     ) {
+        // A profile with a QQ number keeps it: nothing to fill in, so nothing to say.
         if (!profile.qqPresent) {
-            SectionLabel("QQ 号")
-            InputField(
+            FormTitle("QQ 号")
+            FormTextField(
                 value = completion.qqNumber,
                 onValueChange = { typed -> join.completion = completion.copy(qqNumber = typed.filter(Char::isDigit).take(12)) },
-                placeholder = "5 至 12 位数字",
+                label = "输入 QQ 号",
                 keyboardType = KeyboardType.Number
             )
-        } else {
-            PageNote("原有 QQ 号会继续保留，无需重新填写。")
         }
-        SectionLabel("QQ 显示范围")
-        RowGroup {
-            RadioRow(completion.qqVisibility == "TERMINAL_ONLY", "仅现场终端显示", null) {
-                join.completion = completion.copy(qqVisibility = "TERMINAL_ONLY")
-            }
-            RowDivider(0.dp)
-            RadioRow(completion.qqVisibility == "PUBLIC_WEBSITE", "在所有设备上显示", null) {
-                join.completion = completion.copy(qqVisibility = "PUBLIC_WEBSITE")
-            }
-        }
-        SectionLabel("排队通知")
-        NotificationSettingsGroup(completion.notifications) { join.completion = completion.copy(notifications = it) }
-        if (state.errorDetail.isNotEmpty()) FieldHelp(state.errorDetail, error = true)
-    }
-}
-
-/** The scan page's 排队通知 (MobileProfileSettings.vue): the main switch, then the four kinds. */
-@Composable
-fun NotificationSettingsGroup(settings: NotificationSettings, onChange: (NotificationSettings) -> Unit) {
-    RowGroup {
-        SwitchRow("接收排队通知", NOTIFICATIONS_OFF_LINE, settings.enabled) { onChange(settings.copy(enabled = it)) }
-        RowDivider()
-        NotificationKindRows(settings) { kind, on -> onChange(settings.with(kind, on)) }
+        QqVisibilityChoices(completion.qqVisibility) { join.completion = completion.copy(qqVisibility = it) }
+        val settings = completion.notifications
+        NotificationSwitches(
+            settings,
+            onEnabledChange = { join.completion = completion.copy(notifications = settings.copy(enabled = it)) },
+            onKindChange = { kind, on -> join.completion = completion.copy(notifications = settings.with(kind, on)) },
+        )
     }
 }
 
@@ -481,7 +452,7 @@ internal fun WaitingLayout(
     ) {
         Spacer(Modifier.height(220.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = SystemBlue, trackColor = SoftBlue, strokeWidth = 3.dp, modifier = Modifier.size(44.dp))
+            InfiniteProgressIndicator(color = SystemBlue, strokeWidth = 3.dp, size = 44.dp)
         }
         CentredTitle(title, top = 20.dp)
         if (text != null) CentredText(text, top = ResultTextTop, horizontal = 12.dp)
@@ -493,7 +464,7 @@ internal fun WaitingLayout(
 @Composable
 private fun JoinedPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJoinCallbacks) {
     FullPage(title = "", onBack = null, bottom = { BarButton("查看排队状态", onClick = callbacks.onLeave) }) {
-        ResultMarkIcon(ResultMark.DONE, top = 96.dp)
+        ResultMarkIcon(ResultMark.DONE, top = ResultTop)
         CentredTitle("已加入排队", top = 16.dp)
         CentredText(join.state.resultDetail, top = ResultTextTop)
         if (view != null) JoinedPositionCard(view)
@@ -501,12 +472,12 @@ private fun JoinedPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJoi
         val tick = join.reminderTick
         if (tick != null) {
             RowGroup(top = 16.dp) {
-                TickRow(tick, "排队期间在这台手机上提醒", "通知栏常驻显示位置和预计时间，并按“排队通知”中的选择提醒。", named = true) {
+                TickRow(tick, "排队期间在这台手机上提醒", "通知栏常驻显示位置和预计时间，并按“排队通知”中的选择提醒。") {
                     join.reminderTick = !tick
                     join.reminderError = ""
                 }
             }
-            if (join.reminderError.isNotEmpty()) FieldHelp(join.reminderError, error = true)
+            if (join.reminderError.isNotEmpty()) FormHelp(join.reminderError, error = true)
         }
     }
 }
@@ -536,10 +507,12 @@ enum class ResultMark(val icon: ImageVector) {
 }
 
 /** J3-a and the scan page's other end states: the mark (none where the page only tells something), the title, the reason, a note and the buttons. */
+/** Where every result page starts, with a mark, a card under it or neither: one height, so that nothing moves between them. */
+internal val ResultTop = 96.dp
+
 @Composable
 internal fun ResultPage(
     mark: ResultMark?,
-    top: Dp,
     title: String,
     text: String,
     note: String? = null,
@@ -547,28 +520,31 @@ internal fun ResultPage(
     secondary: Pair<String, () -> Unit>? = null,
     /** The operation's icon on the second button (为他人线上加入排队). */
     secondaryIcon: OperationIcon? = null,
+    primaryIcon: OperationIcon? = null,
+    /** The arrow at the top left, where no button of the page leads back. */
+    onBack: (() -> Unit)? = null,
     extra: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {}
 ) {
     FullPage(
         title = "",
-        onBack = null,
+        onBack = onBack,
         bottom = {
-            BarButton(primary.first, onClick = primary.second)
+            BarButton(primary.first, onClick = primary.second, icon = primaryIcon)
             if (secondary != null) {
                 Spacer(Modifier.height(8.dp))
-                BarButton(secondary.first, onClick = secondary.second, secondary = true, icon = secondaryIcon?.imageVector)
+                BarButton(secondary.first, onClick = secondary.second, secondary = true, icon = secondaryIcon)
             }
         }
     ) {
-        if (mark != null) ResultMarkIcon(mark, top = top)
-        CentredTitle(title, top = if (mark != null) 16.dp else top)
+        if (mark != null) ResultMarkIcon(mark, top = ResultTop)
+        CentredTitle(title, top = if (mark != null) 16.dp else ResultTop)
         if (text.isNotEmpty()) CentredText(text, top = ResultTextTop)
         if (note != null) {
             Text(
                 note,
                 color = SecondaryText,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
+                fontSize = QueueTextSize.Caption,
+                lineHeight = playerTextStyles.body1.lineHeight,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = ResultNoteTop)
             )
@@ -585,25 +561,25 @@ private fun ResultMarkIcon(mark: ResultMark, top: Dp) {
 }
 
 @Composable
-private fun CentredTitle(text: String, top: Dp) {
+internal fun CentredTitle(text: String, top: Dp) {
     Text(
         text,
         color = PrimaryText,
-        fontSize = com.abcccc.maimaiqueue.phone.PageTitleSize,
+        fontSize = QueueTextSize.PageTitle,
         fontWeight = FontWeight.SemiBold,
-        lineHeight = com.abcccc.maimaiqueue.phone.PageTitleLine,
+        lineHeight = playerTextStyles.title1.lineHeight,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(top = top)
     )
 }
 
 @Composable
-private fun CentredText(text: String, top: Dp, horizontal: Dp = 0.dp) {
+internal fun CentredText(text: String, top: Dp, horizontal: Dp = 0.dp) {
     Text(
         text,
         color = SecondaryText,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
+        fontSize = QueueTextSize.Body,
+        lineHeight = playerTextStyles.body1.lineHeight,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(start = horizontal, end = horizontal, top = top)
     )

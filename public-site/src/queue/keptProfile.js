@@ -16,7 +16,7 @@ export const PROFILE_MEMORY_CSRF_COOKIE = 'maimai_q_profile_csrf'
 
 // W1 (plan 第八章).
 export const KEEP_NOTE_TITLE = '这个 QQ 仅绑定了本地玩家资料'
-export const KEEP_NOTE_TEXT = '可以先在此设备上记住这份资料，查看本人的登记并接收排队通知。修改资料或更改登记前，需要在现场终端绑定玩家账户。'
+export const KEEP_NOTE_TEXT = '可以先在此设备上记住这份资料，查看你的登记并接收排队通知。修改资料或更改登记前，需要在现场终端绑定玩家账户。'
 export const KEEP_ACTION = '在此设备上记住这份资料'
 export const KEEP_SCAN_ACTION = '扫描现场终端上的二维码'
 export const KEEP_REPLACES_MARK = '记住这份资料后，当前浏览器中的“我的排队”标记将被取消。'

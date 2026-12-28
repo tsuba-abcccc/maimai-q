@@ -1,19 +1,26 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
+import com.abcccc.maimaiqueue.OperationIcon
 import com.abcccc.maimaiqueue.phone.*
-import com.abcccc.maimaiqueue.phone.SheetTopLine
-import com.abcccc.maimaiqueue.phone.SheetActions
 
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
-import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.Settings
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -29,12 +36,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalTextStyle
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,21 +61,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import com.abcccc.maimaiqueue.SecondaryText
+import com.abcccc.maimaiqueue.PageBackground
+import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.app.scan.CameraQrScanner
@@ -76,7 +84,7 @@ private const val SCAN_TITLE = "扫描现场终端上的二维码"
 private const val SCAN_HINT = "加入排队、签到、绑定玩家账户和创建玩家账户时，现场终端会显示二维码。"
 private const val SCAN_READING_TITLE = "已识别二维码"
 private const val SCAN_READING_TEXT = "正在读取，请稍候。"
-private const val SCAN_UNREADABLE = "无法识别这张二维码。请扫描现场终端上显示的二维码。"
+private const val SCAN_UNREADABLE = "请扫描现场终端上显示的二维码。"
 
 /**
  * [onText] gets every text read and says whether it was one of the terminal's codes; a code that
@@ -84,30 +92,27 @@ private const val SCAN_UNREADABLE = "无法识别这张二维码。请扫描现�
  */
 @Composable
 fun ScanScreen(
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onText: (String) -> Boolean,
     rescanKey: Int = 0,
     /** A code has been read and what it leads to is on its way: a loading page, not the camera. */
     reading: Boolean = false,
-    /** The app's tabs, where the page was opened inside the app. */
-    tabBar: (@Composable () -> Unit)? = null,
     sheet: @Composable () -> Unit = {}
 ) {
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
-            if (reading) {
-                WaitingLayout(SCAN_READING_TITLE, SCAN_READING_TEXT, onBack = onBack, onBackground = null)
-            } else {
-                ScanCamera(onBack, onText, rescanKey, aboveTabBar = tabBar != null)
-            }
+    // A full page with 返回 at its top left, wherever it was opened from: the bottom bar is not
+    // shown on it (docs/mobile-ui-guide.md, 七).
+    Box(Modifier.fillMaxSize()) {
+        if (reading) {
+            WaitingLayout(SCAN_READING_TITLE, SCAN_READING_TEXT, onBack = onBack, onBackground = null)
+        } else {
+            ScanCamera(onBack, onText, rescanKey)
         }
-        tabBar?.invoke()
     }
     sheet()
 }
 
 @Composable
-private fun ScanCamera(onBack: () -> Unit, onText: (String) -> Boolean, rescanKey: Int, aboveTabBar: Boolean) {
+private fun ScanCamera(onBack: (() -> Unit)?, onText: (String) -> Boolean, rescanKey: Int) {
     val context = LocalContext.current
     fun cameraGranted() =
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -123,39 +128,42 @@ private fun ScanCamera(onBack: () -> Unit, onText: (String) -> Boolean, rescanKe
         asked = true
     }
     LaunchedEffect(Unit) { if (!granted) request.launch(Manifest.permission.CAMERA) }
-    Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1E))) {
-        if (granted) {
-            CameraPage(onText, rescanKey, aboveTabBar)
-        } else if (asked) {
-            // C1-a
-            Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.height(330.dp))
-                Text("需要使用相机扫码", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                Text(
-                    "请在系统设置中允许 maimai Q 使用相机。",
-                    color = Color.White.copy(alpha = .75f),
-                    fontSize = 12.sp,
-                    lineHeight = 19.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-                Box(Modifier.padding(top = 36.dp, start = 66.dp, end = 66.dp)) {
-                    BarButton("前往系统设置", onClick = {
-                        settings.launch(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                        )
-                    })
-                }
+    val bottomInset = Modifier.navigationBarsPadding()
+    // The camera could not be opened, or was taken away. 重试 opens it afresh, and so does coming
+    // back to the app, during which the system may have closed it.
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    val retry: () -> Unit = { failed = false; attempt++ }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { if (failed) retry() } }
+    if (granted && failed) {
+        ResultPage(
+            mark = ResultMark.WARNING, title = "无法打开相机",
+            text = "请确认这台设备带有相机，且相机没有被其他应用占用，然后重试。",
+            primary = "重试" to retry, onBack = onBack,
+        )
+        return
+    }
+    if (!granted && asked) {
+        ResultPage(
+            mark = null, title = "需要使用相机扫码", text = "请在系统设置中允许 maimai Q 使用相机。",
+            primary = "前往系统设置" to {
+                settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+            },
+            onBack = onBack,
+        )
+        return
+    }
+    Box(Modifier.fillMaxSize().background(if (granted) Color.Black else PageBackground)) {
+        if (granted) key(attempt) { CameraPage(onText, rescanKey, bottomInset) { failed = true } }
+        if (onBack != null) {
+            IconButton(
+                onClick = onBack,
+                // The arrow's own drawing starts 20 from the edge, where a page's title does.
+                modifier = Modifier.statusBarsPadding().padding(start = 4.dp, top = 4.dp).size(48.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = if (granted) Color.White else PrimaryText)
             }
-        }
-        Row(
-            Modifier.statusBarsPadding().padding(start = 16.dp, top = 3.dp).height(44.dp).clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onBack).padding(end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(2.dp))
-            Text("返回", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, style = overCamera())
         }
     }
 }
@@ -166,7 +174,7 @@ class ScanSheetCallbacks(
     val onSignIn: (ScanSheet.SignInFirst) -> Unit,
     val onOpenInBrowser: (ScanSheet.SignInFirst) -> Unit,
     val onClose: (rescan: Boolean) -> Unit,
-    /** 确认在现场终端操作 (1.4.0): 确认, 登录玩家账户, 重试 and 返回队列. */
+    /** 确认在现场终端操作 (1.4.0): 确认, 登录玩家账户, 重试 and 返回排队状态. */
     val onConfirmOperation: (ScanSheet.OperationConfirmation) -> Unit = {},
     val onOperationSignIn: (ScanSheet.OperationConfirmation) -> Unit = {},
     val onRetryOperation: (ScanSheet.OperationConfirmation) -> Unit = {},
@@ -178,7 +186,12 @@ class ScanSheetCallbacks(
 /** C2, C2-a and C2-c (mockup 五), and the sheet for a venue that does not answer. */
 @Composable
 fun ScanSheetView(sheet: ScanSheet, callbacks: ScanSheetCallbacks) {
-    AppSheet(onDismiss = { callbacks.onClose(false) }) {
+    val step = (sheet as? ScanSheet.OperationConfirmation)?.step
+    AppSheet(
+        onDismiss = { if (step != null) callbacks.onLeaveOperation() else callbacks.onClose(false) },
+        dismissible = step !is OperationConfirmationStep.Ready || !step.submitting,
+        pageKey = step?.let { it::class } ?: sheet::class,
+    ) {
         when (sheet) {
             is ScanSheet.OtherVenue -> {
                 SheetTitle("这张二维码来自另一机厅")
@@ -201,24 +214,26 @@ fun ScanSheetView(sheet: ScanSheet, callbacks: ScanSheetCallbacks) {
                     SheetText(MOBILE_REGISTRATION_ENDED)
                 } else {
                     SheetText(reason)
-                    scanAgainNote(reason)?.let { SheetText(it) }
+                    scanAgainNote(reason)?.let { SheetText(it, follows = true) }
                 }
-                SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) })
-                SheetTextButton("关闭") { callbacks.onClose(false) }
+                SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) }, icon = OperationIcon.SCAN)
             }
             is ScanSheet.SignInFirst -> {
                 SheetTitle("使用移动设备扫码")
-                SheetText("登录后，移动端会直接使用本人的玩家资料。也可以在浏览器中打开，从玩家资料库中选择。")
-                SheetPrimary("登录后继续", onClick = { callbacks.onSignIn(sheet) })
-                Spacer(Modifier.height(8.dp))
-                BarButton("在浏览器中打开", onClick = { callbacks.onOpenInBrowser(sheet) }, secondary = true)
-                SheetTextButton("取消") { callbacks.onClose(false) }
+                SheetText("登录后，移动端会直接使用你的玩家资料。也可以在浏览器中打开，从玩家资料库中选择。")
+                // Two ways on, side by side at the sheet's bottom: the other way left, the main one right.
+                SheetFooter {
+                    Row(Modifier.fillMaxWidth().padding(top = SheetFooterGap).height(IntrinsicSize.Min)) {
+                        SheetButton("在浏览器中打开", SheetButtonKind.SECONDARY, Modifier.weight(1f).fillMaxHeight()) { callbacks.onOpenInBrowser(sheet) }
+                        Spacer(Modifier.width(10.dp))
+                        SheetButton("登录后继续", SheetButtonKind.PRIMARY, Modifier.weight(1f).fillMaxHeight()) { callbacks.onSignIn(sheet) }
+                    }
+                }
             }
             ScanSheet.Unreachable -> {
                 SheetTitle("暂时无法连接这个机厅")
                 SheetText("请稍后重新扫码。")
-                SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) })
-                SheetTextButton("关闭") { callbacks.onClose(false) }
+                SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) }, icon = OperationIcon.SCAN)
             }
             // C2-a for the codes of 绑定玩家账户 and 创建玩家账户 (mockup note: their own sentences).
             is ScanSheet.Failed -> {
@@ -228,21 +243,14 @@ fun ScanSheetView(sheet: ScanSheet, callbacks: ScanSheetCallbacks) {
                 // title, a sentence and buttons, and has no divider (docs/ui-guide.md).
                 if (sheet.note.isNotEmpty()) {
                     SheetTopLine()
-                    NoticeBox(sheet.noteTitle, sheet.note, NoticeTone.INFO)
+                    TextCard(sheet.noteTitle) { CardText(sheet.note) }
                 }
-                SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) })
-                SheetTextButton("关闭") { callbacks.onClose(false) }
+                SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) }, icon = OperationIcon.SCAN)
             }
             // The website's 已在排队 (ALREADY_QUEUED): the sentence, then the registration's status in blue.
             is ScanSheet.AlreadyQueued -> {
-                SheetTitle("已在排队")
-                SheetText("这名玩家已经有一份有效登记，不能重复加入。")
-                // The status as the registration's menu words it: coloured text, no card (2026-12-21).
-                Spacer(Modifier.height(16.dp))
-                com.abcccc.maimaiqueue.MenuHeadline(listOf(sheet.status.title to SystemBlue))
-                com.abcccc.maimaiqueue.MenuSecondLine(sheet.status.line)
+                AlreadyQueuedContent(sheet.status)
                 SheetPrimary("查看我的排队", onClick = callbacks.onViewOwn)
-                SheetTextButton("关闭") { callbacks.onClose(false) }
             }
             is ScanSheet.OperationConfirmation -> OperationConfirmationContent(sheet, callbacks)
         }
@@ -259,9 +267,7 @@ private fun OperationConfirmationContent(sheet: ScanSheet.OperationConfirmation,
     when (val step = sheet.step) {
         OperationConfirmationStep.Loading -> {
             SheetTitle(copy.TITLE)
-            SheetTopLine()
-            PageNote("正在读取，请稍候。")
-            SheetTextButton("取消", callbacks.onLeaveOperation)
+            SheetText("正在读取，请稍候。")
         }
         OperationConfirmationStep.SignIn -> {
             SheetTitle(copy.TITLE)
@@ -276,11 +282,9 @@ private fun OperationConfirmationContent(sheet: ScanSheet.OperationConfirmation,
             val request = step.request
             SheetTitle(copy.TITLE)
             SheetTopLine()
-            RowGroup(top = 14.dp) {
+            FormCard {
                 OperationConfirmationRow(request.subjectRowName, request.displayName, danger = false)
-                RowDivider()
                 OperationConfirmationRow(request.placeRowName, request.positionLabel, danger = false)
-                RowDivider()
                 OperationConfirmationRow("操作", request.operationLabel, danger = request.operation == copy.LEAVE_QUEUE)
             }
             if (request.canConfirm) {
@@ -290,9 +294,17 @@ private fun OperationConfirmationContent(sheet: ScanSheet.OperationConfirmation,
             }
             if (step.error.isNotEmpty()) SheetNotice(step.error, danger = true)
             if (request.canConfirm) {
-                SheetPrimary("确认", onClick = { callbacks.onConfirmOperation(sheet) }, enabled = !step.submitting)
+                if (step.submitting) {
+                    SheetPrimary("正在提交", onClick = {}, enabled = false)
+                } else {
+                    SheetActions(
+                        confirmText = "确认",
+                        onConfirm = { callbacks.onConfirmOperation(sheet) },
+                        onCancel = callbacks.onLeaveOperation,
+                        danger = request.operation == copy.LEAVE_QUEUE,
+                    )
+                }
             }
-            SheetTextButton("取消", callbacks.onLeaveOperation)
         }
         OperationConfirmationStep.Done -> {
             Box(Modifier.padding(top = 18.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -301,43 +313,29 @@ private fun OperationConfirmationContent(sheet: ScanSheet.OperationConfirmation,
             Text(
                 copy.CONFIRMED_TITLE,
                 color = com.abcccc.maimaiqueue.PrimaryText,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = playerTextStyles.title3,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 16.dp).fillMaxWidth()
             )
             PageNote(copy.CONFIRMED_TEXT, centred = true, top = ResultTextTop)
-            SheetTextButton("返回队列", callbacks.onLeaveOperation)
+            SheetPrimary("返回排队状态", onClick = callbacks.onLeaveOperation)
         }
         is OperationConfirmationStep.Failed -> {
             SheetTitle(copy.TITLE)
             SheetText(step.text)
             if (step.retry) SheetPrimary("重试", onClick = { callbacks.onRetryOperation(sheet) })
-            SheetTextButton("返回队列", callbacks.onLeaveOperation)
         }
     }
 }
 
-/** A row of 确认在现场终端操作: its name on the left, the value on the right; 退出排队 in red. */
+/** A row of 确认在现场终端操作: its name and, at the end, the value; 退出排队 in red. */
 @Composable
 private fun OperationConfirmationRow(label: String, value: String, danger: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = com.abcccc.maimaiqueue.SecondaryText, fontSize = 15.sp, lineHeight = 20.sp)
-        Spacer(Modifier.width(12.dp))
-        Text(
-            value,
-            color = if (danger) com.abcccc.maimaiqueue.Destructive else com.abcccc.maimaiqueue.PrimaryText,
-            fontSize = 15.sp,
-            fontWeight = if (danger) FontWeight.SemiBold else FontWeight.Normal,
-            lineHeight = 20.sp,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f)
-        )
-    }
+    ListRow(title = label, value = value, valueColor = if (danger) com.abcccc.maimaiqueue.Destructive else com.abcccc.maimaiqueue.SecondaryText)
 }
 
 @Composable
-private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int, aboveTabBar: Boolean) {
+private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int, modifier: Modifier, onFailed: () -> Unit) {
     val context = LocalContext.current
     var unreadable by remember { mutableStateOf(false) }
     var lastText by remember { mutableStateOf<String?>(null) }
@@ -348,7 +346,7 @@ private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int, aboveTabBar:
         CameraQrScanner(
             context,
             onText = { text -> if (text != lastText) lastText = text },
-            onError = { }
+            onError = { onFailed() }
         )
     }
     LaunchedEffect(lastText) {
@@ -361,16 +359,14 @@ private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int, aboveTabBar:
         }
     }
     DisposableEffect(Unit) { onDispose { scanner.stop() } }
-    val bottomInset = if (aboveTabBar) Modifier else Modifier.navigationBarsPadding()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // The viewfinder as in the mockup (210 from the top), higher where the page is short.
-        val viewfinderTop = ((maxHeight - 250.dp - 190.dp) / 2).coerceIn(76.dp, 210.dp)
+    Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { viewContext ->
                 TextureView(viewContext).apply {
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                            scanner.start(surface)
+                            // The camera service itself may refuse before the scanner hears of it.
+                            try { scanner.start(surface) } catch (_: Exception) { onFailed() }
                             fillKeepingProportions(scanner.previewSize)
                         }
                         override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) =
@@ -385,60 +381,61 @@ private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int, aboveTabBar:
             },
             modifier = Modifier.fillMaxSize()
         )
-        // U37: the camera image may be bright (a white wall, a lamp). Dark fades behind 返回 (with the
-        // status bar) and 打开手电筒, and a soft shadow on every text over the image.
         Box(
-            Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .45f), Color.Transparent)))
-                .statusBarsPadding().height(88.dp)
+            Modifier.fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .65f), Color.Transparent)))
+                .statusBarsPadding().height(64.dp)
         )
+        // Keep the controls transparent while preserving contrast on bright camera feeds.
         Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .45f))))
-                .then(bottomInset).height(150.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .78f))))
+                .then(modifier).height(280.dp)
         )
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.height(viewfinderTop))
-            Viewfinder()
-            Spacer(Modifier.height(20.dp))
-            // The two lines on a translucent dark backing: a shadow alone is not enough over white or green.
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().then(modifier).padding(horizontal = 12.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val side = minOf(maxWidth * .72f, maxHeight * .88f, 280.dp)
+                if (side > 0.dp) Viewfinder(Modifier.size(side), scanning = lastText == null || unreadable)
+            }
+            val shadow = with(LocalDensity.current) {
+                Shadow(Color.Black, Offset(0f, 1.dp.toPx()), 4.dp.toPx())
+            }
             Column(
-                Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = .45f)).padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                Modifier.widthIn(max = 480.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    SCAN_TITLE,
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 22.sp,
+                    if (unreadable) "无法识别这张二维码" else SCAN_TITLE,
+                    color = if (unreadable) Color(0xFFFFB4AB) else Color.White,
+                    style = playerTextStyles.title4.copy(shadow = shadow),
                     textAlign = TextAlign.Center,
-                    style = overCamera()
                 )
                 Text(
                     if (unreadable) SCAN_UNREADABLE else SCAN_HINT,
-                    color = if (unreadable) Color(0xFFFF8A80) else Color.White.copy(alpha = .85f),
-                    fontSize = 12.sp,
-                    lineHeight = 19.sp,
-                    fontWeight = if (unreadable) FontWeight.SemiBold else FontWeight.Normal,
+                    color = Color.White,
+                    style = playerTextStyles.footnote1.copy(shadow = shadow),
                     textAlign = TextAlign.Center,
-                    style = overCamera(),
-                    modifier = Modifier.padding(top = 6.dp)
                 )
             }
-        }
-        Box(Modifier.align(Alignment.BottomCenter).then(bottomInset).padding(bottom = if (aboveTabBar) 16.dp else 46.dp)) {
-            Text(
-                if (torch) "关闭手电筒" else "打开手电筒",
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                style = overCamera(),
-                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+            Row(
+                Modifier.clip(CircleShape).clickable {
                     torch = !torch
                     scanner.setTorch(torch)
-                }.padding(horizontal = 16.dp, vertical = 14.dp)
-            )
+                }.padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Words alone: there is no settled icon for the torch.
+                Text(
+                    if (torch) "关闭手电筒" else "打开手电筒",
+                    color = Color.White,
+                    style = playerTextStyles.button.copy(shadow = shadow),
+                )
+            }
         }
     }
 }
@@ -460,28 +457,26 @@ private fun TextureView.fillKeepingProportions(size: android.util.Size?) {
     setTransform(matrix)
 }
 
-/** Text over the camera image: a soft dark shadow, so that it can be read over a bright image (U37). */
 @Composable
-private fun overCamera(): TextStyle {
-    val density = LocalDensity.current
-    return LocalTextStyle.current.merge(
-        TextStyle(
-            shadow = Shadow(
-                color = Color.Black.copy(alpha = .6f),
-                offset = Offset(0f, with(density) { 1.dp.toPx() }),
-                blurRadius = with(density) { 4.dp.toPx() }
-            )
+private fun Viewfinder(modifier: Modifier, scanning: Boolean) {
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val progress = if (scanning && lifecycle == Lifecycle.State.RESUMED &&
+        Effect.SCAN_LINE in LocalAppearance.current && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        rememberInfiniteTransition(label = "QR scanner").animateFloat(
+            initialValue = .08f,
+            targetValue = .92f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "Scan line position",
         )
-    )
-}
-
-/** The viewfinder of the mockup: four white corners 36 long, 4 wide, and a blue line across. */
-@Composable
-private fun Viewfinder() {
-    Canvas(Modifier.size(250.dp)) {
+    } else null
+    val accent = SystemBlue
+    Canvas(modifier) {
         val stroke = 4.dp.toPx()
-        val arm = 36.dp.toPx()
-        val radius = 14.dp.toPx()
+        val arm = minOf(36.dp.toPx(), size.minDimension * .3f)
+        val radius = minOf(14.dp.toPx(), arm / 2f)
         val half = stroke / 2
         val corners = listOf(Offset(half, half) to 0f, Offset(size.width - half, half) to 90f, Offset(size.width - half, size.height - half) to 180f, Offset(half, size.height - half) to 270f)
         corners.forEach { (corner, angle) ->
@@ -494,14 +489,15 @@ private fun Viewfinder() {
             rotate(angle, pivot = corner) {
                 translate(corner.x, corner.y) {
                     // A faint dark edge, so that the corners show over a white image (U37).
-                    drawPath(path, Color.Black.copy(alpha = .28f), style = Stroke(stroke + 3.dp.toPx(), cap = StrokeCap.Butt))
-                    drawPath(path, Color.White, style = Stroke(stroke, cap = StrokeCap.Butt))
+                    drawPath(path, Color.Black.copy(alpha = .28f), style = Stroke(stroke + 3.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(path, Color.White, style = Stroke(stroke, cap = StrokeCap.Round))
                 }
             }
         }
-        val lineY = size.height * .46f
+        if (progress == null || size.width <= 36.dp.toPx()) return@Canvas
+        val lineY = size.height * progress.value
         drawRoundRect(
-            brush = Brush.horizontalGradient(listOf(SystemBlue.copy(alpha = 0f), Color(0xFF4DA3FF), SystemBlue.copy(alpha = 0f))),
+            brush = Brush.horizontalGradient(listOf(accent.copy(alpha = 0f), accent, accent.copy(alpha = 0f))),
             topLeft = Offset(18.dp.toPx(), lineY),
             size = Size(size.width - 36.dp.toPx(), 2.dp.toPx()),
             cornerRadius = CornerRadius(1.dp.toPx())

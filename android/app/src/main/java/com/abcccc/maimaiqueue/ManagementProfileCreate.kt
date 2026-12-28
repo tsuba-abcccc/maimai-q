@@ -11,7 +11,6 @@ import com.abcccc.maimaiqueue.phone.BarButton
 import com.abcccc.maimaiqueue.phone.FieldHelp
 import com.abcccc.maimaiqueue.phone.FullPage
 import com.abcccc.maimaiqueue.phone.InputField
-import com.abcccc.maimaiqueue.phone.PageNote
 import com.abcccc.maimaiqueue.phone.RadioRow
 import com.abcccc.maimaiqueue.phone.RowDivider
 import com.abcccc.maimaiqueue.phone.RowGroup
@@ -52,7 +51,6 @@ internal fun ManagementCreateProfilePage(state: ManagementState) {
     val shownQqProblem = qqProblem?.takeIf { checked || it == MANAGEMENT_QQ_TAKEN }
     FullPage(
         title = "创建玩家资料",
-        subtitle = "创建后仍可在玩家资料库中编辑。",
         onBack = { state.back() },
         bottom = {
             BarButton(
@@ -92,19 +90,17 @@ internal fun ManagementCreateProfilePage(state: ManagementState) {
             error = shownQqProblem != null,
             keyboardType = KeyboardType.Number
         )
-        FieldHelp(shownQqProblem ?: "5 至 12 位数字。", error = shownQqProblem != null)
+        shownQqProblem?.let { FieldHelp(it, error = true) }
         SectionLabel("QQ 显示范围")
-        PageNote("现场终端的登记详情始终显示 QQ 号。请选择是否也在移动设备上显示。", top = 6.dp)
         RowGroup {
-            RadioRow(visibility == "TERMINAL_ONLY", "仅现场终端显示", "移动设备上的登记详情不显示 QQ 号。") { visibility = "TERMINAL_ONLY" }
+            RadioRow(visibility == "TERMINAL_ONLY", "仅现场终端显示", null) { visibility = "TERMINAL_ONLY" }
             RowDivider(48.dp)
-            RadioRow(visibility == "PUBLIC_WEBSITE", "在所有设备上显示", "移动设备上的登记详情也会显示 QQ 号。") {
+            RadioRow(visibility == "PUBLIC_WEBSITE", "在所有设备上显示", null) {
                 visibility = "PUBLIC_WEBSITE"
             }
         }
 
         SectionLabel("默认游玩偏好")
-        PageNote("使用这份资料创建登记时，默认采用这里的选择。", top = 6.dp)
         RowGroup {
             RadioRow(preference == "SOLO", "单人游玩", "创建的登记将独自占用一个等待位置。") { preference = "SOLO" }
             RowDivider(48.dp)

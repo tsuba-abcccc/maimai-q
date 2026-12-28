@@ -1115,10 +1115,10 @@ export function queueSelfStatusTitle(state) {
     if (state.ambiguous) {
       return state.accountSessionActive ? '玩家账户关联了多份登记' : '发现多份同名登记'
     }
-    if (state.accountSessionActive) return '本人没有正在排队的登记'
-    if (identity?.queueId !== state.queueId) return '当前队列中还没有本人的登记'
+    if (state.accountSessionActive) return '你没有正在排队的登记'
+    if (identity?.queueId !== state.queueId) return '当前队列中还没有你的登记'
     if (state.lastEvent) return eventOutcomeTitle(state.lastEvent)
-    return '本人的登记当前不在队列中'
+    return '你的登记当前不在队列中'
   }
   const registration = location.registration
   if (!location.machine.operational) return `${location.machine.name} 已停止使用`
@@ -1126,7 +1126,7 @@ export function queueSelfStatusTitle(state) {
   if (registration.temporarilyAway) return '已设置“暂时离开”'
   if (registration.skipsOneTurn) return '将轮空一次'
   if (registration.deferredOnce) return '将暂缓一次'
-  if (location.kind === 'PLAYING') return '现在轮到本人游玩'
+  if (location.kind === 'PLAYING') return '现在轮到你游玩'
   return queuePositionEstimateText(
     location.estimate,
     location.registrations,
@@ -1140,14 +1140,14 @@ export function queueSelfStatusDetail(state) {
   const location = state.location
   if (!state.terminalOnline) {
     return location
-      ? `上次同步时，本人的登记在${location.label}。现场终端恢复同步后，请重新确认排队位置。`
-      : `${state.snapshotStale ? '队列状态已长时间未更新' : '现场终端已离线'}，暂时无法确认本人的排队状态。${state.accountSessionActive ? '恢复同步后，请重新确认队列状态。' : '标记会继续保留。'}`
+      ? `上次同步时，你的登记在${location.label}。现场终端恢复同步后，请重新确认排队位置。`
+      : `${state.snapshotStale ? '队列状态已长时间未更新' : '现场终端已离线'}，暂时无法确认你的排队状态。${state.accountSessionActive ? '恢复同步后，请重新确认队列状态。' : '标记会继续保留。'}`
   }
   if (!location) {
     if (state.ambiguous) {
       return state.accountSessionActive
-        ? '此玩家账户关联了多份登记，请在现场终端核对本人的登记。'
-        : `当前有多份昵称为“${state.markedSelf?.displayId}”的登记。请打开属于本人的登记，并再次选择“标记为自己”。`
+        ? '此玩家账户关联了多份登记，请在现场终端核对你的登记。'
+        : `当前有多份昵称为“${state.markedSelf?.displayId}”的登记。请打开你的登记，并再次选择“标记为自己”。`
     }
     // The title says it already (本人没有正在排队的登记).
     if (state.accountSessionActive) return ''
@@ -1166,7 +1166,7 @@ export function queueSelfStatusDetail(state) {
       ? '游玩计时会在恢复正常使用后从头开始。'
       : ''
     const checkInTimerNotice = registration.onlineRegistrationPendingCheckIn
-      ? '机台停止使用期间，待签到计时暂停；恢复正常使用后会从头开始。'
+      ? '机台停止使用期间，待签到计时暂停。恢复正常使用后会从头开始。'
       : ''
     return `停止原因：${stopReasonLabel(
       location.machine.stopReason,

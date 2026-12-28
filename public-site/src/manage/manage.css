@@ -336,7 +336,6 @@ svg.m-icon { display: block; flex: none; }
 /* ---- misc ---- */
 .m-avatar { border-radius: 50%; color: #fff; font-weight: 600; display: flex; align-items: center; justify-content: center; flex: none; overflow: hidden; background: #2f6b9a; }
 .m-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.m-footer-note { font-size: 10.32px; color: var(--text3); text-align: center; margin-top: 10px; line-height: 16px; }
 .m-pull { display: flex; justify-content: center; align-items: center; overflow: hidden; color: var(--text3); transition: height .2s; }
 .m-empty { margin-top: 40px; font-size: 12.04px; color: var(--text2); text-align: center; line-height: 20px; }
 
@@ -441,12 +440,11 @@ button.m-menu-nickname { text-decoration: underline dashed var(--faint); text-de
 .m-menu-log { margin-top: 12px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--sep); background: #fff; overflow: hidden; }
 .m-menu-log-row { position: relative; display: flex; align-items: center; gap: 10.32px; width: 100%; min-height: 34.4px; padding: 8.6px 8.6px 8.6px 12.04px; text-align: left; }
 .m-menu-log-row.is-alone { gap: 6.88px; }
-.m-menu-log-row.has-line::before { content: ""; position: absolute; left: 77.4px; right: 0; top: 0; height: 1px; background: var(--hair); }
+.m-menu-log-row.has-line::before { content: ""; position: absolute; left: 39.56px; right: 0; top: 0; height: 1px; background: var(--hair); }
 .m-menu-log-row.has-gap::before { height: 0; background: none; border-top: 1.5px dashed var(--faint); }
-.m-menu-log-clock { width: 27.52px; flex: none; font-size: 9.46px; color: var(--text3); font-variant-numeric: tabular-nums; }
 .m-menu-log-icon { width: 17.2px; flex: none; display: flex; justify-content: center; color: var(--text); }
 .m-menu-log-title { flex: 1; min-width: 0; font-size: 12.9px; font-weight: 600; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-menu-log-ago { flex: none; font-size: 10.32px; color: var(--text3); }
+.m-menu-log-time { flex: none; font-size: 10.32px; color: var(--text3); font-variant-numeric: tabular-nums; }
 .m-menu-log-go { color: var(--faint); }
 /* The temporary registration's card (TEMPORARY_REGISTRATION_LIMITS). */
 .m-menu-card { margin-top: 12px; border-radius: 13.76px; background: #fff; box-shadow: inset 0 0 0 1px var(--sectionLine); padding: 12.04px 13.76px; }

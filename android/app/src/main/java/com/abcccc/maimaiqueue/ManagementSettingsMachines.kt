@@ -75,7 +75,7 @@ internal fun ManagementMachinesPage(state: ManagementState, overview: Management
     val machines = overview.machines
     FullPage(
         title = "机台",
-        subtitle = "按现场实际情况添加或删除机台。机台编号始终从 A 开始连续排列，最多支持到 J。",
+        subtitle = "机台编号始终从 A 开始连续排列，最多支持到 J。",
         onBack = { state.back() }
     ) {
         SettingsLockNotice(access, access.capabilities.machineConfigurationEdit)
@@ -129,11 +129,7 @@ internal fun ManagementMachinePage(state: ManagementState, overview: ManagementO
 
     FullPage(
         title = if (adding) "添加机台" else name,
-        subtitle = if (overview.registrationOpen) {
-            "修改后点按“保存”，由现场终端执行。关闭登记排队后才能修改游玩容量和计划游玩时间。"
-        } else {
-            "修改后点按“保存”，由现场终端执行。"
-        },
+        subtitle = "关闭登记排队后才能修改游玩容量和计划游玩时间。".takeIf { overview.registrationOpen },
         onBack = { state.back() },
         bottom = {
             BarButton(
@@ -180,13 +176,9 @@ internal fun ManagementMachinePage(state: ManagementState, overview: ManagementO
         CapacityCells(configuration.capacity, enabled = behaviourEditable) { capacity ->
             configuration = configuration.copy(capacity = capacity)
         }
-        FieldHelp(
-            if (configuration.capacity == 1) {
-                "这台机台仅能容纳一人游玩，登记会统一使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。"
-            } else {
-                "该机台支持单人游玩和两人共同游玩。"
-            }
-        )
+        if (configuration.capacity == 1) {
+            FieldHelp("这台机台仅能容纳一人游玩，登记会统一使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。")
+        }
         // A pair needs the same capacity on both machines; saving a different one ends the pair.
         brokenPairPartner(overview, original, configuration.capacity)?.let { partner ->
             FieldHelp("保存后将取消${name}与${machineLetterName(partner)}这一对机台：两台机台的游玩容量不同，不能设为一对机台。", error = true)
@@ -301,7 +293,6 @@ internal fun ManagementMachinePage(state: ManagementState, overview: ManagementO
         MachineSheet.VERSION -> AppSheet(onDismiss = { sheet = null }) {
             SheetTitle("游戏版本")
             SheetTopLine()
-            SectionLabel("游戏版本")
             InputField(
                 value = configuration.gameVersion,
                 onValueChange = {
@@ -626,7 +617,7 @@ internal fun ManagementGroupsPage(state: ManagementState, overview: ManagementOv
         if (editable && groups.size >= machines.size.coerceAtLeast(1)) FieldHelp("分组数量不能超过机台数量。")
         // With one group every machine is in it and it is the one shown first.
         if (groups.size > 1) {
-            SectionLabel("机台")
+            SectionLabel("机台所属的分组")
             RowGroup {
                 machines.forEachIndexed { index, machine ->
                     if (index > 0) RowDivider()
@@ -644,7 +635,7 @@ internal fun ManagementGroupsPage(state: ManagementState, overview: ManagementOv
             }
             val shownFirst = groups.filter { it.id in usedGroups }
             if (shownFirst.size > 1) {
-                SectionLabel("默认显示")
+                SectionLabel("默认显示的分组")
                 RowGroup {
                     shownFirst.forEachIndexed { index, group ->
                         if (index > 0) RowDivider(48.dp)
@@ -721,7 +712,6 @@ internal fun ManagementPairsPage(state: ManagementState, overview: ManagementOve
 
     FullPage(
         title = "一对机台",
-        subtitle = "修改后点按“保存”，由现场终端执行。",
         onBack = { state.back() },
         bottom = {
             BarButton("保存", enabled = editable && !pending && draft != validSaved, onClick = {
@@ -744,8 +734,7 @@ internal fun ManagementPairsPage(state: ManagementState, overview: ManagementOve
                 enabled = editable
             ) { draft = draft.copy(enabled = it) }
         }
-        SectionLabel("一对机台")
-        RowGroup {
+        RowGroup(top = 14.dp) {
             if (draft.pairs.isEmpty()) {
                 SettingsKeyValueRow("尚未添加一对机台。", "")
                 RowDivider()

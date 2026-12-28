@@ -61,7 +61,7 @@ class ManagementPlayerQueueActionsTest {
         assertEquals("已开启·当天", managementPlayerQueueActionsSummary(true, "TODAY"))
         assertEquals("已开启·不限", managementPlayerQueueActionsSummary(true, "UNLIMITED"))
         assertEquals(
-            "已登录玩家账户、正在排队并且在现场确认过的玩家，可以使用移动设备结束本轮、记录未到场、移除登记、推进至指定等待位置、撤回至等待顺序和补入至游玩位置。操作日志会写明操作者。",
+            "已登录玩家账户、正在排队并且在现场确认过的玩家，可以使用移动设备结束本轮、进入游玩位置、记录未到场、移除登记、推进至指定等待位置、撤回至等待顺序和补入至游玩位置。操作日志会写明操作者。",
             managementPlayerQueueActionsIntro("HOURS_2")
         )
         assertTrue(managementPlayerQueueActionsIntro("UNLIMITED").startsWith("已登录玩家账户、正在排队的玩家，"))

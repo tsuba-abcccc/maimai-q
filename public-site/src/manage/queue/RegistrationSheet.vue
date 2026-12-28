@@ -196,17 +196,14 @@ function remove() {
         <template v-else>
           <!-- As the terminal's confirmation (ClaimConfirmScreen), in one column. -->
           <SheetTitle title="认领临时登记" />
-          <SheetText :text="`认领后，登记昵称会更新为“${claimProfile.nickname}”；当前位置和等待顺序不会改变。`" />
+          <SheetText text="认领后，当前位置和等待顺序不会改变。" />
           <div class="m-sheet-line"></div>
-          <p class="m-dialog-heading is-first">认领的登记</p>
           <ResultList :rows="[
-            { place: `当前登记：${registration.displayId}` },
+            { place: `认领的登记：${registration.displayId}` },
             { place: `认领后昵称：${claimProfile.nickname}` },
             { place: `本次游玩偏好：${registration.fixedPair ? '与朋友共同游玩' : preferenceLabel(registration.preference)}` }
           ]" />
-          <p class="m-dialog-note">{{ claimProfile.defaultPreference === 'ASK_EVERY_TIME'
-            ? '这份资料设为每次询问。认领后，本次将保留当前登记的游玩偏好。'
-            : '资料默认游玩偏好与当前登记一致。' }}</p>
+          <p v-if="claimProfile.defaultPreference === 'ASK_EVERY_TIME'" class="m-dialog-note">这份资料设为每次询问。认领后，本次将保留这份登记的游玩偏好。</p>
           <SheetActions cancel-text="返回" @cancel="go('claim')" @confirm="claim(claimDecision.kind === 'solo' ? 'SOLO' : null)" />
         </template>
       </template>

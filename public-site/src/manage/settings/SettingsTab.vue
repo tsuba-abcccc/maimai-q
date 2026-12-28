@@ -1,6 +1,6 @@
 <script setup>
 // 设置 (ManagementSettingsTab; mockups m_settings, C1, B4): 现场终端 first, then 登记排队, 机台,
-// 管理端 and 关于. The web console has no 连接 (it signs in on its own page); its 管理端 group
+// 管理端 and 版本信息. The web console has no 连接 (it signs in on its own page); its 管理端 group
 // has 通知, 添加到主屏幕 (not when opened from the home screen) and 退出登录 instead (B4). On
 // wide screens the list stands in the middle (B2, B3).
 import { computed, onActivated, onDeactivated, ref, watch } from 'vue'
@@ -106,8 +106,7 @@ async function leave() {
     <template v-if="!overview">
       <div v-if="state.loading" class="s-loading"><Spinner :size="40" /></div>
       <!-- Without data only what concerns this device and its sign-in can be looked at. -->
-      <SectionLabel text="管理端" />
-      <RowGroup>
+      <RowGroup :top="14">
         <DetailRow label="通知" :value="notificationSummary" @click="open({ kind: 'notifications' })" />
         <DetailRow v-if="!standalone" label="添加到主屏幕" @click="open({ kind: 'install' })" />
         <DetailRow label="退出登录" @click="leave" />
@@ -151,7 +150,7 @@ async function leave() {
         <DetailRow label="退出登录" @click="leave" />
       </RowGroup>
 
-      <SectionLabel text="关于" />
+      <SectionLabel text="版本信息" />
       <RowGroup>
         <DetailRow label="各端版本" :value="versionsSummary(versions.result.value?.list ?? null)" @click="settingsPage('versions')" />
       </RowGroup>

@@ -121,13 +121,13 @@ internal fun ManagementCommandsPage(state: ManagementState) {
     ) {
         FullPage(
             title = "等待执行的操作",
-            subtitle = "这里列出已发送给现场终端但尚未执行的操作。现场终端尚未取走的操作可以撤销。",
+            subtitle = "现场终端尚未取走的操作可以撤销。",
             onBack = { state.back() }
         ) {
             val shown = list
             if (shown == null) {
                 PageNote(
-                    if (failed) "暂时无法读取等待执行的操作，请稍后重新读取。" else "正在读取",
+                    if (failed) "暂时无法读取等待执行的操作，请稍后重试。" else "正在读取",
                     centred = true,
                     top = 40.dp
                 )

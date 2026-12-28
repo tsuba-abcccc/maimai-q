@@ -138,14 +138,14 @@ const noShowLead = computed(() => {
       text += `组内有已完成签到、尚未游玩的线上登记。${ONLINE_REMOVAL_ONLY}`
       text += fixedPair ? '需要保留另一份登记时，请先解除固定组合，再分别对两份登记记录未到场。' : '需要保留另一份登记时，请分别对两份登记记录未到场。'
     } else {
-      text += '请根据这组玩家是否仍会回来，选择处理方式。'
+      text += '请选择处理方式。'
     }
     return text
   }
   const registration = registrations[0]
   if (!registration) return ''
   return `“${registration.displayId}”轮到时不在现场，这是第 ${registration.noShowCount + 1} 次未到场。` +
-    (noShowRemovalOnly.value ? ONLINE_REMOVAL_ONLY : '请根据玩家是否仍会回来，选择处理方式。')
+    (noShowRemovalOnly.value ? ONLINE_REMOVAL_ONLY : '请选择处理方式。')
 })
 const noShowRows = computed(() => (choices.value?.cards || []).map((card) => ({
   key: card.resolution,
@@ -169,7 +169,7 @@ const noShowResult = computed(() => {
     }]
   } else {
     let moved
-    if (defer && props.playing) moved = `暂缓一次，离开${label}，回到等待顺序最前`
+    if (defer && props.playing) moved = `暂缓一次，离开${label}，回到队首`
     else if (defer) moved = '暂缓一次，等待顺序不变'
     else if (props.playing) moved = `离开${label}，移至队尾`
     else moved = '移至队尾'
@@ -184,7 +184,7 @@ const noShowResult = computed(() => {
   }
   let note
   if (defer) note = `跳过一次后自动解除，游玩一轮之前不能再次暂缓。${NO_SHOW_CLEARS_NOTE}`
-  else if (choice === NO_SHOW_MOVE_TO_TAIL) note = `之后按正常轮换再次轮到，不需要再操作。${NO_SHOW_CLEARS_NOTE}`
+  else if (choice === NO_SHOW_MOVE_TO_TAIL) note = NO_SHOW_CLEARS_NOTE
   else note = '玩家如需继续游玩，须重新加入排队。'
   return { rows, note }
 })
@@ -245,7 +245,8 @@ function send(action, resolution = null) {
         <p>{{ round.lead }}</p>
       </div>
       <div v-if="round.reminder" class="q-reminder">{{ round.reminder }}</div>
-      <div v-else class="q-list" role="radiogroup" aria-label="结束方式">
+      <span v-if="!round.reminder" class="q-label">结束方式</span>
+      <div v-if="!round.reminder" class="q-list" role="radiogroup" aria-label="结束方式">
         <button v-for="choice in roundChoices" :key="choice.key" class="q-li q-choice" type="button" role="radio"
           :class="{ 'is-on': roundSelected === choice.key }" :aria-checked="roundSelected === choice.key ? 'true' : 'false'"
           :disabled="busy" @click="roundChoice = choice.key">
@@ -302,7 +303,8 @@ function send(action, resolution = null) {
         <p v-if="choices.playingNotice">{{ choices.playingNotice }}</p>
         <p v-if="choices.pairedNotice">{{ choices.pairedNotice }}</p>
       </div>
-      <div class="q-list" role="radiogroup" :aria-label="title">
+      <span class="q-label">处理方式</span>
+      <div class="q-list" role="radiogroup" aria-label="处理方式">
         <button v-for="row in noShowRows" :key="row.key" class="q-li q-choice" type="button" role="radio"
           :class="{ 'is-on': noShowSelected === row.key, 'is-off': !row.enabled }"
           :aria-checked="noShowSelected === row.key ? 'true' : 'false'" :aria-disabled="row.enabled ? 'false' : 'true'"

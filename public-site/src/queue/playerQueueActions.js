@@ -29,8 +29,8 @@ export const ON_SITE_CONFIRMATION_TEXT = '扫描现场终端上的二维码后�
 export const BLOCKED_TEXT = '管理员已停用这个账户使用移动设备操作队列的功能。'
 export const TERMINAL_OFFLINE_TEXT = '现场终端离线，暂不能使用移动设备操作队列。'
 export const ROUND_JUST_STARTED_TEXT = '这一轮刚刚开始，请稍后再结束本轮。'
-export const OWN_REMOVAL_TEXT = '移除本人的登记，请使用“退出排队”。'
-export const OWN_NO_SHOW_TEXT = '这个位置中有本人的登记，不能记录为未到场。'
+export const OWN_REMOVAL_TEXT = '移除你的登记，请使用“退出排队”。'
+export const OWN_NO_SHOW_TEXT = '这个位置中有你的登记，不能记录为未到场。'
 const UNAVAILABLE_TEXT = '当前不能使用移动设备操作队列，请刷新后查看。'
 export const QUEUE_CHANGED_TEXT = '现场队列已经更新，请刷新后重试。'
 /** The title of a refusal, as the green banner's counterpart. */
@@ -731,17 +731,17 @@ export function noShowChoices({ machine, registrations, playing, extras, allowDe
   } else if (removalOnly) {
     intro = `这份线上登记已完成签到，尚未游玩。${ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY}`
   } else if (group && deferUsed) {
-    intro = '组内有登记已暂缓过一次，游玩一轮之后才能再次暂缓。请根据玩家是否仍会回来，选择整组移至队尾或移除整组登记。'
+    intro = '组内有登记已暂缓过一次，游玩一轮之后才能再次暂缓。请选择处理方式。'
   } else if (deferUsed) {
-    intro = '这份登记已暂缓过一次，游玩一轮之后才能再次暂缓。请根据玩家是否仍会回来，选择移至队尾或移除登记。'
+    intro = '这份登记已暂缓过一次，游玩一轮之后才能再次暂缓。请选择处理方式。'
   } else if (group && !anyPreviousNoShow) {
-    intro = '以下操作会同时作用于组内全部登记。请根据玩家是否仍会回来选择处理方式。'
+    intro = '以下操作会同时作用于组内全部登记。请选择处理方式。'
   } else if (group && !allowDefer) {
     intro = '这组玩家中，至少一人已有未到场记录。系统规则不允许暂缓一次，请选择整组移至队尾或移除整组登记。'
   } else if (group) {
     intro = '这组玩家中，至少一人已有未到场记录。确认仍会回来时可以暂缓一次或移至队尾，否则建议移除整组登记。'
   } else if (occurrence === 1) {
-    intro = '请根据玩家是否仍会回来，选择暂缓一次、移至队尾或移除登记。'
+    intro = '请选择处理方式。'
   } else if (!allowDefer) {
     intro = '系统规则不允许暂缓一次，请选择移至队尾或移除登记。'
   } else {

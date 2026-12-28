@@ -37,7 +37,6 @@ const emit = defineEmits(['back', 'machine-filter', 'group-filter', 'source-filt
   </div>
   <div class="q-page">
     <h1 class="q-page-title"><span class="q-title-icon"><OperationIcon name="log" :size="22" /></span>操作日志</h1>
-    <p class="q-intro">操作日志记录加入排队、转至其他机台和结束本轮等操作，不显示联系方式或玩家资料。</p>
     <p class="q-group-label">机台</p>
     <div class="q-chip-row" role="group" aria-label="按机台筛选操作日志">
       <button v-for="filter in machineFilters" :key="filter.value" class="q-fchip" :class="{ 'is-on': machineFilter === filter.value }"
@@ -59,8 +58,7 @@ const emit = defineEmits(['back', 'machine-filter', 'group-filter', 'source-filt
       <p>正在读取操作日志</p>
     </div>
     <div v-else-if="error" class="q-card q-center">
-      <h4>暂时无法读取操作日志</h4>
-      <p>队列状态仍可正常查看。请稍后重新读取操作日志。</p>
+      <p>暂时无法读取操作日志，请稍后重试。</p>
       <button class="q-secondary" type="button" @click="emit('reload')">重新读取</button>
     </div>
     <div v-else-if="logs.length === 0" class="q-card q-center">

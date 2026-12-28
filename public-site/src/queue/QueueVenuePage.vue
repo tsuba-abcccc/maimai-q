@@ -43,7 +43,7 @@ function toggle(row) {
   </div>
   <div class="q-page">
     <h1 class="q-page-title">机厅与系统</h1>
-    <p class="q-group-label">机厅</p>
+    <p class="q-group-label">机厅信息</p>
     <div class="q-rows is-framed">
       <div class="q-r"><span>机厅名称</span><b>{{ venue?.name || '尚未提供' }}</b></div>
       <div v-if="closesAt" class="q-r"><span>今日闭店</span><b>{{ closesAt }}</b></div>
@@ -52,7 +52,7 @@ function toggle(row) {
       <div class="q-r"><span>机厅 ID</span><b>{{ venue?.code || '尚未分配' }}</b></div>
     </div>
 
-    <p class="q-group-label">版本</p>
+    <p class="q-group-label">版本信息</p>
     <p v-if="caption" class="q-hint" style="margin: 0 0 6px">{{ caption }}</p>
     <div v-if="loading && !hasVersions" class="q-card q-center" aria-live="polite">
       <div class="q-spinner"></div>

@@ -114,7 +114,7 @@ const searchOnly = ref(false)
 // after the profile, as on the terminal (join-flow-redesign-2026-12).
 const machineChosenOnPhone = ref(false)
 const chosenMachineId = ref(null)
-// Why the confirm page selected its machine, such as 已选择上次加入的机台.
+// Why the confirm page selected its machine, such as 已选择上次加入排队的机台.
 const machineCaption = ref('')
 const checkInFailureTitle = ref('')
 // 登录并签到: the account signed in to on this page, with the code still at hand.
@@ -133,6 +133,9 @@ const rememberedUsed = ref(false)
 const profileKept = ref(false)
 // The profile this browser keeps (1.4.0), to tell it from another one chosen after the scan.
 const keptProfileId = ref('')
+// The card 已有线上登记 of a kept profile is left out when the queue has none that waits for its
+// check-in, as in the phone app.
+const keptCheckInShown = ref(true)
 // The signed-in player's own profile opened the confirm page: there is no list to go back to.
 const accountProfileUsed = ref(false)
 // A signed-in player's registration that is already in the queue (the account API's).
@@ -185,7 +188,8 @@ const machineChoices = computed(() => sessionMachines.value.map((machine) => {
       : late
       ? `可能晚于 ${pairedQueueClockTime(closesAtMillis.value)} 闭店`
       : (count === 0 ? '当前没有登记，可以直接开始。' : `${count} 份登记`),
-    wait: available && minutes !== null ? newRegistrationWaitText(minutes) : ''
+    // A machine without registrations says 可以直接开始 already.
+    wait: available && minutes !== null && count > 0 ? newRegistrationWaitText(minutes) : ''
   }
 }))
 
@@ -234,13 +238,6 @@ const needsCurrentPreference = computed(() => (
 const PREFERENCE_DESCRIPTIONS = Object.fromEntries(
   PREFERENCE_OPTIONS.map((option) => [option.value, option.description])
 )
-
-// Under the title 确认加入排队, in the terminal's two sentences.
-const confirmationSubtitle = computed(() => (
-  singlePlayerMachine.value
-    ? `请确认玩家资料。完成后会以单人游玩加入 ${sessionMachineName.value}。`
-    : `请确认玩家资料和本次游玩偏好。完成后会加入 ${sessionMachineName.value}。`
-))
 
 // The machine that forms a pair with this session's machine, if the venue has set one up.
 const pairedMachineName = computed(() => {
@@ -555,6 +552,7 @@ async function continueWithProfiles() {
     if (!accountProfile && profileKept.value) {
       const keptQueue = await readKeptQueue()
       const keptRegistration = keptQueue.queue?.registrations?.[0] || null
+      keptCheckInShown.value = !keptQueue.queue || Boolean(keptRegistration)
       if (keptRegistration) {
         alreadyQueuedRegistration.value = keptRegistration
         step.value = 'ALREADY_QUEUED'
@@ -827,10 +825,10 @@ async function sendRegistration(payload, resending = false) {
     if (isConnectionLost(error)) {
       // The registration may have been created; 重新提交 sends the same request again.
       step.value = 'SUBMIT_ERROR'
-      resultDetail.value = '暂时无法确认登记是否已经提交。'
+      resultDetail.value = ''
     } else if (isTemporaryRequestError(error)) {
       step.value = 'SUBMIT_ERROR'
-      resultDetail.value = error?.message || '暂时无法确认登记是否已经提交。'
+      resultDetail.value = error?.message || ''
     } else {
       step.value = 'ERROR'
       errorDetail.value = error?.message || '这次登记未能提交，请重新核对资料。'
@@ -883,7 +881,7 @@ async function pollResult() {
     confirming.value = false
     if (isTemporaryRequestError(error)) {
       step.value = 'RESULT_ERROR'
-      resultDetail.value = error?.message || '暂时无法读取终端处理结果。'
+      resultDetail.value = error?.message || ''
     } else {
       step.value = 'REJECTED'
       resultDetail.value = error?.message || '这张二维码已经失效。'
@@ -980,7 +978,7 @@ function preselectMachine(profile) {
   machineCaption.value = !chosen
     ? ''
     : last
-    ? '已选择上次加入的机台'
+    ? '已选择上次加入排队的机台'
     : profile && !profile.lastJoinedMachineId
     ? '尚未加入排队，已选择新登记预计等待最短的机台'
     : '已选择新登记预计等待最短的机台'
@@ -1088,6 +1086,8 @@ async function openOnSiteCode(syncAttempt = 0) {
       return
     }
     errorDetail.value = error?.message || '暂时无法读取这张二维码的信息。'
+    const keptRegistrations = profileKept.value ? (await readKeptQueue()).queue?.registrations : null
+    keptCheckInShown.value = !Array.isArray(keptRegistrations) || keptRegistrations.some((item) => item.online_registration_pending_check_in)
     // Nobody signed in and no new registration possible: the code still checks in (server
     // 1.2.0, CHECK_IN_ONLY), so the page offers 登录并签到 under the reason.
     if (error?.code === 'CHECK_IN_ONLY') {
@@ -1168,7 +1168,7 @@ function beginSignIn() {
 async function lookupSignIn() {
   if (signInForm.submitting) return
   if (!/^\d{5,12}$/.test(signInForm.qq)) {
-    signInForm.error = '请输入 5 至 12 位数字的 QQ 号。'
+    signInForm.error = signInForm.qq ? 'QQ 号应为 5 至 12 位数字。' : '请输入 QQ 号。'
     return
   }
   signInForm.submitting = true
@@ -1280,7 +1280,7 @@ const waitingDetail = computed(() => {
 const failureTitle = computed(() => ({
   ERROR: '无法继续使用这张二维码',
   ON_SITE_ERROR: '无法继续使用这张二维码',
-  SUBMIT_ERROR: '暂时无法确认提交结果',
+  SUBMIT_ERROR: '暂时无法确认登记是否已经提交',
   RESULT_ERROR: '暂时无法读取处理结果',
   CHECK_IN_FAILED: checkInFailureTitle.value,
   REJECTED: '这次登记没有执行'
@@ -1341,7 +1341,7 @@ const alreadyQueuedStatus = computed(() => {
   const title = registration.online_registration_pending_check_in
     ? '线上登记仍待现场签到'
     : playing
-      ? '现在轮到本人游玩'
+      ? '现在轮到你游玩'
       : Number.isFinite(minutes) ? (minutes <= 0 ? '很快可以游玩' : `${formatWaitAmount(minutes)}后游玩`) : '正在排队'
   return {
     title,
@@ -1389,7 +1389,7 @@ onBeforeUnmount(() => {
               <X :size="16" aria-hidden="true" />
             </button>
           </div>
-          <p class="q-hint">输入昵称，或完整的 QQ 号、玩家编号，搜索本人的玩家资料。</p>
+          <p class="q-hint">输入昵称，或完整的 QQ 号、玩家编号，搜索你的玩家资料。</p>
           <p v-if="errorDetail" class="q-hint is-red" role="alert"><DotText :text="errorDetail" /></p>
           <div v-if="displayedProfiles.length" class="q-list scan-results">
             <button v-for="profile in displayedProfiles" :key="profile.profileId" type="button" class="q-li" @click="selectProfile(profile)">
@@ -1422,14 +1422,13 @@ onBeforeUnmount(() => {
         <!-- 创建玩家资料 -->
         <form v-else-if="step === 'NEW'" @submit.prevent="continueNewProfile">
           <h1 class="q-page-title">创建玩家资料</h1>
-          <p class="q-intro">所有设置会保存到现场玩家资料库。</p>
           <label class="q-label" for="scan-new-nickname">昵称</label>
           <input id="scan-new-nickname" v-model="newProfileDraft.nickname" class="q-input" maxlength="18" autocomplete="off" placeholder="输入现场容易辨认的昵称" />
           <ProfileChoices v-model="newProfileDraft.gender" kind="gender" />
           <label class="q-label" for="scan-new-qq">QQ 号</label>
-          <input id="scan-new-qq" v-model="newProfileDraft.qq_number" class="q-input" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="5 至 12 位数字"
+          <input id="scan-new-qq" v-model="newProfileDraft.qq_number" class="q-input" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="输入 QQ 号"
             @input="newProfileDraft.qq_number = newProfileDraft.qq_number.replace(/\D/g, '').slice(0, 12)" />
-          <p class="q-hint">QQ 号会与这份玩家资料绑定，并显示在登记详情中，供现场联系。</p>
+          <p class="q-hint">QQ 号会显示在登记详情中，供现场联系。</p>
           <ProfileChoices v-model="newProfileDraft.default_preference" kind="preference" />
           <MobileProfileSettings :settings="newProfileDraft" @change="updateDraft(newProfileDraft, $event)" />
           <p v-if="errorDetail" class="q-hint is-red" role="alert"><DotText :text="errorDetail" /></p>
@@ -1445,10 +1444,9 @@ onBeforeUnmount(() => {
           <p class="q-intro">确认 QQ 显示范围和排队通知设置后，才能继续使用“{{ selectedProfile.nickname }}”这份资料。</p>
           <template v-if="!selectedProfile.qqPresent">
             <label class="q-label" for="scan-complete-qq">QQ 号</label>
-            <input id="scan-complete-qq" v-model="completionDraft.qq_number" class="q-input" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="5 至 12 位数字"
+            <input id="scan-complete-qq" v-model="completionDraft.qq_number" class="q-input" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="输入 QQ 号"
               @input="completionDraft.qq_number = completionDraft.qq_number.replace(/\D/g, '').slice(0, 12)" />
           </template>
-          <div v-else class="q-note"><p>原有 QQ 号会继续保留，无需重新填写。</p></div>
           <MobileProfileSettings :settings="completionDraft" @change="updateDraft(completionDraft, $event)" />
           <p v-if="errorDetail" class="q-hint is-red" role="alert"><DotText :text="errorDetail" /></p>
           <div class="q-fixed"><div>
@@ -1501,7 +1499,8 @@ onBeforeUnmount(() => {
 
           <p class="q-label">本次游玩偏好<span v-if="needsCurrentPreference" class="q-label-note">这份资料设为每次询问</span></p>
           <div v-if="singlePlayerMachine" class="q-note">
-            <p><DotText :text="sessionMachineName" /> 仅能容纳一人游玩，本次将使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。</p>
+            <p>单人游玩</p>
+            <p><DotText :text="sessionMachineName" /> 仅能容纳一人游玩。玩家资料中的默认游玩偏好不会改变。</p>
           </div>
           <template v-else-if="needsCurrentPreference">
             <PreferenceOptions v-model="selectedPreference" v-model:passing="allowsPassing" :passing-available="passingAvailable" recommended
@@ -1516,7 +1515,7 @@ onBeforeUnmount(() => {
           </template>
           <template v-else>
             <div class="q-note">
-              <p>本次将使用“{{ preferenceLabel(effectivePreference) }}”。</p>
+              <p>{{ preferenceLabel(effectivePreference) }}</p>
               <p v-if="profileKept && draftMode !== 'NEW' && selectedProfile?.profileId === keptProfileId">{{ KEPT_PREFERENCE_NOTE }}</p>
               <p v-else>这是玩家资料中的默认游玩偏好；加入排队以后，可以在“我的排队”中更改游玩偏好。</p>
             </div>
@@ -1524,7 +1523,6 @@ onBeforeUnmount(() => {
               :explanation-shown="draftMode !== 'NEW' && selectedProfile?.passingExplanationShown === true"
               :explanation-key="draftMode === 'NEW' ? 'new-profile' : (selectedProfile?.profileId || '')" />
           </template>
-          <div class="q-note"><p>这份登记在现场扫码创建，提交成功后无需签到。</p></div>
           <div class="q-fixed"><div>
             <p v-if="errorDetail || confirmBlockedReason" class="q-sum is-warn" role="alert">{{ errorDetail || confirmBlockedReason }}</p>
             <p v-else class="q-sum">“{{ confirmationProfile.nickname }}”将加入 <b><DotText :text="sessionMachineName" /></b>，新登记预计等待 <b>{{ newRegistrationWaitSummary || '暂时无法估算' }}</b>。</p>
@@ -1539,21 +1537,21 @@ onBeforeUnmount(() => {
             <b class="q-status-title">{{ checkInOnlyTitle }}</b>
             <span>已经在排队的登记不受影响。</span>
           </div>
-          <div v-if="profileKept" class="q-card">
+          <div v-if="profileKept && keptCheckInShown" class="q-card">
             <h4>已有线上登记</h4>
             <p>{{ KEPT_PROFILE_CHECK_IN }}</p>
           </div>
-          <div v-else class="q-card">
-            <h4>已有线上登记</h4>
+          <div v-else-if="!profileKept" class="q-card">
+            <h4>线上登记签到</h4>
             <p>已有线上登记的玩家，登录玩家账户后即可完成签到。</p>
             <button class="q-primary" type="button" @click="beginSignIn"><OperationIcon name="check-in" :size="18" />登录并签到</button>
-            <p class="q-hint" style="margin-top: 10px">还没有玩家账户时，请在现场终端点按本人的登记。</p>
+            <p class="q-hint" style="margin-top: 10px">还没有玩家账户时，请在现场终端点按你的登记。</p>
           </div>
         </template>
 
         <!-- 已登录、已在排队时扫码 -->
         <template v-else-if="step === 'ALREADY_QUEUED'">
-          <OutcomePage title="已在排队" text="这名玩家已经有一份有效登记，不能重复加入。">
+          <OutcomePage title="已在排队" text="你已经有一份有效登记，不能重复加入。">
             <div v-if="alreadyQueuedStatus" class="q-status t-blue">
               <b><DotText :text="alreadyQueuedStatus.title" /></b>
               <span><DotText :text="alreadyQueuedStatus.line" /></span>
@@ -1566,7 +1564,7 @@ onBeforeUnmount(() => {
 
         <!-- 登录并签到 -->
         <template v-else-if="step === 'SIGN_IN'">
-          <p class="q-intro">登录后，为本人待签到的线上登记完成签到。</p>
+          <p class="q-intro">登录后，为待签到的线上登记完成签到。</p>
           <form v-if="signInForm.stage === 'QQ'" @submit.prevent="lookupSignIn">
             <label class="q-label" for="scan-sign-in-qq">QQ 号</label>
             <input id="scan-sign-in-qq" v-model="signInForm.qq" class="q-input" type="text" inputmode="numeric" maxlength="12" autocomplete="username"
@@ -1614,13 +1612,13 @@ onBeforeUnmount(() => {
         <OutcomePage v-else-if="step === 'SUCCESS'" mark="DONE" title="已加入排队" :text="resultDetail" note="这份登记在现场扫码创建，无需签到。">
           <template #actions><button class="q-primary" type="button" @click="leaveFlow()">查看排队状态</button></template>
         </OutcomePage>
-        <OutcomePage v-else-if="step === 'CHECKED_IN'" mark="DONE" title="现场签到已完成" text="这份线上登记已完成现场签到。">
+        <OutcomePage v-else-if="step === 'CHECKED_IN'" mark="DONE" title="现场签到已完成">
           <template #actions><button class="q-primary" type="button" @click="leaveFlow('#/mine')">查看我的排队</button></template>
         </OutcomePage>
         <OutcomePage v-else :mark="step === 'REJECTED' ? 'FAILED' : 'WARNING'" :title="failureTitle"
           :text="['ERROR', 'ON_SITE_ERROR'].includes(step) ? errorDetail : resultDetail" :note="failureNote">
-          <div v-if="['REJECTED', 'ON_SITE_ERROR'].includes(step) && onSiteCode && !signedIn" class="q-card">
-            <h4>已有线上登记</h4>
+          <div v-if="['REJECTED', 'ON_SITE_ERROR'].includes(step) && onSiteCode && !signedIn && (!profileKept || keptCheckInShown)" class="q-card">
+            <h4>{{ profileKept ? '已有线上登记' : '线上登记签到' }}</h4>
             <p v-if="profileKept">{{ KEPT_PROFILE_CHECK_IN }}</p>
             <template v-else>
               <p>已有线上登记的玩家，登录玩家账户后即可完成签到。</p>

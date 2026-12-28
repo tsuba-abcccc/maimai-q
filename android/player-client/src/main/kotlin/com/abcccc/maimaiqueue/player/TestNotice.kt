@@ -15,5 +15,5 @@ object TestNotice {
     const val NOTIFICATION = "现场正在测试"
 
     /** The ongoing notification, while a test hides the player's registration. */
-    const val REGISTRATION_HIDDEN = "测试结束后会继续提醒本人的登记。"
+    const val REGISTRATION_HIDDEN = "测试结束后会继续提醒。"
 }

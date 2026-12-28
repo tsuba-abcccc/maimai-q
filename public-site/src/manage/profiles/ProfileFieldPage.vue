@@ -5,7 +5,6 @@ import { computed, nextTick, ref, watch } from 'vue'
 import BarButton from '../components/BarButton.vue'
 import FieldHelp from '../components/FieldHelp.vue'
 import InputField from '../components/InputField.vue'
-import PageNote from '../components/PageNote.vue'
 import RadioRow from '../components/RadioRow.vue'
 import RowGroup from '../components/RowGroup.vue'
 import SectionLabel from '../components/SectionLabel.vue'
@@ -115,7 +114,7 @@ const qqHelp = computed(() => {
   if (qqRejection.value) return qqRejection.value
   if (profile.value?.webAccountBound) return QQ_ONLY_IN_PLAYER_ACCOUNT
   if (!qqEditable.value) return TERMINAL_NOT_UPDATED
-  return shownQqProblem.value || '5 至 12 位数字。'
+  return shownQqProblem.value
 })
 const qqChanged = computed(() => Boolean(profile.value) &&
   (qq.value.trim() !== savedQq.value || visibility.value !== profile.value.qqVisibility))
@@ -195,7 +194,7 @@ function savePassword() {
   <ProfileGonePage v-if="!profile" />
 
   <ProfileFullPage v-else-if="field === PROFILE_FIELD_NICKNAME" title="填写昵称和性别"
-    subtitle="昵称会显示在排队登记中，应便于现场辨认。性别以符号显示在登记详情中；选择“不愿透露”时不显示符号。">
+    subtitle="昵称会显示在排队登记中，性别会显示在登记详情中。">
     <SectionLabel text="昵称" />
     <InputField :model-value="nickname" placeholder="输入现场容易辨认的昵称" label="昵称" :error="Boolean(nicknameError)"
       @update:model-value="onNickname" />
@@ -210,16 +209,15 @@ function savePassword() {
   <ProfileFullPage v-else-if="field === PROFILE_FIELD_QQ" title="填写 QQ 号"
     :subtitle="profile.webAccountBound
       ? 'QQ 号用于登录玩家账户，也会显示在登记详情中，供现场联系。'
-      : 'QQ 号会与这份玩家资料绑定，并显示在登记详情中，供现场联系。'">
+      : 'QQ 号会显示在登记详情中，供现场联系。'">
     <SectionLabel text="QQ 号" />
     <InputField :model-value="qq" placeholder="输入 QQ 号" label="QQ 号" inputmode="numeric" :enabled="qqEditable"
       :error="Boolean(qqRejection) || (qqChecked && Boolean(currentQqProblem))" @update:model-value="onQq" />
-    <FieldHelp :text="qqHelp" :error="Boolean(shownQqProblem)" />
+    <FieldHelp v-if="qqHelp" :text="qqHelp" :error="Boolean(shownQqProblem)" />
     <SectionLabel text="QQ 显示范围" />
-    <PageNote text="现场终端的登记详情始终显示 QQ 号。请选择是否也在移动设备上显示。" style="margin-top: 6px" />
     <RowGroup style="--m-divider-inset: 48px">
-      <RadioRow :selected="visibility === 'TERMINAL_ONLY'" title="仅现场终端显示" description="移动设备上的登记详情不显示 QQ 号。" @click="visibility = 'TERMINAL_ONLY'" />
-      <RadioRow :selected="visibility === 'PUBLIC_WEBSITE'" title="在所有设备上显示" description="移动设备上的登记详情也会显示 QQ 号。" @click="visibility = 'PUBLIC_WEBSITE'" />
+      <RadioRow :selected="visibility === 'TERMINAL_ONLY'" title="仅现场终端显示" @click="visibility = 'TERMINAL_ONLY'" />
+      <RadioRow :selected="visibility === 'PUBLIC_WEBSITE'" title="在所有设备上显示" @click="visibility = 'PUBLIC_WEBSITE'" />
     </RowGroup>
     <template #bottom>
       <BarButton :text="pending ? '正在保存' : '保存玩家资料'" :enabled="saveEnabled(qqChanged)" @click="saveQq" />
@@ -227,7 +225,7 @@ function savePassword() {
   </ProfileFullPage>
 
   <ProfileFullPage v-else-if="field === PROFILE_FIELD_PREFERENCE" title="选择默认游玩偏好"
-    subtitle="使用这份资料创建登记时，默认采用这里的选择。已有登记的本次游玩偏好不会改变。">
+    subtitle="已有登记的本次游玩偏好不会改变。">
     <RowGroup :top="16" style="--m-divider-inset: 48px">
       <RadioRow :selected="preference === 'SOLO'" title="单人游玩" description="创建的登记将独自占用一个等待位置。" @click="preference = 'SOLO'" />
       <RadioRow :selected="preference === 'OPEN_TO_JOIN'" title="允许他人加入" description="创建的登记接受系统分配的共同游玩，以缩短等待时间。" @click="preference = 'OPEN_TO_JOIN'" />

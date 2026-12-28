@@ -32,7 +32,7 @@ function save() {
 </script>
 
 <template>
-  <FullPage title="界面大小" subtitle="修改后点按“保存”，由现场终端执行。">
+  <FullPage title="界面大小">
     <div class="s-sizes" role="radiogroup" aria-label="界面大小">
       <button v-for="index in levels" :key="index" type="button" class="s-size"
         :class="{ 'is-on': index === level }" role="radio" :aria-checked="index === level ? 'true' : 'false'"

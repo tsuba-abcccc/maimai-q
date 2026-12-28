@@ -104,6 +104,7 @@ function confirm() {
   <SheetTitle title="延后游玩" icon="postpone" />
   <SheetText :text="lead" />
   <div class="m-sheet-line"></div>
+  <p class="m-dialog-heading is-first">延后方式</p>
   <ChoiceList :choices="choices" :selected="choice" @select="select" @disabled="(item) => scope.explain(item.title, item.reason, 'postpone')" />
   <template v-if="result">
     <p class="m-dialog-heading">确认后的变化</p>

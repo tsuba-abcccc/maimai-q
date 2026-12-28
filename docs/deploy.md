@@ -43,6 +43,14 @@
 5. **部署到自己的机厅**：见第三节，用 `output/release-1.0.2/maimai-q-1.0.2.tar.gz`。
 6. **发布到 GitHub**：`bash deploy/release.sh publish 1.0.2`。它先列出要做的事（打标签 `v1.0.2`、推送分支和标签、创建 Release 并上传四个安装包、`release.json`、发布包和校验和），输入 `yes` 后才执行。各机厅的服务端定时查询 GitHub 上的最新发布（默认 6 小时一次），读取其中的 `release.json`，在“版本信息”里显示“项目已发布新版本”。先部署后发布时，机厅的版本比 GitHub 上的新，“版本信息”显示“高于公开版本”；1.0.3 起服务端这时每次被问到版本都会再查（两次至少相隔 1 分钟），发布后再打开“版本信息”就是“已是最新版本”（1.0.2 要等到下一次 6 小时的查询）。
 
+### 同步项目网站
+
+在发布电脑上首次配置时运行 `git config --local maimaiq.projectSiteTarget 用户名@主机名`。也可用环境变量 `MAIMAI_Q_PROJECT_SITE_TARGET`。项目网站的目标目录为 `/var/www/maimaiq-site/dist`，与机厅的排队网站分开。
+
+每次发布时先按 [项目网站说明](../project-site/README.md) 更新 `project-site/content/releases.json` 和相关指南。运行 `publish` 会在打标签前检查该版本能否生成页面，并核对五个下载文件名。GitHub Release 发布后，脚本用对应标签构建网站，核对 GitHub 附件，在服务器上保留原目录并切换，再核对公网首页和版本页。
+
+同步失败后，只需运行 `bash deploy/release.sh sync-site 1.7.0`，版本号换成 GitHub 最新正式版。无需重新签名或打标签。若要恢复上一版网站，在服务器的 `/var/www/maimaiq-site` 下将当前 `dist` 移到空闲名称，再将脚本打印的 `dist-before-版本-时间` 目录改回 `dist`。
+
 构建失败或签名时输错密码，修正后把 `output/release-1.0.2/` 移走再运行一次。
 
 ## 三、部署者：部署到机厅服务器

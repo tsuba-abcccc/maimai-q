@@ -397,7 +397,9 @@ object ScanRegistrationRules {
         return shortest.id!! to if (profile != null && profile.lastJoinedMachineId == null) NO_RECORD_CAPTION else SHORTEST_CAPTION
     }
 
-    const val LAST_JOINED_CAPTION = "已选择上次加入的机台"
+    const val LAST_JOINED_CAPTION = "已选择上次加入排队的机台"
+    /** The code was shown for one machine, which the phone cannot change (the website's words). */
+    const val CODE_MACHINE_CAPTION = "已选择二维码所属的机台"
     const val NO_RECORD_CAPTION = "尚未加入排队，已选择新登记预计等待最短的机台"
     const val SHORTEST_CAPTION = "已选择新登记预计等待最短的机台"
     const val CHOSEN_CAPTION = "已改选"
@@ -435,7 +437,7 @@ data class ScanState(
     val profile: ScanProfile? = null,
     /** The server no longer accepts the app's sign-in (401): the player is to sign in first (C2-c). */
     val signInNeeded: Boolean = false,
-    /** Why 排队机台 selected its machine, for a code without one (已选择上次加入的机台). */
+    /** Why 排队机台 selected its machine, for a code without one (已选择上次加入排队的机台). */
     val machineCaption: String = ""
 )
 
@@ -560,9 +562,9 @@ class ScanRegistrationFlow(
                 code == "PLAYER_ALREADY_REGISTERED" || code == "PLAYER_OPERATION_PENDING" ->
                     base.copy(step = ScanStep.CONFIRM, errorDetail = messageOf(error).orEmpty())
                 CommandDelivery.isConnectionLost(error) ->
-                    base.copy(step = ScanStep.SUBMIT_ERROR, resultDetail = "暂时无法确认登记是否已经提交。")
+                    base.copy(step = ScanStep.SUBMIT_ERROR, resultDetail = "")
                 isTemporary(error) ->
-                    base.copy(step = ScanStep.SUBMIT_ERROR, resultDetail = messageOf(error) ?: "暂时无法确认登记是否已经提交。")
+                    base.copy(step = ScanStep.SUBMIT_ERROR, resultDetail = messageOf(error).orEmpty())
                 else -> base.copy(step = ScanStep.ERROR, errorDetail = messageOf(error) ?: "这次登记未能提交，请重新核对资料。")
             }
         }
@@ -579,7 +581,7 @@ class ScanRegistrationFlow(
             return applyResult(result)
         } catch (error: Exception) {
             if (isTemporary(error)) {
-                state.copy(step = ScanStep.RESULT_ERROR, confirming = false, resultDetail = messageOf(error) ?: "暂时无法读取终端处理结果。")
+                state.copy(step = ScanStep.RESULT_ERROR, confirming = false, resultDetail = messageOf(error).orEmpty())
             } else {
                 state.copy(step = ScanStep.REJECTED, confirming = false, resultDetail = messageOf(error) ?: "这张二维码已经失效。")
             }

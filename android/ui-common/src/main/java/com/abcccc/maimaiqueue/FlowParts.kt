@@ -48,7 +48,8 @@ import kotlinx.coroutines.flow.first
 @Composable
 fun FlowListRow(
     title: String,
-    description: String,
+    /** Null where the title says it all. */
+    description: String?,
     onClick: () -> Unit,
     leading: (@Composable () -> Unit)? = null,
     /** Start of the hairline above this row; null for the first row of a group. */
@@ -101,13 +102,15 @@ fun FlowListRow(
                         FlowBadge(badge)
                     }
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    description,
-                    color = descriptionColor ?: if (enabled) SecondaryText else TertiaryText,
-                    fontSize = QueueTextSize.Caption,
-                    lineHeight = 17.sp
-                )
+                if (description != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        description,
+                        color = descriptionColor ?: if (enabled) SecondaryText else TertiaryText,
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = 17.sp
+                    )
+                }
             }
             trailing?.let { end -> Box(Modifier.align(Alignment.CenterVertically)) { end() } }
         }

@@ -52,7 +52,7 @@ const ANDROID = [
   ], [['ph-welcome', '第一次打开移动端', 260, '3.08,80,93.85,7.89']]],
   ['登录并开启提醒', [
     '在「玩家资料」中点按「登录玩家账户」；还没有玩家账户时，输入 QQ 号以后可以选择「在此设备上记住这份资料」。',
-    '然后打开「排队期间在这台手机上提醒」，并在系统询问时允许通知。排队期间，通知栏会显示你的位置和预计游玩时间，即将轮到和签到时限将到时也会提醒你。'
+    '然后打开「排队期间在这台手机上提醒」，并在系统询问时允许通知。排队期间，通知栏会显示你的位置和预计游玩时间；移动端也会在即将轮到和签到时限将到时提醒你。'
   ], [['app-profile', '打开「排队期间在这台手机上提醒」', 260, '3.08,65,93.85,9.13']], [['app-notice', '通知栏中的排队状态', 440]]],
   ['更新移动端', [
     '机厅更新以后，打开移动端会显示「发现新版本」，点按「下载更新」即可。登记不受影响。'
@@ -86,7 +86,7 @@ export function phoneGuide({ figure, esc }) {
 <div class="body"><p>在手机上可以随时查看机厅的队列和预计等待时间，管理本人的登记，并在排队期间接收通知。iPhone 可以把机厅的网页端添加到主屏幕，像应用一样打开；安卓手机推荐安装移动端。</p>
 <nav class="seg pick" aria-label="手机的系统"><a href="#iphone" class="on">iPhone</a><a href="#android">安卓手机</a></nav>
 <div id="iphone-part" class="ppart"><h2 class="ptitle">iPhone：把网页端添加到主屏幕</h2>${steps(IPHONE, up)}</div>
-<div id="android-part" class="ppart"><h2 class="ptitle">安卓手机：安装移动端</h2><p>移动端是给玩家用的安卓应用。除了网页端的功能，它还会在通知栏常驻显示你的位置和预计游玩时间，并在即将轮到和签到时限将到时提醒你。</p>${steps(ANDROID, up)}
+<div id="android-part" class="ppart"><h2 class="ptitle">安卓手机：安装移动端</h2><p>移动端是给玩家用的安卓应用。它会在通知栏常驻显示你的位置和预计游玩时间，也会在即将轮到和签到时限将到时提醒你。网页端开启推送后也能收到这些提醒。</p>${steps(ANDROID, up)}
 <section class="pstep"><h2>不安装移动端时</h2>${WEB_ON_ANDROID.map((t) => `<p>${t}</p>`).join('')}</section></div>
 </div><p class="note">图中的画面为绘制的示意图，机厅、玩家和 QQ 号均为示例。iPhone 的画面因 iOS 版本而略有不同。</p></article>
 <script>${SWITCH}</script>`

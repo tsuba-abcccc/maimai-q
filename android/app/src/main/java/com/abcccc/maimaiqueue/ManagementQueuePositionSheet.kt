@@ -116,7 +116,7 @@ internal fun ManagementPositionSheet(scope: ManagementQueueSheetScope, sheet: Ma
         when (val current = step) {
             PositionStep.Menu -> PositionMenu(scope, machine, index, registrations, rules, bandOpen) { chosen = it }
             PositionStep.TransferChoose -> ManagementTransferSheet(scope, machine, registrations, subject, onCancel = toMenu)
-            // As the terminal: 组成固定组合 opens 选择现有登记 with the other registration chosen.
+            // As the terminal: 组成固定组合 opens 选择朋友的登记 with the other registration chosen.
             PositionStep.PairConfirm -> if (registrations.size == 2) {
                 PairExistingContent(scope, machine, registrations[0], preselected = registrations[1].registrationId, onBack = toMenu)
             }
@@ -155,7 +155,7 @@ internal fun ManagementPositionSheet(scope: ManagementQueueSheetScope, sheet: Ma
             // 组成固定组合 for a position of one registration: with a registration already waiting,
             // or with a new one made for the friend (the terminal's 与朋友共同游玩).
             PositionStep.FriendMethod -> if (single != null) FriendMethod(scope, machine, single, onStep = { chosen = it }, onBack = toMenu)
-            // Choosing the friend and confirming on one page, as the terminal's (选择现有登记).
+            // Choosing the friend and confirming on one page, as the terminal's (选择朋友的登记).
             PositionStep.FriendExisting -> if (single != null) {
                 PairExistingContent(scope, machine, single, preselected = null, onBack = { chosen = PositionStep.FriendMethod })
             }
@@ -597,7 +597,7 @@ private fun PositionMenu(
     val roundCell = when {
         (playing || rules.isNext) && machine.playing.isNotEmpty() -> MenuBandCell(
             "游玩结束时",
-            "结束$playingLabel 的本轮游玩，再选择结束方式。",
+            "结束$playingLabel 的本轮游玩。",
             menuBandButton("结束本轮", OperationIcon.END_ROUND, { scope.go(ManagementQueueSheet.EndRound(machine.id)) }, playReason.ifEmpty { null })
                 .let { if (it.kind == BandButtonKind.DISABLED) it else it.copy(kind = BandButtonKind.PRIMARY) }
         )
@@ -617,8 +617,8 @@ private fun PositionMenu(
         )
         rules.canWithdraw -> MenuBandCell(
             CORRECTION_SECTION_TITLE,
-            if (group) "将整组按原顺序撤回至等待顺序最前，$playingLabel 会保持空缺。"
-            else "将这份登记撤回至等待顺序最前，$playingLabel 会保持空缺。",
+            if (group) "将整组按原顺序撤回至队首，$playingLabel 会保持空缺。"
+            else "将这份登记撤回至队首，$playingLabel 会保持空缺。",
             menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, { onStep(PositionStep.Withdraw) }, playReason.ifEmpty { null })
         )
         else -> null
@@ -627,7 +627,7 @@ private fun PositionMenu(
         val removeTitle = if (group) "移除这组登记" else "移除登记"
         MenuBandCell(
             NO_SHOW_SECTION_TITLE,
-            reason.ifEmpty { "由现场其他玩家记录未到场，再选择处理方式。" },
+            reason.ifEmpty { "由现场其他玩家记录未到场，并处理${if (group) "这组登记" else "这份登记"}。" },
             menuBandButton(if (group) "这组玩家未到场" else "这名玩家未到场", OperationIcon.NO_SHOW, { onStep(PositionStep.NoShow) }, reason.ifEmpty { null }),
             // Removing is the lesser choice under 未到场 (maintainer 2026-12-21).
             textAction = if (scope.canEdit) {
@@ -668,7 +668,7 @@ private fun FriendMethod(
     }
     DialogListBox {
         DialogNavItem(
-            "选择现有登记",
+            "选择朋友的登记",
             selectReason ?: "朋友已在当前机台排队时选择。",
             { onStep(PositionStep.FriendExisting) },
             enabled = selectReason == null,
@@ -690,7 +690,7 @@ private fun FriendMethod(
 
 /** The terminal's tick that the friend agreed to be queued and paired. */
 /**
- * 选择现有登记, as the terminal's: the friend's registration chosen from a list, what changes, the
+ * 选择朋友的登记, as the terminal's: the friend's registration chosen from a list, what changes, the
  * consent of both, then 确认. From 组成固定组合 of a position the other registration is chosen
  * already ([preselected]), as on the terminal.
  */
@@ -708,7 +708,7 @@ private fun PairExistingContent(
     val friend = candidates.firstOrNull { it.registrationId == friendId }
     fun positionOf(registration: ManagementRegistration): Int? =
         machine.waitingPositions.firstOrNull { p -> p.registrations.any { it.registrationId == registration.registrationId } }?.index
-    SheetTitle("选择现有登记", OperationIcon.FORM_PAIR)
+    SheetTitle("选择朋友的登记", OperationIcon.FORM_PAIR)
     SheetText("选择朋友在 ${machine.name} 的登记，与“${single.displayId}”组成固定组合。")
     SheetTopLine()
     Spacer(Modifier.height(12.dp))
@@ -737,6 +737,7 @@ private fun PairExistingContent(
             },
             top = 0.dp
         )
+        DialogHeading("双方同意")
         DialogConsent(consent, "双方已经明确同意组成固定组合。", { consent = !consent })
     }
     SheetActions(

@@ -1,39 +1,16 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
-import com.abcccc.maimaiqueue.GenderMark
 import com.abcccc.maimaiqueue.phone.*
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.abcccc.maimaiqueue.CardBackground
-import com.abcccc.maimaiqueue.DialogRadio
-import com.abcccc.maimaiqueue.PrimaryText
-import com.abcccc.maimaiqueue.SelectedRowBackground
-import com.abcccc.maimaiqueue.Separator
-import com.abcccc.maimaiqueue.SystemBlue
-import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.FormProblems
 import com.abcccc.maimaiqueue.player.AccountBinding
 import com.abcccc.maimaiqueue.player.NotificationSettings
@@ -69,46 +46,45 @@ fun BindingScreen(
     keptNickname: String? = null
 ) {
     val binding = state.binding
+    val ready = !state.submitting && state.password.length >= 8 && state.confirmation.isNotEmpty()
     FullPage(
         title = "绑定玩家账户",
-        subtitle = "请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定玩家账户；之后使用 QQ 号和密码登录。" +
+        subtitle = "设置密码后，可以使用 QQ 号和密码登录玩家账户。" +
             if (binding.checkIn) "绑定后自动完成现场签到。" else "",
         onBack = onBack,
         bottom = {
-            BarReason(FormProblems.newPassword(state.password, state.confirmation))
-            BarButton(
-                if (state.submitting) "正在绑定" else "确认绑定",
-                onClick = onSubmit,
-                enabled = !state.submitting && state.password.length >= 8 && state.confirmation.isNotEmpty()
-            )
+            if (state.error.isNotEmpty()) BarReason(state.error, error = true)
+            else BarReason(FormProblems.newPassword(state.password, state.confirmation))
+            BarButton(if (state.submitting) "正在绑定" else "确认绑定", onClick = onSubmit, enabled = ready)
         }
     ) {
+        // About the whole page, so under its introduction, as on the page that creates an account.
+        switchingNotice(signedInNickname, keptNickname)?.let { SheetNotice(it) }
         // The website writes 等待分配 while the profile has no number yet.
-        ProfileSummaryCard(binding.qqNumber ?: binding.nickname, binding.nickname, null, binding.publicPlayerId ?: "等待分配", binding.qqNumber)
-        switchingNotice(signedInNickname, keptNickname)?.let { NoticeBox(null, it, NoticeTone.INFO) }
-        SectionLabel("设置密码")
-        InputField(
+        ProfileSummaryCard(binding.qqNumber ?: binding.nickname, binding.nickname, null, binding.publicPlayerId ?: "等待分配")
+        FormTitle("设置密码")
+        FormTextField(
             value = state.password,
             onValueChange = {
                 state.password = it.take(128)
                 state.error = ""
             },
-            placeholder = "至少 8 个字符",
+            label = "至少 8 个字符",
             password = true,
-            autoFocus = true
+            autoFocus = true,
+            hasNext = true
         )
-        SectionLabel("再次输入密码")
-        InputField(
+        FormTitle("再次输入密码")
+        FormTextField(
             value = state.confirmation,
             onValueChange = {
                 state.confirmation = it.take(128)
                 state.error = ""
             },
-            placeholder = "再次输入密码",
-            error = state.error.isNotEmpty(),
-            password = true
+            label = "再次输入密码",
+            password = true,
+            onDone = { if (ready) onSubmit() }
         )
-        if (state.error.isNotEmpty()) FieldHelp(state.error, error = true)
     }
 }
 
@@ -142,7 +118,6 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
         CreationOutcome.SUBMIT_ERROR -> {
             ResultPage(
                 mark = ResultMark.WARNING,
-                top = 150.dp,
                 title = "暂时无法确认创建结果",
                 text = state.outcomeDetail,
                 primary = "重新打开" to callbacks.onReopen,
@@ -153,7 +128,6 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
         CreationOutcome.REJECTED -> {
             ResultPage(
                 mark = ResultMark.WARNING,
-                top = 150.dp,
                 title = "无法继续创建玩家账户",
                 text = state.outcomeDetail,
                 primary = "重新打开" to callbacks.onReopen,
@@ -186,14 +160,22 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
         state.reviewing = false
         state.furthest = maxOf(state.furthest, state.step.ordinal)
     }
-    androidx.activity.compose.BackHandler { goBack() }
+    val canGoOn = when (state.step) {
+        CreationStep.IDENTITY -> draft.nicknameValid
+        CreationStep.CONTACT -> draft.qqValid
+        CreationStep.PASSWORD -> draft.passwordValid && draft.passwordConfirmation.isNotEmpty()
+        else -> true
+    }
+    // The keyboard's own key does what the button does, only where the button can be pressed.
+    val done = { if (canGoOn) goForward() }
+    PlayerBack { goBack() }
     val (title, subtitle) = when (state.step) {
-        CreationStep.IDENTITY -> "填写昵称和性别" to "昵称会显示在排队登记中，应便于现场辨认。性别以符号显示在登记详情中；选择“不愿透露”时不显示符号。"
-        CreationStep.CONTACT -> "填写 QQ 号" to "QQ 号会与这份玩家资料绑定，并显示在登记详情中，供现场联系。"
-        CreationStep.PREFERENCE -> "选择默认游玩偏好" to "使用这份资料创建登记时，默认采用这里的选择。"
-        CreationStep.NOTIFICATIONS -> "设置排队通知" to NOTIFICATIONS_SUBTITLE
-        CreationStep.PASSWORD -> "设置账户密码" to "请设置本人能够记住的密码；忘记密码时，需要联系管理员重置。"
-        CreationStep.SUMMARY -> "确认玩家资料" to "玩家账户包含玩家资料和账户密码。创建后，玩家资料会保存到当前机厅的玩家资料库；之后可以使用 QQ 号和密码登录账户，自行修改资料。"
+        CreationStep.IDENTITY -> "昵称和性别" to NICKNAME_GENDER_TIP
+        CreationStep.CONTACT -> "QQ 号" to QQ_CREATION_TIP
+        CreationStep.PREFERENCE -> "默认游玩偏好" to null
+        CreationStep.NOTIFICATIONS -> "排队通知" to NOTIFICATIONS_SUBTITLE
+        CreationStep.PASSWORD -> "账户密码" to "忘记密码时，需要联系管理员重置。"
+        CreationStep.SUMMARY -> "确认玩家资料" to null
     }
     val problem = when (state.step) {
         CreationStep.IDENTITY -> FormProblems.nickname(draft.nickname)
@@ -201,19 +183,13 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
         CreationStep.PASSWORD -> FormProblems.newPassword(draft.password, draft.passwordConfirmation)
         else -> null
     }
-    val canGoOn = when (state.step) {
-        CreationStep.IDENTITY -> draft.nicknameValid
-        CreationStep.CONTACT -> draft.qqValid
-        CreationStep.PASSWORD -> draft.passwordValid && draft.passwordConfirmation.isNotEmpty()
-        else -> true
-    }
     FullPage(
         title = title,
         subtitle = subtitle,
-        stepLabel = "第 ${index + 1} 步，共 ${CreationStep.entries.size} 步",
         onBack = ::goBack,
         bottom = {
             if (state.step == CreationStep.SUMMARY) {
+                BarReason(state.error, error = true)
                 BarButton(
                     if (state.submitting) "正在创建" else "确认创建并绑定",
                     onClick = callbacks.onSubmit,
@@ -227,52 +203,44 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
     ) {
         when (state.step) {
             CreationStep.IDENTITY -> {
-                switchingNotice(signedInNickname, keptNickname)?.let { NoticeBox(null, it, NoticeTone.INFO) }
-                SectionLabel("昵称")
-                InputField(
-                    value = draft.nickname,
-                    onValueChange = {
+                switchingNotice(signedInNickname, keptNickname)?.let { SheetNotice(it) }
+                NicknameGenderForm(
+                    nickname = draft.nickname,
+                    onNicknameChange = {
                         state.draft = draft.copy(nickname = it.take(36))
                         state.error = ""
                     },
-                    placeholder = "输入现场容易辨认的昵称",
-                    error = state.error.isNotEmpty(),
-                    autoFocus = true
+                    gender = draft.gender,
+                    onGenderChange = { state.draft = draft.copy(gender = it) },
+                    error = state.error,
+                    autoFocus = true,
+                    onDone = done,
                 )
-                FieldHelp(state.error.ifEmpty { "最多 18 个字符。" }, error = state.error.isNotEmpty())
-                SectionLabel("性别")
-                GenderCells(draft.gender) { state.draft = draft.copy(gender = it) }
             }
             CreationStep.CONTACT -> {
-                SectionLabel("QQ 号")
-                InputField(
+                QqField(
                     value = draft.qqNumber,
                     onValueChange = {
                         state.draft = draft.copy(qqNumber = it.filter(Char::isDigit).take(12))
                         state.error = ""
                     },
-                    placeholder = "输入 QQ 号",
                     error = state.error.isNotEmpty(),
-                    keyboardType = KeyboardType.Number,
-                    autoFocus = true
+                    autoFocus = true,
+                    onDone = done,
+                    // The step is named QQ 号 and has this one field.
+                    heading = false,
                 )
-                FieldHelp(state.error.ifEmpty { "5 至 12 位数字。" }, error = state.error.isNotEmpty())
+                if (state.error.isNotEmpty()) FormHelp(state.error, error = true)
             }
-            CreationStep.PREFERENCE -> RowGroup(top = 16.dp) {
-                RadioRow(draft.defaultPreference == "SOLO", "单人游玩", "创建的登记将独自占用一个等待位置。") {
-                    state.draft = draft.copy(defaultPreference = "SOLO")
-                }
-                RowDivider(0.dp)
-                RadioRow(draft.defaultPreference == "OPEN_TO_JOIN", "允许他人加入", "创建的登记接受系统分配的共同游玩，以缩短等待时间。") {
-                    state.draft = draft.copy(defaultPreference = "OPEN_TO_JOIN")
-                }
-                RowDivider(0.dp)
-                RadioRow(draft.defaultPreference == "ASK_EVERY_TIME", "每次询问", "每次创建登记时，再选择本次游玩偏好。") {
-                    state.draft = draft.copy(defaultPreference = "ASK_EVERY_TIME")
-                }
+            CreationStep.PREFERENCE -> {
+                PlayPreferenceChoices(draft.defaultPreference) { state.draft = draft.copy(defaultPreference = it) }
             }
             CreationStep.NOTIFICATIONS -> {
-                CreationNotifications(draft.notifications) { state.draft = draft.copy(notifications = it) }
+                NotificationSwitches(
+                    settings = draft.notifications,
+                    onEnabledChange = { state.draft = draft.copy(notifications = draft.notifications.copy(enabled = it)) },
+                    onKindChange = { kind, on -> state.draft = draft.copy(notifications = draft.notifications.with(kind, on)) },
+                )
                 // The terminal's 恢复推荐设置; the recommended settings are the website's starting ones.
                 val recommended = NotificationSettings(fourKinds = draft.notifications.fourKinds)
                 if (draft.notifications != recommended) {
@@ -280,89 +248,46 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
                 }
             }
             CreationStep.PASSWORD -> {
-                SectionLabel("账户密码")
-                InputField(
+                FormTitle("设置密码")
+                FormTextField(
                     value = draft.password,
                     onValueChange = {
                         state.draft = draft.copy(password = it.take(128))
                         state.error = ""
                     },
-                    placeholder = "至少 8 个字符",
+                    label = "至少 8 个字符",
                     password = true,
-                    autoFocus = true
+                    autoFocus = true,
+                    hasNext = true
                 )
-                SectionLabel("再次输入密码")
-                InputField(
+                FormTitle("再次输入密码")
+                FormTextField(
                     value = draft.passwordConfirmation,
                     onValueChange = {
                         state.draft = draft.copy(passwordConfirmation = it.take(128))
                         state.error = ""
                     },
-                    placeholder = "再次输入账户密码",
+                    label = "再次输入账户密码",
                     error = state.error.isNotEmpty(),
-                    password = true
+                    password = true,
+                    onDone = done
                 )
-                if (state.error.isNotEmpty()) FieldHelp(state.error, error = true)
+                if (state.error.isNotEmpty()) FormHelp(state.error, error = true)
             }
             CreationStep.SUMMARY -> {
                 fun edit(step: CreationStep) {
                     state.reviewing = true
                     state.step = step
                 }
-                RowGroup(top = 16.dp) {
-                    DetailRow("昵称", draft.nickname.trim()) { edit(CreationStep.IDENTITY) }
-                    RowDivider()
-                    DetailRow("性别", genderWord(draft.gender)) { edit(CreationStep.IDENTITY) }
-                    RowDivider()
-                    DetailRow("QQ 号", draft.qqNumber.trim()) { edit(CreationStep.CONTACT) }
-                    RowDivider()
-                    DetailRow("默认游玩偏好", preferenceWord(draft.defaultPreference)) { edit(CreationStep.PREFERENCE) }
-                    RowDivider()
-                    DetailRow("排队通知", notificationSummary(draft.notifications)) { edit(CreationStep.NOTIFICATIONS) }
+                FormCard(Modifier.padding(top = 16.dp)) {
+                    FormValueRow("昵称", draft.nickname.trim()) { edit(CreationStep.IDENTITY) }
+                    FormValueRow("性别", genderWord(draft.gender)) { edit(CreationStep.IDENTITY) }
+                    FormValueRow("QQ 号", draft.qqNumber.trim()) { edit(CreationStep.CONTACT) }
+                    FormValueRow("默认游玩偏好", preferenceWord(draft.defaultPreference)) { edit(CreationStep.PREFERENCE) }
+                    FormValueRow("排队通知", notificationSummary(draft.notifications)) { edit(CreationStep.NOTIFICATIONS) }
                 }
                 PageNote("创建玩家账户后，QQ 显示范围默认为“在所有设备上显示”。在现场终端编辑玩家资料前，默认须由玩家本人扫码认证。登录后可以修改这两项设置。")
-                if (state.error.isNotEmpty()) FieldHelp(state.error, error = true)
             }
         }
-    }
-}
-
-/** The gender of the mockup's S5: three cells side by side, with the round mark and the symbol. */
-@Composable
-internal fun GenderCells(selected: String, onSelect: (String) -> Unit) =
-    ChoiceCells(listOf("MALE" to "男", "FEMALE" to "女", "UNDISCLOSED" to "不愿透露"), selected, onSelect, marks = true)
-
-/** Choices side by side (.cells): the round mark, the name, and for genders the symbol. */
-@Composable
-internal fun ChoiceCells(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit, marks: Boolean = false) {
-    Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (value, label) ->
-            val on = value == selected
-            val shape = RoundedCornerShape(12.dp)
-            Row(
-                Modifier.weight(1f).height(52.dp).clip(shape).background(if (on) SelectedRowBackground else CardBackground)
-                    .border(if (on) 2.dp else 1.dp, if (on) SystemBlue else Separator, shape)
-                    .clickable { onSelect(value) }.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                DialogRadio(on)
-                Spacer(Modifier.width(8.dp))
-                Row {
-                    Text(label, color = PrimaryText, fontSize = 15.sp, maxLines = 1, modifier = Modifier.alignByBaseline())
-                    GenderMark(if (marks) value else null, 15.sp)
-                }
-            }
-        }
-    }
-}
-
-/** The terminal's 设置排队通知 (ProfileNotificationSettings): the main switch and the four kinds with their lines. */
-@Composable
-private fun CreationNotifications(settings: NotificationSettings, onChange: (NotificationSettings) -> Unit) {
-    RowGroup(top = 16.dp) {
-        SwitchRow("接收排队通知", NOTIFICATIONS_OFF_LINE, settings.enabled) { onChange(settings.copy(enabled = it)) }
-        RowDivider()
-        NotificationKindRows(settings) { kind, on -> onChange(settings.with(kind, on)) }
     }
 }

@@ -324,7 +324,7 @@ class ScanRegistrationTest {
         flow.open()
         val state = flow.submit(ScanRegistrationRules.initialChoices(flow.state.data!!.session!!, flow.state.profile!!), null)
         assertEquals(ScanStep.SUBMIT_ERROR, state.step)
-        assertEquals("暂时无法确认登记是否已经提交。", state.resultDetail)
+        assertEquals("", state.resultDetail)
         assertEquals(7, attempts)
         assertEquals(6, confirmations)
         assertEquals(ScanStep.SUCCESS, flow.resend().step)

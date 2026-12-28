@@ -438,6 +438,7 @@ internal fun ManagementEndRoundSheet(scope: ManagementQueueSheetScope, machineId
         SheetTopLine()
         Spacer(Modifier.height(12.dp))
         if (!grace) {
+            DialogHeading("结束方式", first = true)
             DialogChoiceList(
                 listOf(
                     DialogChoice("next", "结束本轮并开始下一轮"),

@@ -365,7 +365,10 @@ private fun CreateStepConfirm(
         FlowSectionLabel("本次游玩偏好", "这份资料设为每次询问".takeIf { profile != null && asks && !singlePlayer })
         Spacer(Modifier.height(10.dp))
         when {
-            singlePlayer -> CreateNote("${machine?.name ?: "所选机台"} 仅能容纳一人游玩，本次将使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。")
+            singlePlayer -> CreateNote(
+                "本次将使用“单人游玩”。",
+                "${machine?.name ?: "所选机台"} 仅能容纳一人游玩。" + if (profile != null) "玩家资料中的默认游玩偏好不会改变。" else ""
+            )
             asks -> {
                 PlayPreferenceChoiceGroup(
                     selected = choice?.let { if (it == "SOLO") PlayPreference.SOLO else PlayPreference.OPEN_TO_JOIN },
@@ -397,7 +400,7 @@ private fun CreateStepConfirm(
 
 /** A machine's line on the confirm page, as the terminal's: its wait for a new registration. */
 private fun managementCreateMachineDescription(machine: ManagementMachine): String =
-    when (val wait = managementNewRegistrationWait(machine)) {
+    if (machine.registrationCount == 0) "当前没有登记，可以直接开始。" else when (val wait = managementNewRegistrationWait(machine)) {
         "很快可以游玩" -> "新登记很快可以游玩。"
         "暂时无法估算" -> "新登记预计等待时间暂时无法估算。"
         else -> "新登记预计等待$wait。"

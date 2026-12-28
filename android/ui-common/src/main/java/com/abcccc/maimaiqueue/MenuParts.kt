@@ -39,7 +39,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -173,15 +172,14 @@ fun menuLogRows(lines: List<MenuLogItem>, maxRows: Int = 4): List<MenuLogRow> {
 }
 
 /**
- * The log rows of a registration's menu, drawn as the rows of its log: the time, the operation's
- * icon, the title, how long ago within half an hour, and ›. Tapping any row opens the whole log.
+ * The log rows of a registration's menu: the operation's icon, the title, when it happened (one
+ * time only, [menuLogTime]) and ›. Tapping any row opens the whole log.
  * Without rows (still being read, or it could not be read) one row 查看日志 stands in: the log's
  * page has the way to try again.
  */
 @Composable
 fun MenuLogBox(rows: List<MenuLogRow>, nowMillis: Long, onOpen: () -> Unit) {
     val shape = RoundedCornerShape(ControlRadius)
-    val clockWidth = with(LocalDensity.current) { LogClockWidth.toDp() }
     Column(Modifier.padding(top = QueueSpacing.M).fillMaxWidth().clip(shape).border(1.dp, Separator, shape)) {
         if (rows.isEmpty()) {
             Row(
@@ -220,15 +218,6 @@ fun MenuLogBox(rows: List<MenuLogRow>, nowMillis: Long, onOpen: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(QueueSpacing.M)
                 ) {
-                    Text(
-                        item.clock,
-                        color = TertiaryText,
-                        fontSize = QueueTextSize.Label,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.width(clockWidth)
-                    )
                     Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
                         item.icon?.let { OperationIconImage(it, PrimaryText, 18.dp) }
                     }
@@ -242,9 +231,14 @@ fun MenuLogBox(rows: List<MenuLogRow>, nowMillis: Long, onOpen: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    item.timestampMillis?.let { menuLogAgo(it, nowMillis) }?.let {
-                        Text(it, color = TertiaryText, fontSize = QueueTextSize.Caption, maxLines = 1)
-                    }
+                    Text(
+                        menuLogTime(item, nowMillis),
+                        color = TertiaryText,
+                        fontSize = QueueTextSize.Label,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
@@ -253,8 +247,8 @@ fun MenuLogBox(rows: List<MenuLogRow>, nowMillis: Long, onOpen: () -> Unit) {
                     )
                 }
                 if (index > 0) {
-                    // The line starts at the title, as the log's own rows do; dashed over hidden entries.
-                    Canvas(Modifier.fillMaxWidth().height(1.5.dp).padding(start = 14.dp + clockWidth + 20.dp + QueueSpacing.M * 2)) {
+                    // The line starts at the title; dashed over hidden entries.
+                    Canvas(Modifier.fillMaxWidth().height(1.5.dp).padding(start = 14.dp + 20.dp + QueueSpacing.M)) {
                         if (row.gapAbove) {
                             drawLine(
                                 color = Color(0xFFC7C7CC),
@@ -278,7 +272,14 @@ fun MenuLogBox(rows: List<MenuLogRow>, nowMillis: Long, onOpen: () -> Unit) {
     }
 }
 
-/** How long ago, written only within half an hour (an older time stands in the first column). */
+/**
+ * When an entry of the menu's log happened, one time only (maintainer 2026-12-27: “时间和几分钟前不再
+ * 堆叠显示，只显示一个”): how long ago within half an hour, the clock time for an older one.
+ */
+fun menuLogTime(item: MenuLogItem, nowMillis: Long): String =
+    item.timestampMillis?.let { menuLogAgo(it, nowMillis) } ?: item.clock
+
+/** How long ago, written only within half an hour. */
 fun menuLogAgo(timestampMillis: Long, nowMillis: Long): String? {
     val difference = (nowMillis - timestampMillis).coerceAtLeast(0L)
     return when {
