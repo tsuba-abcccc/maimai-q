@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import com.abcccc.maimaiqueue.player.app.ui.*
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,7 +31,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -649,13 +649,13 @@ private fun MainTabs(state: AppState) {
         QueueView(data, nowMillis, state.signedIn || state.profileKept, state.venue?.name.orEmpty(), data.newRegistrationWaits, state.profileKept)
     }
     // 扫码 is a full page over the three pages of the bar: 返回 leads to the page it was opened from.
-    var scanOpenedFrom by rememberSaveable { mutableStateOf(AppTab.QUEUE) }
-    val leaveScanPage = { state.leaveScan(Screen.Main, scanOpenedFrom) }
-    if (state.tab == AppTab.SCAN) PlayerBack(onBack = leaveScanPage)
+    val leaveScanPage = { state.leaveScan(Screen.Main, state.scanOpenedFrom) }
+    // The camera replaces a tab inside Main. There is no navigation entry to pop, so
+    // intercept system back here, only while this is the visible destination.
+    BackHandler(enabled = state.screen == Screen.Main && state.tab == AppTab.SCAN, onBack = leaveScanPage)
     val host = remember { SnackbarHostState() }
     PlayerFrame(state.tab, { tab ->
         if (tab != state.tab) {
-            if (tab == AppTab.SCAN) scanOpenedFrom = state.tab
             // Leaving the scan page drops what the code read last.
             if (state.tab == AppTab.SCAN) state.leaveScan(Screen.Main, tab) else state.tab = tab
         }

@@ -298,17 +298,16 @@ internal fun PlayerTabContent(
             // 扫码 is a full page with its own 返回.
             content(page)
         } else {
-            // 排队状态 has no large title: the venue's card is first, with 加入排队 in it (maintainer
-            // 2026-12-27: “去掉排队状态页的大标题，以机厅卡片为首，同一行显示加入排队按钮”).
             // Signed in or out, 玩家资料 is another page: it starts at its top, with its large title.
             androidx.compose.runtime.key(if (page == AppTab.PROFILE) view.signedIn else null) { PlayerScaffold(
-                if (page == AppTab.QUEUE) "" else page.label,
+                page.label,
                 onRefresh = when (page) {
                     AppTab.QUEUE -> onQueueRefresh
                     AppTab.LOGS -> onLogsRefresh
                     else -> null
                 },
                 titleIcon = when (page) {
+                    AppTab.QUEUE -> OperationIcon.QUEUE_STATUS
                     AppTab.LOGS -> OperationIcon.LOG
                     AppTab.PROFILE -> OperationIcon.PLAYER_PROFILE
                     else -> null

@@ -1,11 +1,11 @@
-package com.abcccc.maimaiqueue.player.app.ui
+package com.abcccc.maimaiqueue.player
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 
 /** Read a bounded response without InputStream.readNBytes, which requires Android 13. */
-internal fun InputStream.readLimitedBytes(limit: Int): ByteArray {
+fun InputStream.readLimitedBytes(limit: Int): ByteArray {
     require(limit >= 0)
     val output = ByteArrayOutputStream()
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)

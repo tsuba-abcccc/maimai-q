@@ -236,7 +236,15 @@ class AppState(private val context: Context) {
             navigation.show(value, venue != null)
             if (value != Screen.OtherOnlineJoin) ownJoinParent = null
         }
-    var tab by mutableStateOf(AppTab.QUEUE)
+    private var activeTab by mutableStateOf(AppTab.QUEUE)
+    var scanOpenedFrom by mutableStateOf(AppTab.QUEUE)
+        private set
+    var tab: AppTab
+        get() = activeTab
+        set(value) {
+            if (value == AppTab.SCAN && activeTab != AppTab.SCAN) scanOpenedFrom = activeTab
+            activeTab = value
+        }
     var venue by mutableStateOf<SavedVenue?>(null)
         private set
     var repository by mutableStateOf<VenueRepository?>(null)

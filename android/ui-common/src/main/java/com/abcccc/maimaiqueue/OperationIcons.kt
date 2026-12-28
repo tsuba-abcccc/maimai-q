@@ -140,6 +140,14 @@ enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = 
         )
     ),
 
+    /** 排队状态: the playing position over two waiting rows, shared by the title and both phone apps. */
+    QUEUE_STATUS(
+        listOf(
+            OperationIconPath(roundedRectPath(3f, 3.5f, 18f, 7f, 2f)),
+            OperationIconPath("M3.5 15h17M3.5 20h11")
+        )
+    ),
+
     /**
      * 玩家资料, one's own: one person (the player app's chosen tab icon, 2026-11-28). Everybody's
      * profiles are [PROFILE_LIBRARY] (maintainer 2026-12-27: “玩家资料是单人，玩家资料库是双人”).
@@ -271,7 +279,7 @@ enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = 
             LEAVE_QUEUE -> 3f
             CHANGE_PREFERENCE, POSTPONE -> 2.5f
             END_ROUND -> 2.4f
-            SCAN -> 2f
+            QUEUE_STATUS, SCAN -> 2f
             CHECK_IN, REMOVE_REGISTRATION, NO_SHOW, PROFILE_LIBRARY -> 1.8f
             RETURN_TO_WAITING, MOVE_INTO_PLAYING -> 1.5f
             DISSOLVE_PAIR -> 1.3f
@@ -299,7 +307,7 @@ enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = 
             END_ROUND -> 2.8f
             CHANGE_PREFERENCE, POSTPONE -> 2.5f
             ENTER_PLAYING -> 2.3f
-            SCAN -> 2f
+            QUEUE_STATUS, SCAN -> 2f
             RETURN_TO_WAITING, MOVE_INTO_PLAYING -> 2.1f
             PROFILE_LIBRARY -> 1.4f
             DISSOLVE_PAIR -> 1.3f

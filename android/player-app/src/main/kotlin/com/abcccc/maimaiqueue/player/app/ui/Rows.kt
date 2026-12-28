@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
@@ -84,11 +85,13 @@ internal val RowIconGap = 8.dp
  * 间距、圆角和分隔). Every row draws it under itself; the card ([FormCard]) covers the one under
  * its last row, so a row need not know whether another follows.
  */
-internal fun Modifier.rowDivider(on: Boolean = true): Modifier = if (!on) this else composed {
+internal fun Modifier.rowDivider(on: Boolean = true, dashed: Boolean = false): Modifier = if (!on) this else composed {
     val line = Separator
     drawBehind {
         val width = 1f
-        drawLine(line, Offset(0f, size.height - width / 2), Offset(size.width, size.height - width / 2), width)
+        val y = size.height - width / 2
+        val dash = if (dashed) PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) else null
+        drawLine(line, Offset(0f, y), Offset(size.width, y), width, pathEffect = dash)
     }
 }
 
@@ -174,11 +177,12 @@ internal fun ListRow(
     bottomAction: (@Composable () -> Unit)? = null,
     /** The hairline under the row ([rowDivider]); off where what follows in the card is not a row. */
     divider: Boolean = true,
+    dashedDivider: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
-        modifier.fillMaxWidth().heightIn(min = RowMinHeight).rowDivider(divider)
+        modifier.fillMaxWidth().heightIn(min = RowMinHeight).rowDivider(divider, dashedDivider)
             .then(
                 if (onClick != null) Modifier.clickable(enabled = enabled, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
                 else Modifier

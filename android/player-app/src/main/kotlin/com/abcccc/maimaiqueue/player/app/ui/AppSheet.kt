@@ -114,8 +114,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 // - No ×. A swipe down, a tap above the sheet and the system's back all leave ONE level, and ask
 //   first when something on the sheet was chosen or typed (UnsavedSheetChanges). 取消 and 返回 are
 //   pressed on purpose and never ask.
-// - A sheet that follows another lies on top of it: the one before is dimmed and shows 10 dp of
-//   its top edge, 8 dp narrower on each side (maintainer 2026-12-27: “底部弹出面板也可以嵌套。向下滑就是
+// - A sheet that follows another lies on top of it. The previous one keeps its own height,
+//   dimmed and 8 dp narrower on each side (maintainer 2026-12-27: “底部弹出面板也可以嵌套。向下滑就是
 //   返回上一面板。弹出二级面板应该有压暗和面板堆叠或背景缩小效果”).
 // - The title stays at the top and the buttons at the bottom; what is between them scrolls.
 // - Two lines on each side, as on a page: controls 16 from the edge, the title and its sentence 20.
@@ -241,11 +241,8 @@ private class SheetLayer(val key: Any) {
     var height by mutableIntStateOf(0)
 }
 
-private object BlankSheet
-
 private class SheetStack(private val scope: CoroutineScope) {
     private val layers = mutableMapOf<Any, SheetLayer>()
-    private val blank = SheetLayer(BlankSheet)
     private var target: SheetLayer? = null
     private var poppingTo: SheetLayer? = null
     private var leftByUs = false
@@ -264,12 +261,10 @@ private class SheetStack(private val scope: CoroutineScope) {
     var dismissible = true
     var onDismiss: () -> Unit = {}
 
-    fun isBlank(layer: SheetLayer) = layer === blank
-
     fun layer(key: Any) = layers.getOrPut(key) { SheetLayer(key) }
 
     private fun underOf(layer: SheetLayer): SheetLayer? =
-        if (layer.onBack == null) null else layer.backKey?.takeIf { it != layer.key }?.let(layers::get) ?: blank
+        if (layer.onBack == null) null else layer.backKey?.takeIf { it != layer.key }?.let(layers::get)
 
     /** The page AppSheet was last called with: decides what lies on what, and what moves. */
     fun show(layer: SheetLayer) {
@@ -340,7 +335,7 @@ private class SheetStack(private val scope: CoroutineScope) {
 
     suspend fun enter() = slide(top = false, to = 0f)
 
-    private val nested get() = under != null
+    private val nested get() = top?.onBack != null || under != null
 
     /** A finger moves the top layer by [pixels]; returns what it took. */
     fun drag(pixels: Float): Float {
@@ -425,12 +420,31 @@ private class SheetStack(private val scope: CoroutineScope) {
  * other, and move as such. [dismissible] false: the sheet cannot be left (a command is on its way).
  */
 @Composable
-fun AppSheet(
-    onDismiss: () -> Unit,
+internal inline fun AppSheet(
+    noinline onDismiss: () -> Unit,
     dismissible: Boolean = true,
-    onBack: (() -> Unit)? = null,
+    noinline onBack: (() -> Unit)? = null,
     pageKey: Any = Unit,
     backKey: Any? = null,
+    crossinline content: @Composable ColumnScope.() -> Unit,
+) {
+    // Compose updates a lambda at the same call site in place. Give each page its own
+    // lambda BEFORE handing it to the persistent host, or the outgoing layer draws the
+    // incoming page as well. Only the body is keyed: the dialog and its stack stay alive.
+    val body = key(pageKey) {
+        val draw: @Composable ColumnScope.() -> Unit = { content() }
+        draw
+    }
+    SheetHost(onDismiss, dismissible, onBack, pageKey, backKey, body)
+}
+
+@Composable
+internal fun SheetHost(
+    onDismiss: () -> Unit,
+    dismissible: Boolean,
+    onBack: (() -> Unit)?,
+    pageKey: Any,
+    backKey: Any?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -533,7 +547,6 @@ private fun SheetWindow(stack: SheetStack) {
             listOfNotNull(under, top).forEach { layer ->
                 key(layer.key) {
                     val isTop = layer === top
-                    val blank = stack.isBlank(layer)
                     val place = if (isTop) {
                         Modifier.zIndex(2f)
                             .graphicsLayer { translationY = (stack.topHidden + stack.allHidden).coerceAtMost(1f) * size.height }
@@ -546,14 +559,13 @@ private fun SheetWindow(stack: SheetStack) {
                             val scale = 1f - shown * narrow / size.width.coerceAtLeast(1f)
                             scaleX = scale
                             scaleY = scale
-                            // Its top edge shows above the sheet on it; with that one gone it is in its own place.
-                            translationY = shown * (size.height - top.height - peek) + stack.allHidden * (top.height + peek)
+                            // Keep this sheet at its natural height. The next sheet may cover it
+                            // completely. Its first measurement and any later changes must not
+                            // move the sheet behind it.
+                            translationY = stack.allHidden * size.height - shown * (1f - stack.allHidden) * peek
                         }.clearAndSetSemantics { }
                     }
-                    SheetSurface(
-                        stack, layer, isTop, ground, tallest, place,
-                        fixedHeight = if (blank) with(density) { top.height.toDp() } else null,
-                    )
+                    SheetSurface(stack, layer, isTop, ground, tallest, place)
                 }
             }
         }
@@ -572,7 +584,6 @@ private fun SheetSurface(
     ground: Color,
     tallest: Dp,
     modifier: Modifier,
-    fixedHeight: Dp? = null,
 ) {
     val page = layer.page
     val sheetTop = remember { DialogSheetTop() }
@@ -582,8 +593,8 @@ private fun SheetSurface(
     val dim = if (night) .3f else .16f
     Box(
         modifier.widthIn(max = SheetMaxWidth).fillMaxWidth()
-            .then(if (fixedHeight != null) Modifier.height(fixedHeight) else Modifier.heightIn(max = tallest))
-            .onSizeChanged { if (fixedHeight == null) layer.height = it.height }
+            .heightIn(max = tallest)
+            .onSizeChanged { layer.height = it.height }
             .clip(shape)
             .background(ground)
             .drawWithContent {
@@ -596,7 +607,6 @@ private fun SheetSurface(
             }
             .swallowPresses()
     ) {
-        if (fixedHeight != null) return@Box
         CompositionLocalProvider(
             LocalSheetPage provides page,
             LocalSheetPageKey provides layer.key,

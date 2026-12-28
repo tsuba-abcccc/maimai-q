@@ -8,22 +8,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.height
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import com.abcccc.maimaiqueue.OperationIcon
+import com.abcccc.maimaiqueue.operationIconInk
 import com.abcccc.maimaiqueue.OperationIconImage
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SystemBlue
-import com.abcccc.maimaiqueue.TertiaryText
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.phone.LogRowContent
 import com.abcccc.maimaiqueue.phone.LogTiles
@@ -55,6 +53,30 @@ internal fun PencilRowIcon(tint: androidx.compose.ui.graphics.Color = PrimaryTex
 /** The widest drawing of an operation's icon at 20 (转至, 19 of its 24 grid) fits in it. */
 internal val LogIconSlot = 18.dp
 
+/** The same first line in the registration menu and the full log. Leave the icon column
+ * empty for operations without a symbol. The clock follows the first baseline too. */
+@Composable
+private fun LogHeading(icon: OperationIcon?, title: String, color: Color, clock: String? = null) {
+    val style = playerTextStyles.headline1
+    Row(Modifier.fillMaxWidth()) {
+        if (icon == null) {
+            Spacer(Modifier.width(LogIconSlot))
+        } else {
+            val size = 18.dp
+            val baseline = iconBaseline(icon, size, style)
+            Box(Modifier.width(LogIconSlot).alignBy { baseline }) {
+                OperationIconImage(icon, color, size, Modifier.operationIconInk(icon, size, inset = 1.2.dp))
+            }
+        }
+        Spacer(Modifier.width(RowIconGap))
+        Text(title, color = color, style = style, modifier = Modifier.weight(1f).alignByBaseline())
+        if (clock != null) {
+            Spacer(Modifier.width(12.dp))
+            Text(clock, style = playerTextStyles.body2, color = SecondaryText, modifier = Modifier.alignByBaseline())
+        }
+    }
+}
+
 /**
  * One row of a log list: the operation with its icon and, at the end, the time; under it the log's
  * tiles or sentence, its outcomes, the machine and the source. The › belongs to the whole row and
@@ -63,13 +85,7 @@ internal val LogIconSlot = 18.dp
 @Composable
 internal fun MiuixLogListRow(row: LogRowContent, onClick: () -> Unit) {
     ListRow(arrow = true, onClick = onClick) {
-        Row(verticalAlignment = Alignment.Top) {
-            Box(Modifier.height(lineHeightDp(playerTextStyles.headline1)), contentAlignment = Alignment.Center) { LogRowIcon(row.icon) }
-            Spacer(Modifier.width(RowIconGap))
-            Text(row.title, color = PrimaryText, style = playerTextStyles.headline1, modifier = Modifier.weight(1f).alignByBaseline())
-            Spacer(Modifier.width(12.dp))
-            Text(row.clock, style = playerTextStyles.body2, color = SecondaryText, modifier = Modifier.alignByBaseline())
-        }
+        LogHeading(row.icon, row.title, PrimaryText, row.clock)
         Column(Modifier.fillMaxWidth().padding(start = LogIconSlot + RowIconGap, top = 2.dp)) {
             if (row.tiles.isNotEmpty()) {
                 LogTiles(row.tiles)
@@ -101,28 +117,14 @@ internal fun MiuixLogListRow(row: LogRowContent, onClick: () -> Unit) {
 @Composable
 internal fun MiuixMenuLogBox(rows: List<com.abcccc.maimaiqueue.MenuLogRow>, nowMillis: Long, onOpen: () -> Unit) {
     FormCard(Modifier.padding(top = 4.dp)) {
-        rows.forEach { row ->
-            if (row.gapAbove) {
-                val ink = TertiaryText
-                Canvas(Modifier.fillMaxWidth().padding(start = 16.dp + LogIconSlot + RowIconGap, end = 16.dp).height(1.dp)) {
-                    drawLine(ink, Offset.Zero, Offset(size.width, 0f), strokeWidth = 1.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())))
-                }
+        rows.forEachIndexed { index, row ->
+            // A gap replaces this row's hairline. It occupies no extra space.
+            ListRow(dashedDivider = rows.getOrNull(index + 1)?.gapAbove == true) {
+                LogHeading(row.item.icon, row.item.title, SecondaryText, com.abcccc.maimaiqueue.menuLogTime(row.item, nowMillis))
             }
-            ListRow(
-                title = row.item.title,
-                titleColor = SecondaryText,
-                startAction = { LogRowIcon(row.item.icon, SecondaryText) },
-                endActions = {
-                    Text(com.abcccc.maimaiqueue.menuLogTime(row.item, nowMillis), style = playerTextStyles.body2, color = SecondaryText)
-                },
-            )
         }
-        ListRow(
-            title = "查看日志",
-            arrow = true,
-            startAction = { LogRowIcon(com.abcccc.maimaiqueue.OperationIcon.LOG) },
-            onClick = onOpen,
-        )
+        ListRow(arrow = true, onClick = onOpen) {
+            LogHeading(OperationIcon.LOG, "查看日志", PrimaryText)
+        }
     }
 }

@@ -1,5 +1,6 @@
-package com.abcccc.maimaiqueue.player.app.ui
+package com.abcccc.maimaiqueue.player
 
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -13,6 +14,17 @@ class LimitedReadTest {
         assertArrayEquals(bytes, bytes.inputStream().readLimitedBytes(bytes.size))
         assertArrayEquals(bytes, bytes.inputStream().readLimitedBytes(bytes.size + 1))
         assertArrayEquals(byteArrayOf(), byteArrayOf().inputStream().readLimitedBytes(0))
+    }
+
+    @Test
+    fun handlesShortNetworkReadsWithoutAndroid13Methods() {
+        val bytes = "排队状态".repeat(1000).toByteArray()
+        val stream = object : ByteArrayInputStream(bytes) {
+            override fun readNBytes(len: Int): ByteArray = error("Requires API 33")
+            override fun read(buffer: ByteArray, offset: Int, length: Int) =
+                super.read(buffer, offset, minOf(3, length))
+        }
+        assertArrayEquals(bytes, stream.readLimitedBytes(bytes.size))
     }
 
     @Test

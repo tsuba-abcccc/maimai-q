@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.abcccc.maimaiqueue.NeutralBadgeBackground
 import com.abcccc.maimaiqueue.player.app.appGraph
+import com.abcccc.maimaiqueue.player.readLimitedBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

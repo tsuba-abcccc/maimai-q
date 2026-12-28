@@ -112,6 +112,13 @@ fun SheetNotice(text: String, danger: Boolean = false, title: String? = null) {
     }
 }
 
+/** Align the optical centre with the first line of Chinese text, even when it wraps. */
+@Composable
+internal fun iconBaseline(icon: OperationIcon, size: androidx.compose.ui.unit.Dp, style: androidx.compose.ui.text.TextStyle): Int =
+    with(LocalDensity.current) {
+        (size.toPx() * (icon.opticalCentreY / 24f) + style.fontSize.toPx() * CJK_CENTRE_ABOVE_BASELINE).roundToInt()
+    }
+
 /**
  * An icon and the words it belongs to, on a row or a button: 8 from the drawing of the icon to the
  * words (a title has 12), and the middle of the drawing on the middle of the characters, not of the
@@ -132,11 +139,9 @@ internal fun IconLabel(
         Text(text, color = color, style = style, textAlign = TextAlign.Center, maxLines = maxLines, modifier = modifier)
         return
     }
-    val toIconTop = with(LocalDensity.current) {
-        iconSize.toPx() * (icon.opticalCentreY / 24f) + style.fontSize.toPx() * CJK_CENTRE_ABOVE_BASELINE
-    }
+    val toIconTop = iconBaseline(icon, iconSize, style)
     Row(modifier) {
-        OperationIconImage(icon, iconColor, iconSize, Modifier.alignBy { toIconTop.roundToInt() }.operationIconInk(icon, iconSize))
+        OperationIconImage(icon, iconColor, iconSize, Modifier.alignBy { toIconTop }.operationIconInk(icon, iconSize))
         Spacer(Modifier.width(8.dp))
         Text(text, color = color, style = style, maxLines = maxLines, modifier = Modifier.alignBy(FirstBaseline))
     }
