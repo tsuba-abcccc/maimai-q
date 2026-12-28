@@ -36,10 +36,10 @@ import com.abcccc.maimaiqueue.phone.SectionLabel
 // 创建登记's 其他方式: the terminal's 批量创建登记 — a machine, a count from 1 to what the machine can
 // still take, created at once and numbered by the terminal (never only some of them).
 
-/** 当前空闲, or 当前 N 份登记，还可以创建 M 份; why it cannot take any where it cannot. */
+/** 当前没有登记，可以直接开始。 or 当前 N 份登记，还可以创建 M 份; why it cannot take any where it cannot. */
 internal fun managementBatchMachineLine(machine: ManagementMachine): String =
     managementCreateMachineReason(machine) ?: if (machine.registrationCount == 0) {
-        "当前空闲"
+        "当前没有登记，可以直接开始。"
     } else {
         "当前 ${machine.registrationCount} 份登记，还可以创建 ${managementBatchRemaining(machine)} 份"
     }

@@ -160,7 +160,7 @@ internal fun ManagementLogsTab(state: ManagementState) {
                 if (throwable is kotlinx.coroutines.CancellationException) throw throwable
                 if (reset && list.logs.isEmpty()) list.failed = true
                 else state.fail(
-                    throwable.message?.takeIf { it.isNotBlank() } ?: "操作日志读取失败",
+                    throwable.message?.takeIf { it.isNotBlank() } ?: "暂时无法读取操作日志，请稍后重试。",
                     MANAGEMENT_NOT_DONE_TITLE
                 )
             }
@@ -259,16 +259,17 @@ internal fun ManagementLogsTab(state: ManagementState) {
                         // terminal's own records (contract 八: settings, profile changes, system
                         // records, kept from public pages and stripped of contacts), so no longer
                         // the same scope as the public log (2026-12-14).
-                        // R1 of management-rollback: the second sentence where entries can be rolled back.
+                        // R1 of management-rollback: a sentence only where entries can be rolled back.
                         val rollbackOffered = overview?.rollback?.availableSinceMillis != null
-                        Text(
-                            "显示排队状态的变动，以及现场终端上的设置修改、玩家资料修改和系统记录，不包含联系方式。" +
-                                if (rollbackOffered) "点按本次开启登记排队之后的一项操作，可以将排队状态回溯到这项操作刚完成时。" else "",
-                            color = SecondaryText,
-                            fontSize = QueueTextSize.Caption,
-                            lineHeight = 18.sp,
-                            modifier = Modifier.padding(top = 1.dp)
-                        )
+                        if (rollbackOffered) {
+                            Text(
+                                "点按本次开启登记排队之后的一项操作，可以将排队状态回溯到这项操作刚完成时。",
+                                color = SecondaryText,
+                                fontSize = QueueTextSize.Caption,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.padding(top = 1.dp)
+                            )
+                        }
                         // C7's day, then 机台, 类别 and 来源 (log categories 一); a second row when one is not enough.
                         FlowRow(
                             Modifier.padding(top = 8.dp),
@@ -305,14 +306,14 @@ internal fun ManagementLogsTab(state: ManagementState) {
                     }
                     list.failed && list.logs.isEmpty() -> item(key = "failed") {
                         Column {
-                            ManagementLogsEmpty("暂时无法读取操作日志", "队列状态仍可正常查看。请稍后重新读取操作日志。")
+                            ManagementLogsEmpty(null, "暂时无法读取操作日志，请稍后重试。")
                             TextLink("重新读取") { load(reset = true) }
                         }
                     }
                     list.logs.isEmpty() -> item(key = "empty") {
                         ManagementLogsEmpty(
                             if (filtering) "这个筛选范围内没有操作日志" else "还没有可显示的操作日志",
-                            "现场终端同步后发生的队列变动会显示在这里。"
+                            "现场终端同步后发生的队列变动会显示在这里。".takeUnless { filtering }
                         )
                     }
                     else -> {
@@ -461,10 +462,10 @@ internal fun managementLogDetailKind(entry: ManagementLogEntry): String = when {
 }
 
 @Composable
-private fun ManagementLogsEmpty(title: String?, text: String) {
+private fun ManagementLogsEmpty(title: String?, text: String?) {
     Column(Modifier.fillMaxWidth().padding(vertical = 60.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (title != null) Text(title, color = PrimaryText, fontSize = QueueTextSize.Body, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        Text(text, color = SecondaryText, fontSize = QueueTextSize.Label, lineHeight = 16.5.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+        if (text != null) Text(text, color = SecondaryText, fontSize = QueueTextSize.Label, lineHeight = 16.5.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
     }
 }
 

@@ -126,14 +126,11 @@ async function submit() {
       password_confirmation: draft.password_confirmation,
       ...notificationSettings(draft)
     }
-    const result = await requestJson(`${sessionEndpoint.value}/complete`, {
+    await requestJson(`${sessionEndpoint.value}/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     })
-    resultDetail.value = result.account?.profile?.nickname
-      ? `“${result.account.profile.nickname}”的玩家账户已经创建。`
-      : '玩家账户已经创建。'
     step.value = 'SUCCESS'
   } catch (error) {
     if (['QQ_ALREADY_USED', 'NICKNAME_ALREADY_USED', 'PASSWORD_MISMATCH', 'PASSWORD_TOO_SHORT', 'PASSWORD_TOO_LONG'].includes(error?.code)) {
@@ -175,18 +172,17 @@ onBeforeUnmount(() => {})
 
         <form v-else-if="step === 'FORM'" @submit.prevent="submit">
           <h1 class="q-page-title">创建玩家账户</h1>
-          <p class="q-intro">玩家账户包含玩家资料和账户密码。创建后，玩家资料会保存到当前机厅的玩家资料库；之后可以使用 QQ 号和密码登录账户，自行修改资料。</p>
           <label class="q-label" for="creation-nickname">昵称</label>
           <input id="creation-nickname" v-model="draft.nickname" class="q-input" maxlength="18" autocomplete="nickname" placeholder="输入现场容易辨认的昵称" />
           <ProfileChoices v-model="draft.gender" kind="gender" />
           <label class="q-label" for="creation-qq">QQ 号</label>
-          <input id="creation-qq" v-model="draft.qq_number" class="q-input" inputmode="numeric" maxlength="12" autocomplete="username" placeholder="5 至 12 位数字"
+          <input id="creation-qq" v-model="draft.qq_number" class="q-input" inputmode="numeric" maxlength="12" autocomplete="username" placeholder="输入 QQ 号"
             @input="draft.qq_number = draft.qq_number.replace(/\D/g, '').slice(0, 12)" />
           <p class="q-hint">QQ 号用于登录玩家账户，也会显示在登记详情中，供现场联系。</p>
           <ProfileChoices v-model="draft.default_preference" kind="preference" />
           <label class="q-label" for="creation-password">账户密码</label>
           <input id="creation-password" v-model="draft.password" class="q-input" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="至少 8 个字符" />
-          <p class="q-hint">请设置本人能够记住的密码；忘记密码时，需要联系管理员重置。</p>
+          <p class="q-hint">忘记密码时，需要联系管理员重置。</p>
           <label class="q-label" for="creation-password-again">再次输入密码</label>
           <input id="creation-password-again" v-model="draft.password_confirmation" class="q-input" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="再次输入账户密码" />
           <p class="q-hint">创建玩家账户后，QQ 显示范围默认为“在所有设备上显示”。在现场终端编辑玩家资料前，默认须由玩家本人扫码认证。登录后可以修改这两项设置。</p>
@@ -198,7 +194,7 @@ onBeforeUnmount(() => {})
           </div></div>
         </form>
 
-        <OutcomePage v-else-if="step === 'SUCCESS'" mark="DONE" title="玩家账户已创建" :text="resultDetail" note="当前浏览器已经登录这个玩家账户，可以返回队列继续操作。">
+        <OutcomePage v-else-if="step === 'SUCCESS'" mark="DONE" title="玩家账户已创建" text="当前浏览器已经登录这个玩家账户，可以返回队列继续操作。">
           <template #actions><button class="q-primary" type="button" @click="leaveFlow">返回队列</button></template>
         </OutcomePage>
         <OutcomePage v-else mark="WARNING" :title="step === 'SUBMIT_ERROR' ? '暂时无法确认创建结果' : '无法继续创建玩家账户'"

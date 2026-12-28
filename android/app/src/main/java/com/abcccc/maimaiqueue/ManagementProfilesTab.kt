@@ -262,7 +262,7 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
 
         fun openField(field: String) = state.open(ManagementPage.ProfileField(profile.id, field))
 
-        SectionLabel("资料")
+        SectionLabel("资料与偏好")
         RowGroup {
             ProfileDetailRow("昵称和性别", "${profile.nickname}·${profileGenderWord(profile.gender)}", editable) {
                 openField(MANAGEMENT_PROFILE_FIELD_NICKNAME)
@@ -284,7 +284,7 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
         // server keeps its visited venues public, so neither switch could change there. Each
         // switch sends only its own field (submitProfile sends the fields that changed).
         if (profile.webAccountBound) {
-            SectionLabel("隐私与终端权限")
+            SectionLabel("隐私与权限")
             RowGroup {
                 SwitchRow("公开到访的机厅", "允许网页端展示这名玩家的机厅记录。", visitedShown, enabled = editable) { value ->
                     visitedRequested = value
@@ -303,7 +303,7 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
             }
 
             // C5 of management-additions: 修改密码, then the two new rows.
-            SectionLabel("玩家账户")
+            SectionLabel("账户与登录")
             RowGroup {
                 ProfileDetailRow("修改密码", "", capabilities.profileResetPassword && !pending) {
                     openField(MANAGEMENT_PROFILE_FIELD_PASSWORD)
@@ -503,7 +503,7 @@ private fun ProfileNicknamePage(state: ManagementState, profile: ManagementProfi
     var error by remember(profile.id) { mutableStateOf("") }
     FullPage(
         title = "填写昵称和性别",
-        subtitle = "昵称会显示在排队登记中，应便于现场辨认。性别以符号显示在登记详情中；选择“不愿透露”时不显示符号。",
+        subtitle = "昵称会显示在排队登记中，性别会显示在登记详情中。",
         onBack = { state.back() },
         bottom = {
             ProfileFieldSaveButton(pending, changed = nickname.trim() != profile.nickname.trim() || gender != profile.gender) {
@@ -554,7 +554,7 @@ private fun ProfileQqPage(state: ManagementState, profile: ManagementProfile, pe
         subtitle = if (profile.webAccountBound) {
             "QQ 号用于登录玩家账户，也会显示在登记详情中，供现场联系。"
         } else {
-            "QQ 号会与这份玩家资料绑定，并显示在登记详情中，供现场联系。"
+            "QQ 号会显示在登记详情中，供现场联系。"
         },
         onBack = { state.back() },
         bottom = {
@@ -586,21 +586,17 @@ private fun ProfileQqPage(state: ManagementState, profile: ManagementProfile, pe
             enabled = qqEditable
         )
         val shownProblem = problem?.takeIf { checked || it == MANAGEMENT_QQ_TAKEN }
-        FieldHelp(
-            when {
-                profile.webAccountBound -> "这份资料已绑定玩家账户，QQ 号只能由玩家在移动设备上登录玩家账户后修改。"
-                // A terminal that cannot change QQ numbers yet; 显示范围 still can be changed.
-                !qqEditable -> MANAGEMENT_TERMINAL_NOT_UPDATED
-                else -> shownProblem ?: "5 至 12 位数字。"
-            },
-            error = shownProblem != null
-        )
+        when {
+            profile.webAccountBound -> "这份资料已绑定玩家账户，QQ 号只能由玩家在移动设备上登录玩家账户后修改。"
+            // A terminal that cannot change QQ numbers yet; 显示范围 still can be changed.
+            !qqEditable -> MANAGEMENT_TERMINAL_NOT_UPDATED
+            else -> shownProblem
+        }?.let { FieldHelp(it, error = shownProblem != null) }
         SectionLabel("QQ 显示范围")
-        PageNote("现场终端的登记详情始终显示 QQ 号。请选择是否也在移动设备上显示。", top = 6.dp)
         RowGroup {
-            RadioRow(visibility == "TERMINAL_ONLY", "仅现场终端显示", "移动设备上的登记详情不显示 QQ 号。") { visibility = "TERMINAL_ONLY" }
+            RadioRow(visibility == "TERMINAL_ONLY", "仅现场终端显示", null) { visibility = "TERMINAL_ONLY" }
             RowDivider(48.dp)
-            RadioRow(visibility == "PUBLIC_WEBSITE", "在所有设备上显示", "移动设备上的登记详情也会显示 QQ 号。") {
+            RadioRow(visibility == "PUBLIC_WEBSITE", "在所有设备上显示", null) {
                 visibility = "PUBLIC_WEBSITE"
             }
         }
@@ -629,7 +625,7 @@ private fun ProfilePreferencePage(state: ManagementState, profile: ManagementPro
     var preference by remember(profile.id) { mutableStateOf(profile.defaultPreference) }
     FullPage(
         title = "选择默认游玩偏好",
-        subtitle = "使用这份资料创建登记时，默认采用这里的选择。已有登记的本次游玩偏好不会改变。",
+        subtitle = "已有登记的本次游玩偏好不会改变。",
         onBack = { state.back() },
         bottom = {
             ProfileFieldSaveButton(pending, changed = preference != profile.defaultPreference) {

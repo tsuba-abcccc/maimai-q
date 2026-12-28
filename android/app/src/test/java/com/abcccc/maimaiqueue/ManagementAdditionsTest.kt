@@ -454,7 +454,7 @@ class ManagementAdditionsTest {
     @Test
     fun theMachineLinesAreTheMockupsWords() {
         assertEquals("当前 5 份登记，还可以创建 15 份", managementBatchMachineLine(machine(5)))
-        assertEquals("当前空闲", managementBatchMachineLine(machine(0)))
+        assertEquals("当前没有登记，可以直接开始。", managementBatchMachineLine(machine(0)))
         assertEquals("机台已有 20 份登记，暂不能创建新的登记。", managementBatchMachineLine(machine(20)))
     }
 

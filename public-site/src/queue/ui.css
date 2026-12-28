@@ -564,7 +564,8 @@ html.dark .q-app .q-switch { background: #39393d; }
 /* A reminder, the only amber box of a dialog. */
 .q-reminder { background: var(--q-warn-bg); border-radius: 12px; padding: 10px 12px; color: var(--q-warn); font-size: var(--fs-caption); line-height: 17px; }
 .q-reminder b { display: block; margin-bottom: 2px; font-size: var(--fs-body); font-weight: 600; line-height: 19px; }
-.q-page-title + form > .q-reminder:first-child { margin-top: 14px; }
+.q-page-title + form > .q-reminder:first-child, .q-page-title + form > .q-card:first-child { margin-top: 14px; }
+.q-card + .q-reminder { margin-top: 10px; }
 .q-ops-reason { margin: 6px 0 0; text-align: center; font-size: var(--fs-caption); color: var(--q-muted); }
 
 /* ---------------------------------------------------------------- dialogs and menus */

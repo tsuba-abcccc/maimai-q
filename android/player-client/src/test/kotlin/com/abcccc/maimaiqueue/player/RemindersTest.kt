@@ -125,7 +125,7 @@ class RemindersTest {
         val playing = decide(first.memory, listOf(registration {
             put("position", "PLAYING").put("position_index", JSONObject.NULL).put("partner_display_ids", JSONArray().put("小雨"))
         }))
-        assertEquals("现在轮到本人游玩", playing.reminders.single().title)
+        assertEquals("现在轮到你游玩", playing.reminders.single().title)
         assertEquals("这份登记已进入游玩位置 A，与“小雨”共同游玩。请前往 左侧·机台 A。", playing.reminders.single().text)
         assertEquals("r1:turn", playing.reminders.single().tag)
         assertTrue(playing.cancelled.isEmpty())
@@ -149,7 +149,7 @@ class RemindersTest {
             notices = listOf(notice(1, "ARRIVED", "TURN", "turn") { put("text", "这份登记已自动转至 右侧·机台 B，并进入游玩位置 B。请前往 右侧·机台 B。") })
         )
         assertEquals(
-            listOf("现在轮到本人游玩／这份登记已自动转至 右侧·机台 B，并进入游玩位置 B。请前往 右侧·机台 B。"),
+            listOf("现在轮到你游玩／这份登记已自动转至 右侧·机台 B，并进入游玩位置 B。请前往 右侧·机台 B。"),
             moved.reminders.map { "${it.title}／${it.text}" }
         )
     }
@@ -216,7 +216,7 @@ class RemindersTest {
         val reminder = told.reminders.single()
         assertEquals("请在 18:51 前签到", reminder.title)
         assertEquals(
-            "这份线上登记尚未签到，超过时限会自动移除。请到现场扫描现场终端首页的二维码，或在现场终端点按本人的登记并选择“已到场”。",
+            "这份线上登记尚未签到，超过时限会自动移除。请到现场扫描现场终端首页的二维码，或在现场终端点按你的登记并选择“已到场”。",
             reminder.text
         )
         assertEquals(ReminderButton.SCAN_TO_CHECK_IN, reminder.button)

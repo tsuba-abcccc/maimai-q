@@ -20,8 +20,8 @@ object PlayerQueueCopy {
     const val BLOCKED_TEXT = "管理员已停用这个账户使用移动设备操作队列的功能。"
     const val TERMINAL_OFFLINE_TEXT = "现场终端离线，暂不能使用移动设备操作队列。"
     const val ROUND_JUST_STARTED_TEXT = "这一轮刚刚开始，请稍后再结束本轮。"
-    const val OWN_REMOVAL_TEXT = "移除本人的登记，请使用“退出排队”。"
-    const val OWN_NO_SHOW_TEXT = "这个位置中有本人的登记，不能记录为未到场。"
+    const val OWN_REMOVAL_TEXT = "移除你的登记，请使用“退出排队”。"
+    const val OWN_NO_SHOW_TEXT = "这个位置中有你的登记，不能记录为未到场。"
     const val UNAVAILABLE_TEXT = "当前不能使用移动设备操作队列，请刷新后查看。"
     const val QUEUE_CHANGED_TEXT = "现场队列已经更新，请刷新后重试。"
     /** While a request waits for the terminal (the own operations' sentence). */
@@ -101,6 +101,7 @@ object PlayerQueueCopy {
         PlayerQueueActions.ADVANCE_TO_WAITING_POSITION -> "游玩轮次已补记"
         PlayerQueueActions.RETURN_PLAYING_TO_WAITING_FRONT -> "登记已撤回至等待顺序"
         PlayerQueueActions.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND -> "登记已补入至游玩位置"
+        PlayerQueueActions.ENTER_PLAYING_POSITION -> "登记已进入游玩位置"
         else -> "操作已完成"
     }
 }
@@ -241,14 +242,21 @@ object PlayerQueueActions {
     /** 补入至游玩位置 (1.4.1): only where [PlayerQueueAccess.operations] lists it. */
     const val MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND = "MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND"
 
+    /**
+     * 进入游玩位置 (maintainer 2026-12-27): only where [PlayerQueueAccess.operations] lists it. Where
+     * it does, a no-show from the playing position leaves it empty, as on the terminal; elsewhere
+     * the next round still starts by itself, since the phone could not start it.
+     */
+    const val ENTER_PLAYING_POSITION = "ENTER_PLAYING_POSITION"
+
     /** The ways of settling a no-show, as the terminal takes them. */
     const val NO_SHOW_DEFER = "DEFER_ONE_ROUND"
     const val NO_SHOW_DEFER_GROUP = "DEFER_GROUP_ONE_ROUND"
     const val NO_SHOW_MOVE_TO_TAIL = "MOVE_TO_TAIL"
     const val NO_SHOW_REMOVE = "REMOVE"
 
-    /** The three ways of ending a round name no registration (contract 六). */
-    private val ROUND_ACTIONS = setOf(FINISH_ROUND, REMOVE_CURRENT_ROUND_AND_START_NEXT, END_ROUND_ONLY)
+    /** The three ways of ending a round and 进入游玩位置 name no registration (contract 六). */
+    private val ROUND_ACTIONS = setOf(FINISH_ROUND, REMOVE_CURRENT_ROUND_AND_START_NEXT, END_ROUND_ONLY, ENTER_PLAYING_POSITION)
 
     /** The internal 3 minutes of plan 4.3, never shown. */
     private const val ROUND_JUST_STARTED_MILLIS = 180_000L
@@ -740,6 +748,27 @@ object PlayerQueueActions {
         return MachineRoundButton(enabled = part.enabled, reason = part.reason, gate = gate)
     }
 
+    /** The player can start a round from the phone: the terminal lists 进入游玩位置. */
+    fun canStartRounds(access: PlayerQueueAccess?): Boolean = access != null && ENTER_PLAYING_POSITION in access.operations
+
+    /**
+     * 进入游玩位置 of [machine] where 结束本轮 stands while someone plays: nobody plays and a group
+     * can enter. Null where it is not offered; grey for the reasons of 结束本轮.
+     */
+    fun enterPlayingButton(
+        access: PlayerQueueAccess?,
+        machine: QueueMachine?,
+        extras: Map<String, RegistrationExtras>,
+        terminalOnline: Boolean,
+        busy: Boolean
+    ): MachineRoundButton? {
+        if (access == null || machine == null || !canStartRounds(access) || machine.playing.isNotEmpty()) return null
+        if (nextWaitingGroup(machine, extras).isEmpty()) return null
+        val gate = accessGate(access, terminalOnline, busy)
+        val reason = if (machine.operational) "" else PlayerQueueCopy.QUEUE_MACHINE_STOPPED_REASON
+        return MachineRoundButton(enabled = gate == null && reason.isEmpty(), reason = if (gate == null) reason else "", gate = gate)
+    }
+
     /** The no-show cards (P7), word for word as the console's NoShowChoices. */
     fun noShowChoices(
         machine: QueueMachine,
@@ -765,12 +794,12 @@ object PlayerQueueActions {
             group && removalOnly -> "组内有已完成签到、尚未游玩的线上登记。${PlayerQueueCopy.ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY}" +
                 if (fixedPair) "需要保留另一份登记时，请先解除固定组合，再分别对两份登记记录未到场。" else "需要保留另一份登记时，请分别对两份登记记录未到场。"
             removalOnly -> "这份线上登记已完成签到，尚未游玩。${PlayerQueueCopy.ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY}"
-            group && deferUsed -> "组内有登记已暂缓过一次，游玩一轮之后才能再次暂缓。请根据玩家是否仍会回来，选择整组移至队尾或移除整组登记。"
-            deferUsed -> "这份登记已暂缓过一次，游玩一轮之后才能再次暂缓。请根据玩家是否仍会回来，选择移至队尾或移除登记。"
-            group && !anyPreviousNoShow -> "以下操作会同时作用于组内全部登记。请根据玩家是否仍会回来选择处理方式。"
+            group && deferUsed -> "组内有登记已暂缓过一次，游玩一轮之后才能再次暂缓。请选择处理方式。"
+            deferUsed -> "这份登记已暂缓过一次，游玩一轮之后才能再次暂缓。请选择处理方式。"
+            group && !anyPreviousNoShow -> "以下操作会同时作用于组内全部登记。请选择处理方式。"
             group && !allowDefer -> "这组玩家中，至少一人已有未到场记录。系统规则不允许暂缓一次，请选择整组移至队尾或移除整组登记。"
             group -> "这组玩家中，至少一人已有未到场记录。确认仍会回来时可以暂缓一次或移至队尾，否则建议移除整组登记。"
-            occurrence == 1 -> "请根据玩家是否仍会回来，选择暂缓一次、移至队尾或移除登记。"
+            occurrence == 1 -> "请选择处理方式。"
             !allowDefer -> "系统规则不允许暂缓一次，请选择移至队尾或移除登记。"
             else -> "确认玩家仍会回来时可以暂缓一次或移至队尾，否则建议移除登记。"
         }
@@ -1006,7 +1035,9 @@ object PlayerQueueActions {
         machineConfigurationRevision: Int,
         registrationIds: List<String> = emptyList(),
         noShowResolution: String? = null,
-        requestId: String = UUID.randomUUID().toString()
+        requestId: String = UUID.randomUUID().toString(),
+        /** The playing position stays empty after a no-show ([canStartRounds]); left out, the next round starts. */
+        keepsPlayingPositionEmpty: Boolean = false
     ): JSONObject = JSONObject().apply {
         put("request_id", requestId)
         put("action", action)
@@ -1021,7 +1052,10 @@ object PlayerQueueActions {
             JSONArray(ownWaitingPositions(machine).map { position -> JSONArray(position.registrations.map { it.registrationId }) })
         )
         put("registration_ids", JSONArray(if (action in ROUND_ACTIONS) emptyList() else registrationIds))
-        if (action == MARK_NO_SHOW) put("no_show_resolution", noShowResolution ?: JSONObject.NULL)
+        if (action == MARK_NO_SHOW) {
+            put("no_show_resolution", noShowResolution ?: JSONObject.NULL)
+            if (keepsPlayingPositionEmpty) put("start_next_when_playing_becomes_empty", false)
+        }
     }
 }
 

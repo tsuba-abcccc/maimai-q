@@ -1,7 +1,7 @@
 <script setup>
 // 玩家账户 as pages (1.2.0 redraw, docs/mockups/web-account-2026-12.html): the account's own page
-// with the avatar and four entries, each setting on a page of its own (资料设置, 排队通知,
-// 隐私与终端权限, 修改密码), the sign-in in two steps (QQ, then the password), and 绑定玩家账户
+// with the avatar and four entries, each setting on a page of its own (资料与偏好, 排队通知,
+// 隐私与权限, 修改密码), the sign-in in two steps (QQ, then the password), and 绑定玩家账户
 // as a page (docs/mockups/web-join-2026-12.html). 我的排队 and its operations are not part of the
 // account any more: they are the page 我的排队 of the queue (QueueStatusPanel.vue).
 // The host shows this component on the page account, with `section` the page under it.
@@ -272,7 +272,7 @@ async function lookupLoginAccount() {
   if (submitting.value) return
   const normalizedQq = qq.value.trim()
   if (!/^\d{5,12}$/.test(normalizedQq)) {
-    error.value = '请输入 5 至 12 位数字的 QQ 号。'
+    error.value = normalizedQq ? 'QQ 号应为 5 至 12 位数字。' : '请输入 QQ 号。'
     return
   }
   submitting.value = true
@@ -587,7 +587,7 @@ const notificationsSummary = computed(() => (
 
 function profileSubtitle(profile) {
   if (!profile) return ''
-  // The number only, as on the phone: the QQ number is in 资料设置.
+  // The number only, as on the phone: the QQ number is in 资料与偏好.
   return `玩家编号 ${profile.public_player_id || '等待分配'}`
 }
 
@@ -672,7 +672,7 @@ onMounted(() => {
             <div class="account-player-row"><span>QQ 号</span><b>{{ binding.profile.qq_number }}</b></div>
           </div>
           <p class="q-intro account-intro-after-card">
-            请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定玩家账户；之后使用 QQ 号和密码登录。{{ binding.check_in ? '绑定后自动完成现场签到。' : '' }}
+            设置密码后，可以使用 QQ 号和密码登录玩家账户。{{ binding.check_in ? '绑定后自动完成现场签到。' : '' }}
           </p>
           <p v-if="bindingReplacesKept" class="q-hint">{{ bindingReplacesKept }}</p>
           <label class="q-label" for="account-binding-password">设置密码</label>
@@ -692,7 +692,7 @@ onMounted(() => {
       <!-- The check-in that follows a binding opened by 扫码签到 on the terminal. -->
       <template v-else-if="page === 'checkIn'">
         <OutcomePage v-if="bindingCheckIn.kind === 'WAITING'" mark="WAITING" title="正在等待现场终端确认" text="玩家账户已绑定，正在完成现场签到。请保持页面打开。" />
-        <OutcomePage v-else-if="bindingCheckIn.kind === 'DONE'" mark="DONE" title="现场签到已完成" text="玩家账户已绑定，这份线上登记已完成现场签到。">
+        <OutcomePage v-else-if="bindingCheckIn.kind === 'DONE'" mark="DONE" title="现场签到已完成" text="玩家账户已绑定。">
           <template #actions><button class="q-primary" type="button" @click="emit('close')">查看排队状态</button></template>
         </OutcomePage>
         <OutcomePage v-else mark="WARNING" :title="bindingCheckIn.title"
@@ -705,7 +705,6 @@ onMounted(() => {
       <template v-else-if="page === 'login'">
         <h1 class="q-page-title">登录玩家账户</h1>
         <form v-if="loginStep === 'QQ'" @submit.prevent="lookupLoginAccount">
-          <p class="q-intro">先输入 QQ 号，确认是否已经绑定玩家账户。</p>
           <label class="q-label" for="account-login-qq">QQ 号</label>
           <input id="account-login-qq" class="q-input" :value="qq" type="text" inputmode="numeric" autocomplete="username"
             maxlength="12" placeholder="输入 QQ 号" required @input="handleLoginQqInput" />
@@ -790,7 +789,7 @@ onMounted(() => {
         <p v-if="bindingCompleted" class="account-bound" role="status">玩家账户已绑定</p>
         <div class="q-list">
           <button class="q-li" type="button" @click="openSection('profile')">
-            <span class="q-li-main"><b>资料设置</b><span>昵称、性别、默认游玩偏好和 QQ 号。</span></span>
+            <span class="q-li-main"><b>资料与偏好</b><span>昵称、性别、默认游玩偏好和 QQ 号。</span></span>
             <ChevronRight class="account-chev" :size="16" aria-hidden="true" />
           </button>
           <button class="q-li" type="button" @click="openSection('notifications')">
@@ -799,7 +798,7 @@ onMounted(() => {
             <ChevronRight class="account-chev" :size="16" aria-hidden="true" />
           </button>
           <button class="q-li" type="button" @click="openSection('privacy')">
-            <span class="q-li-main"><b>隐私与终端权限</b><span>机厅记录是否公开，现场终端能否编辑资料。</span></span>
+            <span class="q-li-main"><b>隐私与权限</b><span>机厅记录是否公开，现场终端能否编辑资料。</span></span>
             <ChevronRight class="account-chev" :size="16" aria-hidden="true" />
           </button>
           <button class="q-li" type="button" @click="openSection('password')">
@@ -846,15 +845,15 @@ onMounted(() => {
       <template v-else-if="page === 'keptNotifications'">
         <h1 class="q-page-title">排队通知</h1>
         <div class="account-notification-settings">
-          <MobileProfileSettings :settings="keptSettings" :show-visibility="false" :show-heading="false" read-only />
+          <MobileProfileSettings :settings="keptSettings" :show-visibility="false" read-only />
         </div>
         <p class="q-hint">{{ KEPT_NOTIFICATIONS_NOTE }}</p>
         <slot name="push" :kept="true" />
       </template>
 
-      <!-- 资料设置 -->
+      <!-- 资料与偏好 -->
       <form v-else-if="page === 'profile' && profileDraft" @submit.prevent="saveSection">
-        <h1 class="q-page-title">资料设置</h1>
+        <h1 class="q-page-title">资料与偏好</h1>
         <label class="q-label" for="account-nickname">昵称</label>
         <input id="account-nickname" v-model.trim="profileDraft.nickname" class="q-input" type="text" maxlength="18"
           autocomplete="nickname" required />
@@ -863,7 +862,7 @@ onMounted(() => {
         <label class="q-label" for="account-qq">QQ 号</label>
         <input id="account-qq" v-model.trim="profileDraft.qq_number" class="q-input" type="text" inputmode="numeric"
           maxlength="12" autocomplete="off" required />
-        <p class="q-hint">QQ 号是账户身份的一部分，修改后会同步更新这份玩家资料的联系方式。</p>
+        <p class="q-hint">QQ 号用于登录玩家账户，也会显示在登记详情中，供现场联系。</p>
         <template v-if="qqChanged">
           <label class="q-label" for="account-current-password">当前账户密码</label>
           <input id="account-current-password" v-model="currentPassword" class="q-input" type="password"
@@ -873,19 +872,18 @@ onMounted(() => {
         <p v-if="profileError" class="q-hint account-error" role="alert">{{ profileError }}</p>
         <p v-if="profileNotice" class="q-hint account-notice" role="status">{{ profileNotice }}</p>
         <div class="q-fixed"><div>
-          <button class="q-primary" type="submit" :disabled="profileSubmitting">{{ profileSubmitting ? '正在保存' : '保存资料' }}</button>
+          <button class="q-primary" type="submit" :disabled="profileSubmitting">{{ profileSubmitting ? '正在保存' : '保存玩家资料' }}</button>
         </div></div>
       </form>
 
       <!-- 排队通知 -->
       <form v-else-if="page === 'notifications' && profileDraft" @submit.prevent="saveSection">
         <h1 class="q-page-title">排队通知</h1>
-        <!-- The switches shared with the profile forms of the scan pages (MobileProfileSettings.vue);
-             its own heading 排队通知 is this page's title here. -->
+        <!-- The switches shared with the profile forms of the scan pages (MobileProfileSettings.vue). -->
         <div class="account-notification-settings">
-          <MobileProfileSettings :settings="profileDraft" :show-visibility="false" :show-heading="false" @change="changeSetting" />
+          <MobileProfileSettings :settings="profileDraft" :show-visibility="false" @change="changeSetting" />
         </div>
-        <!-- 这台设备: the switch of web push on this device (pwa.js), given by the host once push
+        <!-- 网页推送: the switch of web push on this device (pwa.js), given by the host once push
              works; nothing is shown before (docs/mockups/web-account-2026-12.html). -->
         <slot name="push" :kept="false" />
         <p v-if="profileError" class="q-hint account-error" role="alert">{{ profileError }}</p>
@@ -895,14 +893,14 @@ onMounted(() => {
         </div></div>
       </form>
 
-      <!-- 隐私与终端权限 -->
+      <!-- 隐私与权限 -->
       <form v-else-if="page === 'privacy' && profileDraft" @submit.prevent="saveSection">
-        <h1 class="q-page-title">隐私与终端权限</h1>
+        <h1 class="q-page-title">隐私与权限</h1>
         <div class="q-list">
           <button class="q-li account-switch-row" type="button" role="switch"
             :aria-checked="profileDraft.visited_venues_public ? 'true' : 'false'"
             @click="profileDraft.visited_venues_public = !profileDraft.visited_venues_public">
-            <span class="q-li-main"><b>公开到访过的机厅</b><span>允许网页端展示本人的机厅记录。</span></span>
+            <span class="q-li-main"><b>公开到访过的机厅</b><span>允许网页端展示你的机厅记录。</span></span>
             <span class="q-switch" :class="{ 'is-on': profileDraft.visited_venues_public }" aria-hidden="true"></span>
           </button>
           <button class="q-li account-switch-row" type="button" role="switch"
@@ -979,7 +977,6 @@ onMounted(() => {
 .account-chev { flex: none; color: var(--q-tert); }
 /* A row with a switch: the switch on the right, centred on the row. */
 .account-switch-row { gap: 16px; }
-/* The page's title already says 排队通知: the shared settings' own heading is left out. */
 p.q-label { margin-bottom: 6px; }
 .account-change-qq { min-height: 44px; padding: 0 14px; font-size: var(--fs-control); font-weight: 500; }
 .account-forgot { display: block; margin-top: 10px; min-height: 32px; font-weight: 500; }

@@ -17,15 +17,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import com.abcccc.maimaiqueue.*
 import com.abcccc.maimaiqueue.phone.*
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.basic.Text
-
-internal val LocalChromeDensity =
-    staticCompositionLocalOf<Density> { error("Missing display density") }
 
 internal interface BarMaterial {
     val capture: Modifier
@@ -50,10 +51,18 @@ internal fun PlayerScaffold(
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     titleIcon: OperationIcon? = null,
     onRefresh: (suspend () -> Unit)? = null,
+    /** Told whether the page stands at its top, each time that changes. */
+    onAtTop: ((Boolean) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val behavior = MiuixScrollBehavior(rememberTopAppBarState())
     val scroll = rememberScrollState()
+    if (onAtTop != null) {
+        val tell by androidx.compose.runtime.rememberUpdatedState(onAtTop)
+        androidx.compose.runtime.LaunchedEffect(scroll) {
+            androidx.compose.runtime.snapshotFlow { scroll.value == 0 }.collect { tell(it) }
+        }
+    }
     val showBar = title.isNotEmpty() || onBack != null
     val material =
         if (Build.VERSION.SDK_INT >= 33 && showBar && LocalAppearance.current.blur)
@@ -69,37 +78,25 @@ internal fun PlayerScaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             if (showBar)
-                CompositionLocalProvider(LocalDensity provides LocalChromeDensity.current) {
-                    material.Draw(underlap) {
-                        val iconSize = with(LocalDensity.current) { MiuixTheme.textStyles.title1.fontSize.toDp() }
+                material.Draw(underlap) {
+                    val expandable = title.isNotEmpty()
+                    Box {
+                        // Miuix's bar takes words only. It keeps the bar's height, its scrolling and
+                        // the title a screen reader hears; what is seen is drawn over it (PageTitle).
                         TopAppBar(
-                            titlePadding = if (titleIcon == null) TopAppBarDefaults.TitlePadding
-                                else TopAppBarDefaults.TitlePadding + iconSize * 1.42f,
-                            navigationIconPadding = if (titleIcon == null) TopAppBarDefaults.NavigationIconPadding
-                                else TopAppBarDefaults.TitlePadding,
+                            titlePadding = PageTitleEdge,
+                            navigationIconPadding = 4.dp,
                             title = title,
                             largeTitle = title,
-                            expandable = title.isNotEmpty(),
+                            titleColor = Color.Transparent,
+                            largeTitleColor = Color.Transparent,
+                            expandable = expandable,
                             color = Color.Transparent,
                             scrollBehavior = behavior,
                             defaultWindowInsetsPadding = true,
                             actions = actions,
                             navigationIcon = {
-                                if (titleIcon != null) {
-                                    // Miuix exposes only a String for largeTitle. Follow its measured
-                                    // expansion and fade the icon with the title in the first third.
-                                    val state = behavior.state
-                                    Box {
-                                        OperationIconImage(titleIcon, PrimaryText, iconSize, Modifier.graphicsLayer {
-                                            alpha = (1f - state.collapsedFraction * 3f).coerceIn(0f, 1f)
-                                            val lineHeight = (-state.heightOffsetLimit).coerceIn(0f, size.height * 3f)
-                                            translationY = (TopAppBarDefaults.CollapsedHeight.toPx() + lineHeight) / 2 + state.heightOffset
-                                        })
-                                        OperationIconImage(titleIcon, PrimaryText, 22.dp, Modifier.align(Alignment.CenterStart).graphicsLayer {
-                                            alpha = (state.collapsedFraction * 3f - 1f).coerceIn(0f, 1f)
-                                        })
-                                    }
-                                } else if (onBack != null)
+                                if (onBack != null)
                                     IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                                         Icon(
                                             Icons.AutoMirrored.Filled.ArrowBack,
@@ -109,6 +106,8 @@ internal fun PlayerScaffold(
                                     }
                             },
                         )
+                        if (title.isNotEmpty())
+                            PageTitle(title, titleIcon, expandable, hasBack = onBack != null) { behavior.state.collapsedFraction }
                     }
                 }
         },
@@ -136,7 +135,7 @@ internal fun PlayerScaffold(
                             Modifier.navigationBarsPadding()
                         else Modifier
                     )
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = ControlEdge)
                     .padding(bottom = LocalBarSpace.current + 20.dp),
                 content = content,
             )
@@ -159,9 +158,11 @@ internal fun PlayerScaffold(
                         }
                     }
                 },
-                modifier = surface,
+                modifier = if (showBar) surface else surface.statusBarsPadding(),
                 contentPadding = padding,
-                topAppBarScrollBehavior = behavior,
+                // Without a bar there is nothing to collapse: the behaviour would take every
+                // upward scroll for a bar that never ends, and the page would not move.
+                topAppBarScrollBehavior = if (showBar) behavior else null,
                 refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新…", "刷新完成"),
             ) {
                 page(Modifier.fillMaxSize())
@@ -175,13 +176,69 @@ internal fun PlayerScaffold(
     }
 }
 
+/** Under a page's large title, to the bar's lower edge. */
+private val LargeTitleBottom = 6.dp
+
+/** Beside a collapsed title: the back arrow's room, kept on both sides so the title stays in the middle. */
+private val CollapsedTitleSide = 56.dp
+
+/**
+ * A page's title, drawn over Miuix's bar. The icon of the page's operation stands before its name
+ * in both states (it is part of the title, not a button of the bar): expanded, its drawing starts
+ * on the title line, 20 from the edge; collapsed, icon and name are centred together.
+ * A name too long for its line is drawn smaller, not cut.
+ */
+@Composable
+private fun BoxScope.PageTitle(title: String, icon: OperationIcon?, expandable: Boolean, hasBack: Boolean, collapsed: () -> Float) {
+    if (expandable)
+        TitleLine(
+            title, icon, QueueTextSize.PageTitle, FontWeight.Normal,
+            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .padding(start = PageTitleEdge, end = PageTitleEdge, bottom = LargeTitleBottom)
+                .graphicsLayer { alpha = (1f - collapsed() * 3f).coerceIn(0f, 1f) },
+            Alignment.CenterStart,
+        )
+    TitleLine(
+        title, icon, QueueTextSize.DialogTitle, FontWeight.Medium,
+        Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth().height(TopAppBarDefaults.CollapsedHeight)
+            .padding(horizontal = if (hasBack) CollapsedTitleSide else PageTitleEdge)
+            // The characters are drawn a little under the middle of their line: raised so that
+            // what is seen shares the back arrow's centre line.
+            .offset(y = (-1.5).dp)
+            .graphicsLayer { alpha = if (expandable) (collapsed() * 3f - 1f).coerceIn(0f, 1f) else 1f },
+        Alignment.Center,
+    )
+}
+
+@Composable
+private fun TitleLine(title: String, icon: OperationIcon?, size: TextUnit, weight: FontWeight, modifier: Modifier, alignment: Alignment) {
+    // Seen only: a screen reader hears the bar's own title.
+    BoxWithConstraints(modifier.clearAndSetSemantics {}, contentAlignment = alignment) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val needed = remember(title, icon, size, weight, density) {
+            with(density) {
+                measurer.measure(title, TextStyle(fontSize = size, fontWeight = weight), maxLines = 1).size.width.toDp() +
+                    if (icon != null) size.toDp() + TitleIconGap else 0.dp
+            }
+        }
+        val fitted = size * (maxWidth / needed).coerceIn(0.5f, 1f)
+        if (icon != null)
+            OperationDialogTitle(title, icon, fontSize = fitted, lineHeight = fitted * 1.25f, gap = TitleIconGap, fontWeight = weight, singleLine = true)
+        else
+            com.abcccc.maimaiqueue.Text(
+                title, color = PrimaryText, fontSize = fitted, fontWeight = weight, lineHeight = fitted * 1.25f,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+    }
+}
+
 @Composable
 internal fun FullPage(
     title: String,
     subtitle: String? = null,
     onBack: (() -> Unit)?,
     icon: OperationIcon? = null,
-    stepLabel: String? = null,
     titleCentred: Boolean = false,
     bottom: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -189,28 +246,21 @@ internal fun FullPage(
     PlayerScaffold(
         title,
         onBack,
-        actions = {
-            if (icon != null)
-                Icon(
-                    icon.imageVector,
-                    null,
-                    tint = SystemBlue,
-                    modifier = Modifier.padding(end = 12.dp),
-                )
-        },
+        titleIcon = icon,
         footer = bottom,
     ) {
-        if (stepLabel != null) Text(stepLabel, color = TertiaryText, fontSize = 13.sp)
+        // Text outside a card stands on the title's line, 20 from the edge, in the app's own Text
+        // (the interpunct's spacing). The sentence under a page's title is a sheet's: 14, grey.
         if (subtitle != null)
-            Text(
+            com.abcccc.maimaiqueue.Text(
                 subtitle,
-                Modifier.fillMaxWidth().padding(vertical = 6.dp),
                 color = SecondaryText,
-                fontSize = 15.sp,
+                style = playerTextStyles.body1,
                 textAlign = if (titleCentred) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = TitleInset).padding(top = 2.dp, bottom = 6.dp),
             )
         if (bottom != null && title.isNotEmpty() && LocalTesting.current)
-            NoticeBox(null, LocalTestLine.current, NoticeTone.WARNING)
+            SheetNotice(LocalTestLine.current)
         content()
     }
 }
@@ -221,15 +271,20 @@ internal fun PlayerTabContent(
     view: QueueView,
     onJoin: () -> Unit,
     onQueueRefresh: (suspend () -> Unit)? = null,
+    onLogsRefresh: (suspend () -> Unit)? = null,
+    onLogsAtTop: (Boolean) -> Unit = {},
     content: @Composable (AppTab) -> Unit,
 ) {
+    val slide = Effect.SLIDE in LocalAppearance.current
     AnimatedContent(
         tab,
         transitionSpec = {
             // The root-page transition of maimaid: the whole page slides across, 360 ms,
             // FastOutSlowInEasing, with no fade (maimaid MaimaidApp's root AnimatedContent).
             val animationSpec = tween<IntOffset>(durationMillis = 360, easing = FastOutSlowInEasing)
-            if (targetState.ordinal > initialState.ordinal) {
+            if (!slide) {
+                fadeIn(tween(140)) togetherWith fadeOut(tween(110))
+            } else if (targetState.ordinal > initialState.ordinal) {
                 slideInHorizontally(animationSpec) { it } togetherWith
                     slideOutHorizontally(animationSpec) { -it }
             } else {
@@ -240,28 +295,28 @@ internal fun PlayerTabContent(
         label = "Player tabs",
     ) { page ->
         if (page == AppTab.SCAN) {
-            // 扫码 is a root tab like the others, as maimaid's Scanner: no top bar of its own.
+            // 扫码 is a full page with its own 返回.
             content(page)
         } else {
-            PlayerScaffold(
-                page.label,
-                onRefresh = if (page == AppTab.QUEUE) onQueueRefresh else null,
-                titleIcon = if (page == AppTab.LOGS) OperationIcon.LOG else null,
-                actions = {
-                    if (page == AppTab.QUEUE) {
-                        val queue = view.state
-                        HeaderButton(
-                            "加入排队",
-                            enabled = queue != null && queue.terminalOnline && queue.registrationOpen,
-                            icon = OperationIcon.JOIN_QUEUE.imageVector,
-                            secondary = view.resolution.location != null,
-                            onClick = onJoin,
-                        )
-                    }
+            // 排队状态 has no large title: the venue's card is first, with 加入排队 in it (maintainer
+            // 2026-12-27: “去掉排队状态页的大标题，以机厅卡片为首，同一行显示加入排队按钮”).
+            // Signed in or out, 玩家资料 is another page: it starts at its top, with its large title.
+            androidx.compose.runtime.key(if (page == AppTab.PROFILE) view.signedIn else null) { PlayerScaffold(
+                if (page == AppTab.QUEUE) "" else page.label,
+                onRefresh = when (page) {
+                    AppTab.QUEUE -> onQueueRefresh
+                    AppTab.LOGS -> onLogsRefresh
+                    else -> null
                 },
+                titleIcon = when (page) {
+                    AppTab.LOGS -> OperationIcon.LOG
+                    AppTab.PROFILE -> OperationIcon.PLAYER_PROFILE
+                    else -> null
+                },
+                onAtTop = onLogsAtTop.takeIf { page == AppTab.LOGS },
             ) {
                 content(page)
-            }
+            } }
         }
     }
 }

@@ -156,9 +156,7 @@ function remove() {
     <PageNote text="这台机台已不在当前配置中。" centred class="s-gone" />
   </FullPage>
   <FullPage v-else :title="adding ? '添加机台' : name"
-    :subtitle="overview.registrationOpen
-      ? '修改后点按“保存”，由现场终端执行。关闭登记排队后才能修改游玩容量和计划游玩时间。'
-      : '修改后点按“保存”，由现场终端执行。'">
+    :subtitle="overview.registrationOpen ? '关闭登记排队后才能修改游玩容量和计划游玩时间。' : null">
     <SettingsLockNotice :access="access" :capability="access.capabilities.machineConfigurationEdit" />
     <SectionLabel text="机台备注" />
     <InputField :model-value="configuration.remark" :placeholder="name" label="机台备注" :enabled="editable"
@@ -175,9 +173,7 @@ function remove() {
         <Icon v-if="capacity === configuration.capacity" name="check" :size="16" />{{ capacity }} 人
       </button>
     </div>
-    <FieldHelp :text="configuration.capacity === 1
-      ? '这台机台仅能容纳一人游玩，登记会统一使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。'
-      : '该机台支持单人游玩和两人共同游玩。'" />
+    <FieldHelp v-if="configuration.capacity === 1" text="这台机台仅能容纳一人游玩，登记会统一使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。" />
     <!-- A pair needs the same capacity on both machines; saving a different one ends the pair. -->
     <FieldHelp v-if="partner" error
       :text="`保存后将取消${name}与${machineLetterName(partner)}这一对机台：两台机台的游玩容量不同，不能设为一对机台。`" />
@@ -260,7 +256,6 @@ function remove() {
     </AppSheet>
     <AppSheet v-else-if="sheet === 'version'" @close="closeSheet">
       <SheetTitle title="游戏版本" />
-      <SectionLabel text="游戏版本" />
       <InputField :model-value="configuration.gameVersion" placeholder="未填写" label="游戏版本"
         @update:model-value="setVersion" @input="showKept($event, configuration.gameVersion)"
         @compositionend="showKept($event, configuration.gameVersion)" />

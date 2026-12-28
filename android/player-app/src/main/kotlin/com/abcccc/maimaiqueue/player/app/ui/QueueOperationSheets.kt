@@ -2,38 +2,14 @@ package com.abcccc.maimaiqueue.player.app.ui
 
 import com.abcccc.maimaiqueue.phone.*
 
-import androidx.compose.foundation.layout.PaddingValues
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.width
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import com.abcccc.maimaiqueue.DisabledBackground
-import com.abcccc.maimaiqueue.OperationIconImage
-import com.abcccc.maimaiqueue.TertiaryText
-import com.abcccc.maimaiqueue.Text
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.abcccc.maimaiqueue.AbsenceStatusColor
 import com.abcccc.maimaiqueue.Destructive
 import com.abcccc.maimaiqueue.DialogChoice
-import com.abcccc.maimaiqueue.DialogChoiceList
-import com.abcccc.maimaiqueue.DialogHeading
-import com.abcccc.maimaiqueue.DialogNote
-import com.abcccc.maimaiqueue.DialogResultList
 import com.abcccc.maimaiqueue.OnlineRegistrationStatusColor
 import com.abcccc.maimaiqueue.OperationIcon
 import com.abcccc.maimaiqueue.PrimaryText
@@ -41,9 +17,7 @@ import com.abcccc.maimaiqueue.ResultOutcome
 import com.abcccc.maimaiqueue.ResultPositionCard
 import com.abcccc.maimaiqueue.ResultRow
 import androidx.compose.runtime.remember
-import com.abcccc.maimaiqueue.SoftBlue
 import com.abcccc.maimaiqueue.SystemBlue
-import com.abcccc.maimaiqueue.player.CommandDelivery
 import com.abcccc.maimaiqueue.player.PlayerApi
 import com.abcccc.maimaiqueue.player.PlayerQueueActionSender
 import com.abcccc.maimaiqueue.player.PlayerQueueActions
@@ -53,6 +27,7 @@ import com.abcccc.maimaiqueue.player.QueueCommandOutcome
 import com.abcccc.maimaiqueue.player.QueueMachine
 import com.abcccc.maimaiqueue.player.QueueRegistration
 import com.abcccc.maimaiqueue.player.QueueSnapshot
+import com.abcccc.maimaiqueue.player.RegistrationExtras
 import com.abcccc.maimaiqueue.player.app.data.VenueRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +54,8 @@ sealed interface OperationStep {
     data object Withdraw : OperationStep
     /** 补入至游玩位置？ (1.4.1, the management app's confirmation). */
     data object MoveIntoPlaying : OperationStep
+    /** 进入游玩位置 of a machine nobody plays at (2026-12-27): names no registration. */
+    data object EnterPlaying : OperationStep
 }
 
 /**
@@ -88,21 +65,77 @@ sealed interface OperationStep {
  */
 data class OperationFlow(
     val steps: List<OperationStep>,
-    /** Opened from 我的排队 (P1) rather than from a position's sheet. */
-    val fromOwn: Boolean,
+    /** Opened directly from the machine heading, with no detail sheet underneath. */
+    val fromMachineHeading: Boolean,
     val machineId: String,
     val isPlaying: Boolean,
     /** The registrations the operation was opened for. */
     val chosen: List<QueueRegistration>,
     /** Whom 未到场 reports: [chosen], and the fixed partner of a single one (noShowRegistrationsOf). */
     val reported: List<QueueRegistration>,
-    val playingIds: List<String?>,
-    val nextIds: List<String?>
+    val initial: OperationContext
 ) {
     val step: OperationStep get() = steps.last()
     /** What the shown step acts on. */
     val registrations: List<QueueRegistration> get() = if (step == OperationStep.NoShow) reported else chosen
     val registrationIds: List<String?> get() = registrations.map { it.registrationId }
+}
+
+/**
+ * Compare the affected positions, not the revision of the whole venue. A new registration at
+ * the tail, a new wait estimate or an update from another machine must not interrupt a choice.
+ * A different neighbour, even with the same target id and next group, can change the result.
+ */
+data class OperationContext(
+    val queueId: String?,
+    val machineStableId: String?,
+    val operational: Boolean,
+    val playingStartedAt: Long?,
+    val playing: List<Member>,
+    val next: List<String?>,
+    val waiting: Map<Int, List<Member>>,
+    val allowDefer: Boolean
+) {
+    data class Member(
+        val id: String?,
+        val name: String,
+        val fixedPair: Boolean,
+        val pairId: String?,
+        val noShowCount: Int,
+        val pending: Boolean,
+        val checkedIn: Boolean,
+        val deferred: Boolean,
+        val skipsOneTurn: Boolean,
+        val away: Boolean,
+        val extras: RegistrationExtras
+    )
+}
+
+internal fun operationContext(
+    machine: QueueMachine,
+    targets: List<QueueRegistration>,
+    next: List<QueueRegistration>,
+    view: QueueView
+): OperationContext {
+    fun member(r: QueueRegistration) = OperationContext.Member(
+        r.registrationId, r.displayId, r.fixedPair, r.fixedPairId, r.noShowCount,
+        r.onlineRegistrationPendingCheckIn, r.onlineRegistrationCheckedIn,
+        r.deferredOnce, r.skipsOneTurn, r.temporarilyAway,
+        view.data.registrationExtras[r.registrationId] ?: RegistrationExtras()
+    )
+    val relevant = (targets + next).mapNotNull { it.registrationId }.toSet()
+    val waiting = buildMap {
+        PlayerQueueActions.ownWaitingPositions(machine).forEachIndexed { index, position ->
+            if (position.registrations.any { it.registrationId in relevant }) {
+                put(index, position.registrations.map(::member))
+            }
+        }
+    }
+    return OperationContext(
+        view.snapshot?.fields?.queueId, machine.stableId, machine.operational, machine.playingStartedAt,
+        machine.playing.map(::member), next.map { it.registrationId }, waiting,
+        view.data.accountQueue?.queue?.rules?.allowDeferOneRound ?: true
+    )
 }
 
 /** What the open confirmation shows, from the queue as the app holds it now. */
@@ -120,8 +153,8 @@ class OperationFlowView(
 /** The sheet of these operations over 排队状态, in place of the position's sheet. */
 sealed interface OperationSheet {
     data class Confirm(val flow: OperationFlow) : OperationSheet
-    data class Waiting(val title: String) : OperationSheet
-    data class Failed(val title: String, val heading: String, val text: String) : OperationSheet
+    data class Waiting(val title: String, val icon: OperationIcon?) : OperationSheet
+    data class Failed(val title: String, val heading: String, val text: String, val icon: OperationIcon?) : OperationSheet
     /**
      * 在现场扫码后可以操作 with 扫码 and 关闭 (1.4.1): a grey operation tapped while the player has
      * not confirmed being on site.
@@ -153,20 +186,21 @@ class QueueOperations(
         machine: QueueMachine,
         registrations: List<QueueRegistration>,
         isPlaying: Boolean,
-        fromOwn: Boolean,
+        fromMachineHeading: Boolean,
         view: QueueView
     ) {
-        if (registrations.isEmpty() || running) return
+        if ((registrations.isEmpty() && step != OperationStep.EnterPlaying) || running) return
+        val reported = registrations.singleOrNull()?.let { PlayerQueueActions.noShowRegistrationsOf(machine, it) } ?: registrations
+        val next = PlayerQueueActions.nextWaitingGroup(machine, view.data.registrationExtras)
         sheet = OperationSheet.Confirm(
             OperationFlow(
                 steps = listOf(step),
-                fromOwn = fromOwn,
+                fromMachineHeading = fromMachineHeading,
                 machineId = machine.id,
                 isPlaying = isPlaying,
                 chosen = registrations,
-                reported = registrations.singleOrNull()?.let { PlayerQueueActions.noShowRegistrationsOf(machine, it) } ?: registrations,
-                playingIds = machine.playing.map { it.registrationId },
-                nextIds = PlayerQueueActions.nextWaitingGroup(machine, view.data.registrationExtras).map { it.registrationId }
+                reported = reported,
+                initial = operationContext(machine, reported, next, view)
             )
         )
     }
@@ -176,7 +210,7 @@ class QueueOperations(
         sheet = OperationSheet.Confirm(current.copy(steps = current.steps + step))
     }
 
-    /** 取消 and 返回: one step back; from the first, back to the position's sheet (or 我的排队). */
+    /** 取消 and 返回: one step back; from the first, back to the underlying sheet or queue. */
     fun back() {
         val current = flow ?: run {
             sheet = null
@@ -196,8 +230,11 @@ class QueueOperations(
 
     fun viewOf(flow: OperationFlow, view: QueueView): OperationFlowView? {
         val machine = view.machines.firstOrNull { it.id == flow.machineId } ?: return null
-        val all = machine.playing + machine.waitingPositions.flatMap { it.registrations }
-        val current = flow.registrations.mapNotNull { seen -> all.firstOrNull { it.registrationId == seen.registrationId } }
+        val all = machine.playing + PlayerQueueActions.ownWaitingPositions(machine).flatMap { it.registrations }
+        val current = flow.registrations.mapNotNull { seen ->
+            val id = seen.registrationId ?: return@mapNotNull null
+            all.singleOrNull { it.registrationId == id }
+        }
         val next = PlayerQueueActions.nextWaitingGroup(machine, view.data.registrationExtras)
         val nextIds = next.map { it.registrationId }.toSet()
         val nextIndex = machine.waitingPositions.indexOfFirst { position ->
@@ -209,9 +246,7 @@ class QueueOperations(
             registrations = if (whole) current else flow.registrations,
             next = next,
             nextName = if (nextIndex >= 0) "位置 ${machine.id}${nextIndex + 1}" else "",
-            unchanged = whole &&
-                machine.playing.map { it.registrationId } == flow.playingIds &&
-                next.map { it.registrationId } == flow.nextIds
+            unchanged = whole && flow.initial == operationContext(machine, flow.reported, next, view)
         )
     }
 
@@ -224,7 +259,7 @@ class QueueOperations(
         if (running) return
         val api = apiOf() ?: return
         val current = viewOf(pinned, view)
-        if (!pinned.fromOwn) closeDetail()
+        if (!pinned.fromMachineHeading) closeDetail()
         val access = view.playerQueueAccess
         val gate = PlayerQueueActions.accessGate(access, view.operationsTerminalOnline)
         val fields = view.snapshot?.fields
@@ -242,13 +277,15 @@ class QueueOperations(
             queueRevision = revision,
             machineConfigurationRevision = fields.machineConfigurationRevision,
             registrationIds = pinned.registrationIds.filterNotNull(),
-            noShowResolution = resolution
+            noShowResolution = resolution,
+            keepsPlayingPositionEmpty = pinned.isPlaying && PlayerQueueActions.canStartRounds(access)
         )
-        val title = PlayerQueueCopy.successTitle(action, startsNext = pinned.nextIds.isNotEmpty())
+        val title = PlayerQueueCopy.successTitle(action, startsNext = current.next.isNotEmpty())
         val waitingTitle = operationLabel(action, pinned.registrations.size > 1)
         running = true
         confirming = false
-        sheet = OperationSheet.Waiting(waitingTitle)
+        val icon = operationIcon(action)
+        sheet = OperationSheet.Waiting(waitingTitle, icon)
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 PlayerQueueActionSender(api).send(body, title) { now -> scope.launch { confirming = now } }
@@ -266,7 +303,7 @@ class QueueOperations(
                     showBanner(ResultBanner(BannerKind.RUNNING, outcome.title, outcome.detail))
                 }
                 else -> if (waiting) {
-                    sheet = OperationSheet.Failed(waitingTitle, outcome.title, outcome.detail)
+                    sheet = OperationSheet.Failed(waitingTitle, outcome.title, outcome.detail, icon)
                 } else {
                     showBanner(ResultBanner(BannerKind.FAILURE, outcome.title, outcome.detail))
                 }
@@ -280,6 +317,19 @@ class QueueOperations(
     companion object {
         const val NOT_DONE = PlayerQueueActionSender.NOT_DONE_TITLE
 
+        /** The operation's icon, before its title also while it runs and when it failed. */
+        fun operationIcon(action: String): OperationIcon? = when (action) {
+            PlayerQueueActions.FINISH_ROUND, PlayerQueueActions.END_ROUND_ONLY,
+            PlayerQueueActions.REMOVE_CURRENT_ROUND_AND_START_NEXT -> OperationIcon.END_ROUND
+            PlayerQueueActions.REMOVE_REGISTRATIONS -> OperationIcon.REMOVE_REGISTRATION
+            PlayerQueueActions.MARK_NO_SHOW -> OperationIcon.NO_SHOW
+            PlayerQueueActions.ADVANCE_TO_WAITING_POSITION -> OperationIcon.ADVANCE_TO_POSITION
+            PlayerQueueActions.RETURN_PLAYING_TO_WAITING_FRONT -> OperationIcon.RETURN_TO_WAITING
+            PlayerQueueActions.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND -> OperationIcon.MOVE_INTO_PLAYING
+            PlayerQueueActions.ENTER_PLAYING_POSITION -> OperationIcon.ENTER_PLAYING
+            else -> null
+        }
+
         /** The operation's name, as its button names it, for the waiting sheet. */
         fun operationLabel(action: String, group: Boolean): String = when (action) {
             PlayerQueueActions.FINISH_ROUND -> "结束本轮"
@@ -290,47 +340,16 @@ class QueueOperations(
             PlayerQueueActions.ADVANCE_TO_WAITING_POSITION -> "推进至指定等待位置"
             PlayerQueueActions.RETURN_PLAYING_TO_WAITING_FRONT -> "撤回至等待顺序"
             PlayerQueueActions.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND -> "补入至游玩位置"
+            PlayerQueueActions.ENTER_PLAYING_POSITION -> "进入游玩位置"
             else -> "使用移动设备操作队列"
         }
     }
 }
 
-/**
- * What the scan of 在现场扫码后可以操作 came to (1.4.1), where the gate was on the sheet it went
- * back to, as the website shows it: 已在现场确认 in blue, or why not in the gate's grey.
- */
+/** 结束本轮 or 进入游玩位置 on a machine's heading: the soft button of a card; grey, it still says why when pressed. */
 @Composable
-fun OnSiteConfirmNotice(result: ResultBanner) {
-    if (result.kind != BannerKind.SUCCESS) {
-        OperationGate(null, result.detail, null)
-        return
-    }
-    // Blue words on the sheet itself, not a tinted card.
-    Column(Modifier.padding(top = 12.dp).fillMaxWidth()) {
-        Text(result.title, color = SystemBlue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp)
-        Text(result.detail, color = com.abcccc.maimaiqueue.SecondaryText, fontSize = 12.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 1.dp))
-    }
-}
-
-/**
- * 结束本轮 in place of a machine's 新登记预计等待 (1.4.1, as the management app's QueueRoundButton):
- * soft blue, grey when it cannot be used; a grey one stays tappable so that it can say why.
- */
-@Composable
-fun MachineRoundButtonView(enabled: Boolean, onClick: () -> Unit) {
-    val color = if (enabled) SystemBlue else TertiaryText
-    // Keep unavailable actions tappable so the user can see the reason.
-    Button(
-        onClick = onClick,
-        modifier = Modifier.padding(start = 8.dp),
-        minHeight = 38.dp,
-        insideMargin = PaddingValues(horizontal = 13.dp),
-        colors = ButtonDefaults.buttonColors(color = if (enabled) SoftBlue else DisabledBackground),
-    ) {
-        OperationIconImage(OperationIcon.END_ROUND, color, 16.dp)
-        Spacer(Modifier.width(6.dp))
-        Text("结束本轮", color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
+fun MachineRoundButtonView(round: MachineRound, modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier) {
+    SoftButton(round.title, round.icon, if (round.enabled) SystemBlue else com.abcccc.maimaiqueue.DisabledText, modifier, onClick = round.onClick)
 }
 
 /**
@@ -338,39 +357,50 @@ fun MachineRoundButtonView(enabled: Boolean, onClick: () -> Unit) {
  * 在现场扫码后可以操作 (1.4.1), the scan for the on-site confirmation alone.
  */
 @Composable
-fun QueueOperationSheets(operations: QueueOperations, view: QueueView, closeDetail: () -> Unit, onScan: () -> Unit = {}) {
+fun QueueOperationSheets(
+    operations: QueueOperations,
+    view: QueueView,
+    closeDetail: () -> Unit,
+    onScan: () -> Unit = {},
+    /** A sheet stands under this one, which 返回 and a swipe lead back to. */
+    overSheet: Boolean = false,
+) {
     val sheet = operations.sheet ?: return
     val waiting = sheet is OperationSheet.Waiting
-    AppSheet(onDismiss = { if (sheet is OperationSheet.Confirm) operations.back() else operations.close() }, dismissible = !waiting) {
+    AppSheet(
+        onDismiss = { operations.close(); closeDetail() },
+        dismissible = !waiting,
+        pageKey = if (sheet is OperationSheet.Confirm) sheet.flow.steps.size else sheet::class,
+        onBack = when (sheet) {
+            is OperationSheet.Confirm -> if (sheet.flow.steps.size > 1 || !sheet.flow.fromMachineHeading) operations::back else null
+            OperationSheet.ScanGate -> if (overSheet) operations::back else null
+            else -> null
+        },
+        // The first step's own parent is the detail sheet, which is another sheet.
+        backKey = (sheet as? OperationSheet.Confirm)?.flow?.steps?.size?.takeIf { it > 1 }?.let { it - 1 },
+    ) {
         when (sheet) {
             OperationSheet.ScanGate -> {
                 SheetTitle(PlayerQueueCopy.ON_SITE_CONFIRMATION_TITLE)
                 SheetText(PlayerQueueCopy.ON_SITE_CONFIRMATION_TEXT)
-                SheetPrimary("扫码", onClick = onScan)
+                SheetPrimary("扫码", onClick = onScan, icon = OperationIcon.SCAN)
             }
             is OperationSheet.Waiting -> {
-                SheetTitle(sheet.title)
+                SheetTitle(sheet.title, sheet.icon)
                 SheetTopLine()
-                Box(Modifier.fillMaxWidth().padding(top = 22.dp), contentAlignment = Alignment.Center) {
-                    InfiniteProgressIndicator(color = SystemBlue, strokeWidth = 3.dp, size = 34.dp)
-                }
-                PageNote(
-                    if (operations.confirming) CommandDelivery.CONFIRMING_OPERATION_NOTICE else PlayerQueueCopy.SUBMITTED_NOTICE,
-                    centred = true
-                )
-                Spacer(Modifier.height(14.dp))
-                BarButton("在后台等待", onClick = operations::close, secondary = true)
+                WaitingContent(onBackground = operations::close, confirming = operations.confirming)
             }
             is OperationSheet.Failed -> {
-                SheetTitle(sheet.title)
+                SheetTitle(sheet.title, sheet.icon)
                 SheetNotice(sheet.text, danger = true, title = sheet.heading)
             }
             is OperationSheet.Confirm -> {
                 val flowView = operations.viewOf(sheet.flow, view)
-                if (flowView == null) {
-                    // The machine has gone from the queue since the confirmation opened.
-                    SheetDismissAction { operations.close() }
-                    SheetText(PlayerQueueCopy.QUEUE_CHANGED_TEXT)
+                if (flowView == null || !flowView.unchanged) {
+                    // What the page was about to change is no longer so: said at once, in the words of
+                    // the management app, and not only after everything was chosen and confirmed.
+                    SheetTitle("队列已更新")
+                    SheetText("队列位置、组内登记或登记状态已发生变化，请重新选择后再操作。")
                 } else {
                     ConfirmContent(operations, view, sheet.flow, flowView, closeDetail)
                 }
@@ -396,12 +426,15 @@ private fun ConfirmContent(operations: QueueOperations, view: QueueView, flow: O
         }
         OperationStep.Withdraw -> {
             val pairedName = machine.pairedMachineId?.let { id -> view.machines.firstOrNull { it.id == id }?.name }
-            WithdrawContent(machine, registrations, pairedName, PlayerQueueCopy.affectedOperatorNote(name), operations::back) {
+            WithdrawContent(machine, registrations, pairedName, PlayerQueueActions.canStartRounds(view.playerQueueAccess), PlayerQueueCopy.affectedOperatorNote(name), operations::back) {
                 send(PlayerQueueActions.RETURN_PLAYING_TO_WAITING_FRONT)
             }
         }
         OperationStep.MoveIntoPlaying -> MoveIntoPlayingContent(machine, registrations, PlayerQueueCopy.affectedOperatorNote(name), operations::back) {
             send(PlayerQueueActions.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND)
+        }
+        OperationStep.EnterPlaying -> EnterPlayingContent(flowView, PlayerQueueCopy.operatorNote(name), operations::back) {
+            send(PlayerQueueActions.ENTER_PLAYING_POSITION)
         }
     }
 }
@@ -410,14 +443,15 @@ private fun ConfirmContent(operations: QueueOperations, view: QueueView, flow: O
 // website “保持终端一致的”): what is asked, the choice where there is one, 确认后的变化 as a list, the
 // line naming who acts, and 取消 beside 确认.
 
-/** A phone cannot start a round (no 进入游玩位置 among these operations), so the terminal does. */
-private fun emptiedRow(label: String) = ResultRow(OperationIcon.ENTER_PLAYING, place = "$label 会空出，需要在现场终端开始下一轮。")
+/** The position stays empty: the next round is started by hand, on the terminal alone where it does not take 进入游玩位置 from a phone. */
+private fun emptiedRow(label: String, byPhone: Boolean) =
+    ResultRow(OperationIcon.ENTER_PLAYING, place = "$label 会空出，需要" + if (byPhone) "手动开始下一轮。" else "在现场终端开始下一轮。")
 
 /** Who enters next, with the card of its position as the terminal draws it, or that the position stays empty. */
-private fun enterRow(flowView: OperationFlowView): ResultRow {
+private fun enterRow(flowView: OperationFlowView, byPhone: Boolean): ResultRow {
     val label = PlayerQueueCopy.playingPositionName(flowView.machine)
     val next = flowView.next
-    if (next.isEmpty()) return emptiedRow(label)
+    if (next.isEmpty()) return emptiedRow(label, byPhone)
     val names = next.map { it.displayId }
     if (flowView.nextName.isEmpty()) {
         return ResultRow(OperationIcon.ENTER_PLAYING, SystemBlue, names.joinToString("、"), listOf(ResultOutcome("进入$label", SystemBlue)))
@@ -462,6 +496,21 @@ private fun passedRows(flowView: OperationFlowView): List<ResultRow> {
     }
 }
 
+/** 进入游玩位置 (the terminal's EnterPlayingConfirmation): who enters, and what becomes of those it goes past. */
+@Composable
+private fun EnterPlayingContent(flowView: OperationFlowView, operatorLine: String, onCancel: () -> Unit, onConfirm: () -> Unit) {
+    SheetTitle("进入游玩位置", OperationIcon.ENTER_PLAYING)
+    SheetTopLine()
+    if (flowView.machine.playing.isNotEmpty() || flowView.next.isEmpty()) {
+        SheetText(PlayerQueueCopy.QUEUE_CHANGED_TEXT)
+        return
+    }
+    FormTitle("确认后的变化", first = true)
+    ResultRows(listOf(enterRow(flowView, byPhone = true)) + passedRows(flowView))
+    PageNote(operatorLine)
+    SheetActions(confirmText = "确认", onConfirm = onConfirm, onCancel = onCancel)
+}
+
 /** 结束本轮 (the terminal's RoundEndConfirmation): the three ways as one choice, then what will happen. */
 @Composable
 private fun EndRoundContent(
@@ -474,6 +523,7 @@ private fun EndRoundContent(
 ) {
     val machine = flowView.machine
     val label = PlayerQueueCopy.playingPositionName(machine)
+    val byPhone = PlayerQueueActions.canStartRounds(view.playerQueueAccess)
     val closingGrace = operationsClosingGrace(view)
     // Not over the player's own registration: 退出排队 removes it (PlayerQueueActions.positionActions).
     val removeCurrent = operationActions(view, machine, machine.playing, isPlaying = true, busy = operations.running)
@@ -490,16 +540,19 @@ private fun EndRoundContent(
     val played = if (minutes == null || minutes <= 0L) "$label 本轮刚刚开始。" else "$label 本轮已游玩 $minutes 分钟。"
     SheetTitle("结束本轮", OperationIcon.END_ROUND)
     SheetText(if (closingGrace) played else played + "请选择结束方式。")
+    // What to mind is said in coloured words under the title's sentence, not in a tinted box.
+    if (closingGrace) SheetNotice("闭店收尾期间，只能移除本轮玩家的登记并开始下一轮。")
     SheetTopLine()
-    if (closingGrace) com.abcccc.maimaiqueue.DialogWarning("闭店收尾期间，只能移除本轮玩家的登记并开始下一轮。")
     if (closingGrace && !removeCurrent) {
         // The only way to end the round here; 结束本轮 is grey for it, unless closing grace began meanwhile.
-        DialogNote(PlayerQueueCopy.OWN_REMOVAL_TEXT, top = 10.dp)
+        SheetText(PlayerQueueCopy.OWN_REMOVAL_TEXT)
         return
     }
     if (!closingGrace) {
-        Spacer(Modifier.height(12.dp))
-        DialogChoiceList(
+        // The choices are a group as 确认后的变化 is: headed, as every group of the sheet.
+        FormTitle("结束方式", first = true)
+        UnsavedSheetChanges(chosen != PlayerQueueActions.FINISH_ROUND)
+        ChoiceList(
             listOfNotNull(
                 DialogChoice(PlayerQueueActions.FINISH_ROUND, "结束本轮并开始下一轮"),
                 DialogChoice(PlayerQueueActions.REMOVE_CURRENT_ROUND_AND_START_NEXT, "移除本轮玩家的登记并开始下一轮").takeIf { removeCurrent },
@@ -509,11 +562,11 @@ private fun EndRoundContent(
             onSelect = { chosen = it.key }
         )
     }
-    DialogHeading("确认后的变化")
+    FormTitle("确认后的变化", first = closingGrace)
     val players = machine.playing.joinToString("、") { it.displayId }
     val keepsPlayers = selected == PlayerQueueActions.FINISH_ROUND && flowView.next.isEmpty()
     val only = selected == PlayerQueueActions.END_ROUND_ONLY
-    DialogResultList(
+    ResultRows(
         buildList {
             when {
                 removing -> add(ResultRow(OperationIcon.REMOVE_REGISTRATION, Destructive, players, listOf(ResultOutcome("从队列中移除", Destructive))))
@@ -522,22 +575,23 @@ private fun EndRoundContent(
             }
             when {
                 keepsPlayers -> Unit
-                only -> add(emptiedRow(label))
+                only -> add(emptiedRow(label, byPhone))
                 else -> {
-                    add(enterRow(flowView))
+                    add(enterRow(flowView, byPhone))
                     addAll(passedRows(flowView))
                 }
             }
         }
     )
-    if (removing) DialogNote("玩家如需继续游玩，须重新加入排队。")
-    OperatorNote(if (removing) PlayerQueueCopy.removalOperatorNote(operatorName, machine.playing.size > 1) else operatorLine)
+    if (removing) FormHelp("玩家如需继续游玩，须重新加入排队。")
+    PageNote(if (removing) PlayerQueueCopy.removalOperatorNote(operatorName, machine.playing.size > 1) else operatorLine)
     SheetActions(
         confirmText = "确认",
         onConfirm = { send(selected) },
         onCancel = operations::back,
         danger = removing,
-        icon = if (removing) OperationIcon.REMOVE_REGISTRATION else OperationIcon.END_ROUND
+        // The title carries 结束本轮's icon; the button shows one only where the chosen way has its own.
+        icon = OperationIcon.REMOVE_REGISTRATION.takeIf { removing }
     )
 }
 
@@ -562,11 +616,11 @@ private fun RemoveContent(
             "确认后将移除“${single.displayId}”的登记。玩家如需继续游玩，须重新加入排队。"
         }
     )
-    SheetTopLine()
     // A fixed pair is reported together, also from the sheet of one of the two.
     val reported = flow.reported
     val group = reported.size > 1
-    com.abcccc.maimaiqueue.DialogWarning(PlayerQueueCopy.removalReminder(group))
+    SheetNotice(PlayerQueueCopy.removalReminder(group))
+    SheetTopLine()
     if (registrations.none { it.onlineRegistrationPendingCheckIn }) {
         val own = reported.any { it.registrationId == view.playerQueueAccess?.registrationId }
         val reason = if (own && machine.operational) {
@@ -574,51 +628,44 @@ private fun RemoveContent(
         } else {
             PlayerQueueActions.noShowReason(machine, reported, view.data.registrationExtras)
         }
-        SheetFullWidth {
-            com.abcccc.maimaiqueue.MenuBand(
-                listOf(
-                    listOf(
-                        com.abcccc.maimaiqueue.MenuBandCell(
-                            PlayerQueueCopy.NO_SHOW_SECTION_TITLE,
-                            reason.ifEmpty { PlayerQueueCopy.removalNoShowExplanation(group) },
-                            com.abcccc.maimaiqueue.BandButton(
-                                if (group) "这组玩家未到场" else "这名玩家未到场",
-                                { operations.go(OperationStep.NoShow) },
-                                OperationIcon.NO_SHOW,
-                                if (reason.isEmpty()) com.abcccc.maimaiqueue.BandButtonKind.DANGER else com.abcccc.maimaiqueue.BandButtonKind.DISABLED,
-                                reason.ifEmpty { null }
-                            )
-                        )
-                    )
+        SituationBand(
+            listOf(
+                com.abcccc.maimaiqueue.MenuBandCell(
+                    PlayerQueueCopy.NO_SHOW_SECTION_TITLE,
+                    reason.ifEmpty { PlayerQueueCopy.removalNoShowExplanation(group) },
+                    com.abcccc.maimaiqueue.BandButton(
+                        if (group) "这组玩家未到场" else "这名玩家未到场",
+                        { operations.go(OperationStep.NoShow) },
+                        OperationIcon.NO_SHOW,
+                        if (reason.isEmpty()) com.abcccc.maimaiqueue.BandButtonKind.DANGER else com.abcccc.maimaiqueue.BandButtonKind.DISABLED,
+                        reason.ifEmpty { null },
+                    ),
                 ),
-                top = 12.dp,
-                foldable = true
-            )
-        }
+            ),
+        )
     }
     val partner = single?.let { fixedPartnerOf(machine, it) }
     if (single != null && partner != null) {
-        DialogHeading("确认后的变化")
-        DialogResultList(
+        FormTitle("确认后的变化")
+        ResultRows(
             listOf(
                 ResultRow(OperationIcon.REMOVE_REGISTRATION, Destructive, single.displayId, listOf(ResultOutcome("从队列中移除", Destructive))),
                 pairDissolvedRow(partner, single.displayId, "留在原位置，$OPEN_TO_JOIN_OUTCOME")
             )
         )
     }
-    OperatorNote(operatorLine)
+    PageNote(operatorLine)
     SheetActions(
         confirmText = "确认",
         onConfirm = onConfirm,
         onCancel = operations::back,
         danger = true,
-        icon = OperationIcon.REMOVE_REGISTRATION
     )
 }
 
 /**
- * 记录这名玩家未到场 / 记录这组玩家未到场 (the terminal's NoShowChoiceDialog, in one column): the top
- * tinted as a no-show, the three ways as one choice with nothing chosen at first, what will happen,
+ * 记录这名玩家未到场 / 记录这组玩家未到场 (the terminal's NoShowChoiceDialog, in one column): the
+ * three ways as one choice with nothing chosen at first, what will happen,
  * and 取消 beside 确认.
  */
 @Composable
@@ -630,7 +677,6 @@ private fun NoShowContent(
     operatorLine: String,
     onConfirm: (String) -> Unit
 ) {
-    ClearSheetHeader()
     val machine = flowView.machine
     val registrations = flowView.registrations
     val group = registrations.size > 1
@@ -640,27 +686,29 @@ private fun NoShowContent(
     val choices = PlayerQueueActions.noShowChoices(machine, registrations, playing, view.data.registrationExtras, allowDefer)
     val remove = PlayerQueueActions.NO_SHOW_REMOVE
     val removalOnly = choices.cards.any { it.reason == PlayerQueueCopy.ONLINE_REGISTRATION_NO_SHOW_CHOICE_UNAVAILABLE }
-    var selected by remember(registrations.map { it.registrationId }) { mutableStateOf(if (removalOnly) remove else null) }
+    var selected by remember(registrations.map { it.registrationId }, choices.cards) {
+        mutableStateOf(if (removalOnly) remove else null)
+    }
     val lead = if (group) {
         val fixedPair = registrations.size == 2 && registrations.all { it.fixedPair }
         val subject = PlayerQueueCopy.quotedNames(registrations)
         (if (fixedPair) "${subject}是固定组合，轮到时都不在现场。" else "${subject}轮到时都不在现场。") + "两份登记会一起处理。" +
             // Its sentence about an online registration already says what remains to be done.
-            if (removalOnly) choices.intro else "请根据这组玩家是否仍会回来，选择处理方式。"
+            if (removalOnly) choices.intro else "请选择处理方式。"
     } else {
         val registration = registrations.single()
         "“${registration.displayId}”轮到时不在现场，这是第 ${registration.noShowCount + 1} 次未到场。" +
-            if (removalOnly) PlayerQueueCopy.ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY else "请根据玩家是否仍会回来，选择处理方式。"
+            if (removalOnly) PlayerQueueCopy.ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY else "请选择处理方式。"
     }
-    SheetFullWidth {
-        PlayerSheetHeading(com.abcccc.maimaiqueue.DialogToneRed) {
-            com.abcccc.maimaiqueue.DialogTitle(if (group) "记录这组玩家未到场" else "记录这名玩家未到场", OperationIcon.NO_SHOW)
-            com.abcccc.maimaiqueue.DialogLead(lead)
-            if (choices.pairedNotice.isNotEmpty()) com.abcccc.maimaiqueue.DialogLead(choices.pairedNotice)
-        }
-    }
-    Spacer(Modifier.height(18.dp))
-    DialogChoiceList(
+    // An ordinary title, as every sheet has: no tinted top. What is serious is said by the red
+    // of 移除登记 and of the confirming button.
+    SheetTitle(if (group) "记录这组玩家未到场" else "记录这名玩家未到场", OperationIcon.NO_SHOW)
+    SheetText(lead)
+    if (choices.pairedNotice.isNotEmpty()) SheetText(choices.pairedNotice, follows = true)
+    SheetTopLine()
+    FormTitle("处理方式", first = true)
+    UnsavedSheetChanges(selected != null && !removalOnly)
+    ChoiceList(
         choices.cards.map { card ->
             DialogChoice(
                 card.resolution,
@@ -676,7 +724,7 @@ private fun NoShowContent(
     )
     val choice = selected
     if (choice != null) {
-        DialogHeading("确认后的变化")
+        FormTitle("确认后的变化")
         val tail = choice == PlayerQueueActions.NO_SHOW_MOVE_TO_TAIL
         val rows = if (choice == remove) {
             listOf(
@@ -688,7 +736,7 @@ private fun NoShowContent(
                 )
             )
         } else {
-            val front = if (machine.waitingPositions.isNotEmpty()) "位置 ${machine.id}1" else "等待顺序最前"
+            val front = if (machine.waitingPositions.isNotEmpty()) "位置 ${machine.id}1" else "队首"
             val moved = when {
                 tail && playing -> "离开$label，移至队尾"
                 tail -> "移至队尾"
@@ -702,28 +750,31 @@ private fun NoShowContent(
                 )
             }
         }
-        // From the playing position: who plays on, or, once it is empty, who enters. The terminal
-        // starts the next round by itself after a player's no-show (start_next_when_playing_becomes_empty).
+        // From the playing position: who plays on, or that it is empty now (maintainer 2026-12-27).
+        // Where the phone cannot start a round, the next one still starts by itself.
+        val byPhone = PlayerQueueActions.canStartRounds(view.playerQueueAccess)
         val after = if (playing) {
             val remaining = machine.playing.filter { one -> registrations.none { it.registrationId == one.registrationId } }
             if (remaining.isNotEmpty()) {
                 remaining.map { ResultRow(name = it.displayId, outcomes = listOf(ResultOutcome("继续本轮游玩"))) }
+            } else if (byPhone) {
+                listOf(emptiedRow(label, byPhone = true))
             } else {
-                listOf(enterRow(flowView)) + passedRows(flowView)
+                listOf(enterRow(flowView, byPhone = false)) + passedRows(flowView)
             }
         } else {
             emptyList()
         }
-        DialogResultList(rows + after)
-        DialogNote(
+        ResultRows(rows + after)
+        FormHelp(
             when {
                 choice == remove -> "玩家如需继续游玩，须重新加入排队。"
-                tail -> "之后按正常轮换再次轮到，不需要再操作。$NO_SHOW_CLEARS_NOTE"
+                tail -> NO_SHOW_CLEARS_NOTE
                 else -> "跳过一次后自动解除，游玩一轮之前不能再次暂缓。$NO_SHOW_CLEARS_NOTE"
             }
         )
     }
-    OperatorNote(operatorLine)
+    PageNote(operatorLine)
     SheetActions(
         confirmText = "确认",
         onConfirm = { choice?.let(onConfirm) },
@@ -752,9 +803,8 @@ private fun AdvanceContent(
     SheetTitle("推进至此位置？", OperationIcon.ADVANCE_TO_POSITION)
     SheetText("请确认现场已轮到$name 中的${PlayerQueueCopy.quotedNames(registrations)}游玩。")
     SheetTopLine()
-    Spacer(Modifier.height(12.dp))
-    DialogHeading("确认后的变化", first = true)
-    DialogResultList(
+    FormTitle("确认后的变化", first = true)
+    ResultRows(
         buildList {
             fun played(chosen: List<QueueRegistration>, text: String) {
                 if (chosen.isNotEmpty()) add(ResultRow(OperationIcon.END_ROUND, PrimaryText, chosen.joinToString("、") { it.displayId }, listOf(ResultOutcome(text))))
@@ -779,9 +829,9 @@ private fun AdvanceContent(
             )
         }
     )
-    DialogNote("暂缓一次、轮空一次、暂时离开和尚未签到的登记按各自规则处理，不记为已经游玩。")
-    OperatorNote(operatorLine)
-    SheetActions(confirmText = "确认", onConfirm = onConfirm, onCancel = onBack, icon = OperationIcon.ADVANCE_TO_POSITION)
+    FormHelp("暂缓一次、轮空一次、暂时离开和尚未签到的登记按各自规则处理，不记为已经游玩。")
+    PageNote(operatorLine)
+    SheetActions(confirmText = "确认", onConfirm = onConfirm, onCancel = onBack)
 }
 
 /** 撤回至等待顺序？ (P9, the terminal's ReturnPlaying…Confirmation), of the whole position or of one of two. */
@@ -790,6 +840,7 @@ private fun WithdrawContent(
     machine: QueueMachine,
     registrations: List<QueueRegistration>,
     pairedMachineName: String?,
+    byPhone: Boolean,
     operatorLine: String,
     onBack: () -> Unit,
     onConfirm: () -> Unit
@@ -800,9 +851,8 @@ private fun WithdrawContent(
     SheetTitle("撤回至等待顺序？", OperationIcon.RETURN_TO_WAITING)
     SheetText(if (single == null) "请确认$label 中的玩家都没有参加本轮游玩。" else "请确认“${single.displayId}”没有参加本轮游玩。")
     SheetTopLine()
-    Spacer(Modifier.height(12.dp))
-    DialogHeading("确认后的变化", first = true)
-    DialogResultList(
+    FormTitle("确认后的变化", first = true)
+    ResultRows(
         buildList {
             add(
                 ResultRow(
@@ -816,7 +866,7 @@ private fun WithdrawContent(
                 )
             )
             when {
-                remaining == null -> add(emptiedRow(label))
+                remaining == null -> add(emptiedRow(label, byPhone))
                 single.fixedPair -> add(
                     pairDissolvedRow(remaining, single.displayId, "继续本轮游玩，$OPEN_TO_JOIN_OUTCOME", withPostponement = false)
                 )
@@ -824,9 +874,9 @@ private fun WithdrawContent(
             }
         }
     )
-    PlayerQueueActions.withdrawPairedNotice(registrations, pairedMachineName).takeIf { it.isNotEmpty() }?.let { DialogNote(it) }
-    OperatorNote(operatorLine)
-    SheetActions(confirmText = "确认", onConfirm = onConfirm, onCancel = onBack, icon = OperationIcon.RETURN_TO_WAITING)
+    PlayerQueueActions.withdrawPairedNotice(registrations, pairedMachineName).takeIf { it.isNotEmpty() }?.let { FormHelp(it) }
+    PageNote(operatorLine)
+    SheetActions(confirmText = "确认", onConfirm = onConfirm, onCancel = onBack)
 }
 
 /** 补入至游玩位置？ (the terminal's MoveIntoPlayingConfirmation). */
@@ -850,9 +900,8 @@ private fun MoveIntoPlayingContent(
         if (current.isEmpty()) "请确认现场“${joining.displayId}”已开始游玩。" else "请确认现场“${joining.displayId}”已与${currentNames}共同游玩。"
     )
     SheetTopLine()
-    Spacer(Modifier.height(12.dp))
-    DialogHeading("确认后的变化", first = true)
-    DialogResultList(
+    FormTitle("确认后的变化", first = true)
+    ResultRows(
         buildList {
             add(
                 ResultRow(
@@ -873,8 +922,8 @@ private fun MoveIntoPlayingContent(
             }
         }
     )
-    OperatorNote(operatorLine)
-    SheetActions(confirmText = "确认", onConfirm = onConfirm, onCancel = onBack, icon = OperationIcon.MOVE_INTO_PLAYING)
+    PageNote(operatorLine)
+    SheetActions(confirmText = "确认", onConfirm = onConfirm, onCancel = onBack)
 }
 
 /** Whether the venue is in its closing grace, where a round ends only by removing its registrations. */
@@ -903,32 +952,13 @@ private fun operationActions(
     closingGrace = operationsClosingGrace(view)
 )
 
-/** 结束本轮 of 我的排队 while the player's registration plays (P1); null where not offered. */
-fun ownEndRound(view: QueueView, operations: QueueOperations): OwnEndRound? {
-    val location = view.resolution.location ?: return null
-    if (location.kind != com.abcccc.maimaiqueue.player.RegistrationPlace.PLAYING) return null
-    val machine = view.machines.firstOrNull { it.id == location.machine.id } ?: return null
-    if (machine.playing.isEmpty()) return null
-    val actions = operationActions(view, machine, machine.playing, isPlaying = true, busy = operations.running) ?: return null
-    val endRound = actions.endRound ?: return null
-    // Grey for the same reasons as on the position; a tap says why (the gate's first), and under
-    // 在现场扫码后可以操作 opens its dialog with 扫码 (1.4.1).
-    val reason = actions.gate?.text ?: endRound.reason
-    return OwnEndRound(
-        if (endRound.enabled) "" else reason.ifEmpty { PlayerQueueCopy.UNAVAILABLE_TEXT },
-        onGate = if (actions.gate?.scan == true) operations::showScanGate else null
-    ) {
-        operations.start(OperationStep.EndRound, machine, machine.playing, isPlaying = true, fromOwn = true, view = view)
-    }
-}
-
-/** 结束本轮 in place of a machine's 新登记预计等待 (1.4.1): whether it can be used, and its tap. */
-class MachineRound(val enabled: Boolean, val onClick: () -> Unit)
+/** 结束本轮 (1.4.1), or 进入游玩位置 while nobody plays, beside a machine's name: whether it can be used, and its tap. */
+class MachineRound(val title: String, val icon: OperationIcon, val enabled: Boolean, val onClick: () -> Unit)
 
 /**
- * 结束本轮 on [machine]'s heading while the player queues here and someone plays (1.4.1); null
- * shows the estimate. A tap opens the end-round confirmation; grey, the dialog of 在现场扫码后可以
- * 操作 or the reason ([onExplain]).
+ * 结束本轮 on [machine]'s heading while the player queues here and someone plays (1.4.1), 进入游玩位置
+ * while nobody does; null shows the estimate. A tap opens the confirmation; grey, the dialog of
+ * 在现场扫码后可以操作 or the reason ([onExplain]).
  */
 fun machineRound(
     view: QueueView,
@@ -936,6 +966,20 @@ fun machineRound(
     machine: QueueMachine,
     onExplain: (String, String, OperationIcon) -> Unit
 ): MachineRound? {
+    val enter = PlayerQueueActions.enterPlayingButton(
+        view.playerQueueAccess, machine, view.data.registrationExtras, view.operationsTerminalOnline, operations.running
+    )
+    if (enter != null) return MachineRound("进入游玩位置", OperationIcon.ENTER_PLAYING, enter.enabled) {
+        when {
+            enter.enabled -> operations.start(OperationStep.EnterPlaying, machine, emptyList(), isPlaying = true, fromMachineHeading = true, view = view)
+            enter.gate?.scan == true -> operations.showScanGate()
+            else -> onExplain(
+                "进入游玩位置",
+                enter.gate?.text ?: enter.reason.ifEmpty { PlayerQueueCopy.UNAVAILABLE_TEXT },
+                OperationIcon.ENTER_PLAYING
+            )
+        }
+    }
     val button = PlayerQueueActions.machineRoundButton(
         view.playerQueueAccess,
         machine,
@@ -944,9 +988,9 @@ fun machineRound(
         operations.running,
         closingGrace = operationsClosingGrace(view)
     ) ?: return null
-    return MachineRound(button.enabled) {
+    return MachineRound("结束本轮", OperationIcon.END_ROUND, button.enabled) {
         when {
-            button.enabled -> operations.start(OperationStep.EndRound, machine, machine.playing, isPlaying = true, fromOwn = true, view = view)
+            button.enabled -> operations.start(OperationStep.EndRound, machine, machine.playing, isPlaying = true, fromMachineHeading = true, view = view)
             button.gate?.scan == true -> operations.showScanGate()
             else -> onExplain(
                 "结束本轮",
@@ -967,15 +1011,26 @@ fun positionOperations(
 ): PositionOperationsCallbacks {
     val playing = index == null
     val registrations = if (playing) machine.playing else machine.waitingPositions.getOrNull(index)?.registrations.orEmpty()
+    if (playing && registrations.isEmpty()) return PositionOperationsCallbacks(
+        actions = null,
+        onScan = onScan,
+        onGate = operations::showScanGate,
+        enterPlaying = PlayerQueueActions.enterPlayingButton(
+            view.playerQueueAccess, machine, view.data.registrationExtras, view.operationsTerminalOnline, operations.running
+        ),
+        onEnterPlaying = {
+            operations.start(OperationStep.EnterPlaying, machine, emptyList(), isPlaying = true, fromMachineHeading = false, view = view)
+        }
+    )
     val actions = operationActions(view, machine, registrations, playing, operations.running)
         ?: return PositionOperationsCallbacks(null)
     fun start(step: OperationStep, chosen: List<QueueRegistration>) =
-        operations.start(step, machine, chosen, isPlaying = playing, fromOwn = false, view = view)
+        operations.start(step, machine, chosen, isPlaying = playing, fromMachineHeading = false, view = view)
     return PositionOperationsCallbacks(
         actions = actions,
         onScan = onScan,
         // The playing position's, also from 位置 A1 (1.4.1).
-        onEndRound = { operations.start(OperationStep.EndRound, machine, machine.playing, isPlaying = true, fromOwn = false, view = view) },
+        onEndRound = { operations.start(OperationStep.EndRound, machine, machine.playing, isPlaying = true, fromMachineHeading = false, view = view) },
         onGate = operations::showScanGate,
         onRemove = { start(OperationStep.Remove, registrations) },
         onCorrection = {
@@ -1014,8 +1069,8 @@ fun ownOperations(view: QueueView, operations: QueueOperations, registration: Qu
         machine = machine,
         actions = actions,
         // The playing position's, also while the registration only enters next.
-        onEndRound = { operations.start(OperationStep.EndRound, machine, machine.playing, isPlaying = true, fromOwn = false, view = view) },
-        onWithdraw = { operations.start(OperationStep.Withdraw, machine, listOf(registration), isPlaying = true, fromOwn = false, view = view) },
+        onEndRound = { operations.start(OperationStep.EndRound, machine, machine.playing, isPlaying = true, fromMachineHeading = false, view = view) },
+        onWithdraw = { operations.start(OperationStep.Withdraw, machine, listOf(registration), isPlaying = true, fromMachineHeading = false, view = view) },
         onGate = operations::showScanGate
     )
 }
@@ -1044,7 +1099,7 @@ fun registrationOperations(
         closingGrace = operationsClosingGrace(view)
     ) ?: return RegistrationOperationsCallbacks(null)
     fun start(step: OperationStep, registrations: List<QueueRegistration> = listOf(registration)) =
-        operations.start(step, machine, registrations, isPlaying = isPlaying, fromOwn = false, view = view)
+        operations.start(step, machine, registrations, isPlaying = isPlaying, fromMachineHeading = false, view = view)
     return RegistrationOperationsCallbacks(
         actions = actions,
         onScan = onScan,

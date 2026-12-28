@@ -12,6 +12,7 @@
 | [cloud-queue-sync.md](cloud-queue-sync.md) | 终端、服务端、网页端、移动端和 QQ Bot 之间的同步协议 |
 | [copywriting-guide.md](copywriting-guide.md) | 文案规范：用词、写法和各处句子 |
 | [ui-guide.md](ui-guide.md) | 界面规范：字号、颜色、按钮、弹窗和各页面的样式 |
+| [mobile-ui-guide.md](mobile-ui-guide.md) | 移动端界面规范（草案，逐页讨论中） |
 | [automatic-machine-arrangement.md](automatic-machine-arrangement.md) | 自动在两台机台之间安排登记的机制说明 |
 | [development-log.md](development-log.md) | 开发与交付记录 |
 
@@ -23,7 +24,7 @@
 | [plans/](plans/) | 版本开发计划、功能设计与方案、文字对照表 |
 | [reviews/](reviews/) | 审查、对照与排查记录 |
 | [mockups/](mockups/) | 定稿示意图。界面按这些示意图实现，用浏览器打开 `.html` 文件即可查看 |
-| [handoff/](handoff/) | 交接记录：每一步做了什么、为什么。1.1.0 起写在 [2026-11-30-handoff.md](handoff/2026-11-30-handoff.md)，之前的在 [2026-11-17-project-review.md](handoff/2026-11-17-project-review.md)；维护者在审查中关注的问题见 [2026-11-28-review-focus.md](handoff/2026-11-28-review-focus.md) |
+| [handoff/](handoff/) | 交接记录：每一步做了什么、为什么。1.1.0 起写在 [2026-11-30-handoff.md](handoff/2026-11-30-handoff.md)，之前的在 [2026-11-17-project-review.md](handoff/2026-11-17-project-review.md)；维护者在审查中关注的问题见 [2026-11-28-review-focus.md](handoff/2026-11-28-review-focus.md)；服务端推送“即将轮到”和签到提醒见 [2026-12-27-server-reminders.md](handoff/2026-12-27-server-reminders.md)；删减说明文字、移动端和网页端用“你”见 [2026-12-27-trim-explanatory-copy.md](handoff/2026-12-27-trim-explanatory-copy.md) |
 | [branding/](branding/) | logo 原稿。各处的 logo 都由 [make_logo.py](branding/make_logo.py) 生成，要改只改它；`maimai-q-logo-concept-v1` 是 1.1.0 及以前的旧稿，不再使用 |
 
 ### plans/
@@ -31,6 +32,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [player-app-plan.md](plans/player-app-plan.md)、[player-app-design.md](plans/player-app-design.md)、[player-app-copy.md](plans/player-app-copy.md) | 移动端：设计方案、详细设计、新写和改写的句子 |
+| [ios-app-plan.md](plans/ios-app-plan.md) | iOS 移动端：范围、代码结构、推送、分发和步骤（方案，待审阅） |
 | [release-pipeline-plan.md](plans/release-pipeline-plan.md) | 发布与部署流程 |
 | [version-api-plan.md](plans/version-api-plan.md) | 统一的版本接口与版本显示 |
 | [repo-layout-plan.md](plans/repo-layout-plan.md) | 仓库整理方案 |
@@ -54,6 +56,8 @@
 | [usability-review-2026-11.md](reviews/usability-review-2026-11.md) | 使用细节：维护者的要求和发现的问题 |
 | [copy-review-2026-11.md](reviews/copy-review-2026-11.md)、[copy-fixes-2026-11-28.md](reviews/copy-fixes-2026-11-28.md) | 文案审查与修改对照 |
 | [copy-recheck-2026-12-21.md](reviews/copy-recheck-2026-12-21.md) | 2026-12 文案修订的独立复核：认同、改回、补漏和待决定事项（2026-12-21） |
+| [client-differences-2026-12-27.md](reviews/client-differences-2026-12-27.md) | 现场终端、移动端、网页端和管理端操作逻辑的区别，每条写明理由（没有理由、只为美观、查不到的照实注明）和建议，附维护者对各项的决定（2026-12-27） |
+| [client-differences-todo-2026-12-27.md](reviews/client-differences-todo-2026-12-27.md) | 由上面的区别整理出的各端待办，编号相同（2026-12-27） |
 | [copy-consistency-2026-12-21.md](reviews/copy-consistency-2026-12-21.md) | 各端文案一致性检查：操作者的写法、同一操作各端统一、与行为不符的修正、未处理项和待决定事项（2026-12-21） |
 | [tap-verb-2026-12.md](reviews/tap-verb-2026-12.md) | 触屏动词统一为“点按”“长按”的逐句对照（2026-12-14） |
 | [type-radius-review-2026-11.md](reviews/type-radius-review-2026-11.md) | 字号与圆角对照 |

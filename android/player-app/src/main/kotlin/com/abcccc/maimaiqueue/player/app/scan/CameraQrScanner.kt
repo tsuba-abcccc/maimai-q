@@ -118,6 +118,8 @@ class CameraQrScanner(
                 override fun onDisconnected(device: CameraDevice) {
                     device.close()
                     camera = null
+                    // Another app has taken it: the picture stands still from here on.
+                    this@CameraQrScanner.onError(IllegalStateException("camera disconnected"))
                 }
 
                 override fun onError(device: CameraDevice, error: Int) {
@@ -134,17 +136,18 @@ class CameraQrScanner(
     /** 打开手电筒 / 关闭手电筒. */
     fun setTorch(on: Boolean) {
         torch = on
-        handler?.post { applyRequest() }
+        handler?.post { applyRequest(forTorch = true) }
     }
 
-    private fun applyRequest() {
+    /** Without a torch ([forTorch]) the picture and the reading go on: only the camera's own failure is one. */
+    private fun applyRequest(forTorch: Boolean = false) {
         val builder = request ?: return
         val captureSession = session ?: return
         builder.set(CaptureRequest.FLASH_MODE, if (torch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
         try {
             captureSession.setRepeatingRequest(builder.build(), null, handler)
         } catch (error: Exception) {
-            onError(error)
+            if (!forTorch) onError(error)
         }
     }
 

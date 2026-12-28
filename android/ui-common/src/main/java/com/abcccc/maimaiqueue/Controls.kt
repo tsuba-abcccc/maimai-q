@@ -62,14 +62,18 @@ import kotlinx.coroutines.flow.first
 // the row of round operation buttons and the title of a dialog an operation opens. Moved from
 // QueueTerminalUi.kt unchanged (plan step 3); only `private` became public.
 
+/**
+ * Why a grey control cannot be used, when it is pressed. The system cuts a notice off after two
+ * lines, so a phone leaves the [title] (null) out: it is what was just pressed.
+ */
 fun showDisabledActionReason(
     context: android.content.Context,
-    title: String,
+    title: String?,
     description: String?
 ) {
     val reason = description?.trim()?.takeIf { it.isNotEmpty() }
         ?: "当前状态下不能使用这项操作。"
-    Toast.makeText(context, panguSpacing("$title：$reason"), Toast.LENGTH_LONG).show()
+    Toast.makeText(context, panguSpacing(if (title == null) reason else "$title：$reason"), Toast.LENGTH_LONG).show()
 }
 
 /** A full-width menu entry; the same look as [MenuActionButton] (docs/ui-guide.md, 菜单项). */
@@ -396,7 +400,14 @@ internal const val TITLE_ICON_INSET_EM = 0.08f
 internal const val TITLE_ICON_GAP_EM = 0.42f
 
 /** Leaves a title's icon its drawing alone, without the empty room around it, [inset] inside the line. */
-internal fun Modifier.titleIconInk(icon: OperationIcon, iconSize: Dp, inset: Dp): Modifier = layout { measurable, constraints ->
+internal fun Modifier.titleIconInk(icon: OperationIcon, iconSize: Dp, inset: Dp): Modifier = operationIconInk(icon, iconSize, inset)
+
+/**
+ * An operation icon reduced to its drawing: the empty room left and right of it on the 24 grid is
+ * taken off, so that what follows is measured from the drawn edge, and [inset] puts the drawing
+ * that far inside the line it starts on (the player app's rows and buttons use it as titles do).
+ */
+fun Modifier.operationIconInk(icon: OperationIcon, iconSize: Dp, inset: Dp = 0.dp): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
     val start = (iconSize * (icon.inkStart / 24f) - inset).roundToPx()
     val end = (iconSize * (icon.inkEnd / 24f)).roundToPx()
@@ -417,7 +428,12 @@ fun OperationDialogTitle(
     modifier: Modifier = Modifier,
     /** A page's title is larger than a dialog's. */
     fontSize: TextUnit = QueueTextSize.DialogTitle,
-    lineHeight: TextUnit = 28.sp
+    lineHeight: TextUnit = 28.sp,
+    /** From the drawing of the icon to the title; null is the share of the title's size every client had. */
+    gap: Dp? = null,
+    fontWeight: FontWeight = FontWeight.SemiBold,
+    /** One line only, cut with an ellipsis: a title in a bar of fixed height. */
+    singleLine: Boolean = false
 ) {
     val em = with(LocalDensity.current) { fontSize.toDp() }
     val iconSize = em * TITLE_ICON_SIZE_EM
@@ -426,7 +442,7 @@ fun OperationDialogTitle(
     // sat low on the maintainer's device, whose font has other line metrics; so the icon is
     // placed from the baseline instead, which every font shares (operationIconCentreAboveBaseline).
     val baselineToIconTop = with(LocalDensity.current) {
-        iconSize.toPx() / 2 + fontSize.toPx() * CJK_CENTRE_ABOVE_BASELINE
+        iconSize.toPx() * (icon.opticalCentreY / 24f) + fontSize.toPx() * CJK_CENTRE_ABOVE_BASELINE
     }
     Row(modifier) {
         OperationIconImage(
@@ -435,13 +451,15 @@ fun OperationDialogTitle(
             iconSize,
             Modifier.alignBy { baselineToIconTop.roundToInt() }.titleIconInk(icon, iconSize, em * TITLE_ICON_INSET_EM)
         )
-        Spacer(Modifier.width(em * TITLE_ICON_GAP_EM))
+        Spacer(Modifier.width(gap ?: (em * TITLE_ICON_GAP_EM)))
         Text(
             title,
             color = PrimaryText,
             fontSize = fontSize,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = fontWeight,
             lineHeight = lineHeight,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+            overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip,
             modifier = Modifier.alignBy(FirstBaseline)
         )
     }

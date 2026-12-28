@@ -1,436 +1,205 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
-import android.os.Build
-import android.view.WindowManager
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.layout.FirstBaseline
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.rounded.Close
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
-import androidx.core.view.WindowCompat
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.abcccc.maimaiqueue.*
-import com.abcccc.maimaiqueue.phone.SheetSideMargin
 import com.abcccc.maimaiqueue.phone.emphasize
-import top.yukonga.miuix.kmp.blur.blur
-import top.yukonga.miuix.kmp.blur.drawBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.layout.BottomSheetDefaults
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.preference.CheckboxPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.RadioButtonPreference
-import top.yukonga.miuix.kmp.preference.RadioButtonPreferenceDefaults
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
-import top.yukonga.miuix.kmp.theme.Colors
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeController
-import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
-// The player app's sheets, in Miuix's native bottom sheet and controls. The shared phone/PhoneSheets
+// The parts of the player app's sheets (the sheet itself: AppSheet.kt). The shared phone/PhoneSheets
 // helpers stay for the management app; these declarations are in the player's own package, so the
 // player's sheet call sites use them without changing their words or behaviour.
 
-/** The close/cancel action of the sheet being composed: null falls back to [AppSheet]'s own dismiss. */
-private val LocalSheetDismissAction = compositionLocalOf<androidx.compose.runtime.MutableState<(() -> Unit)?>?> { null }
-
-/** Runs an action after this sheet has played its hide animation (no-op outside a sheet). */
-internal val LocalSheetDismissThen = compositionLocalOf<((() -> Unit) -> Unit)?> { null }
-
-/** The fixed header a sheet's [SheetTitle] registers for [AppSheet]'s blurred top bar. */
-private class SheetHeaderState {
-    var title by mutableStateOf<String?>(null)
-    var icon by mutableStateOf<OperationIcon?>(null)
-}
-
-private val LocalSheetHeaderState = compositionLocalOf<SheetHeaderState?> { null }
-
-private val SheetFixedHeaderHeight = 52.dp
-private val SheetDragHandleHeight = 24.dp
-
-/** A sheet state with a custom DialogTopArea heading clears the fixed SheetTitle header. */
+/** A sheet state with a custom DialogTopArea heading has no title above what scrolls. */
 @Composable
 fun ClearSheetHeader() {
-    val state = LocalSheetHeaderState.current ?: return
-    if (state.title != null) state.title = null
-    if (state.icon != null) state.icon = null
+    val page = LocalSheetPage.current ?: return
+    if (page.title != null) page.title = null
+    if (page.icon != null) page.icon = null
 }
 
-/** Lets a sheet's cancel-shaped action (e.g. [SheetActions]' onCancel) be the top-right X's action too. */
+/** The title of a sheet; [AppSheet] keeps it at the top, above what scrolls. */
 @Composable
-fun SheetDismissAction(onDismiss: () -> Unit) {
-    val holder = LocalSheetDismissAction.current ?: return
-    val latest by rememberUpdatedState(onDismiss)
-    SideEffect { holder.value = latest }
-    DisposableEffect(holder) {
-        onDispose { holder.value = null }
-    }
-}
-
-/**
- * A sheet with a tone (未到场, 待签到 …) gets its own Monet scheme from a matching seed, so all
- * Miuix surfaces and cards are tinted by the theme rather than by a hand-painted background.
- */
-@Composable
-private fun rememberToneSheetColors(tone: Color?): Colors? {
-    if (tone == null) return null
-    val appearance = LocalAppearance.current
-    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    val keyColor = when (tone) {
-        DialogToneRed -> Color(0xFFE53935) // 红色
-        DialogToneTeal -> Color(0xFF00897B) // 蓝绿色
-        DialogToneAmber -> Color(0xFFFFB300) // 琥珀色
-        else -> Color(0xFFE53935)
-    }
-    val controller = remember(tone, dark, appearance.palette, appearance.spec) {
-        ThemeController(
-            colorSchemeMode = ColorSchemeMode.MonetSystem,
-            keyColor = keyColor,
-            paletteStyle = appearance.palette,
-            colorSpec = appearance.spec,
-            isDark = dark,
-        )
-    }
-    return controller.currentColors()
-}
-
-/**
- * A Miuix [WindowBottomSheet] for the sheets that are opened over a whole page or tab. Like
- * maimaid's ExpandableBottomSheet, its title and close X are one fixed header at the top; the
- * content scrolls under it through the blurred backdrop. [SheetTitle] supplies the title, or a
- * custom DialogTopArea heading clears it.
- */
-@Composable
-fun AppSheet(onDismiss: () -> Unit, dismissible: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
-    val dismissOverride = remember { mutableStateOf<(() -> Unit)?>(null) }
-    // The sheet stays composed while its Miuix hide animation runs; only then is the page's
-    // state cleared (the overlay version-info sheet already worked this way).
-    var visible by remember { mutableStateOf(true) }
-    val pendingDismiss = remember { mutableStateOf<(() -> Unit)?>(null) }
-    val latestOnDismiss by rememberUpdatedState(onDismiss)
-    val latestDismissible by rememberUpdatedState(dismissible)
-    val scope = rememberCoroutineScope()
-    val headerState = remember { SheetHeaderState() }
-    val sheetTop = remember { DialogSheetTop() }
-    val requestDismiss: () -> Unit = {
-        if (visible && latestDismissible) {
-            pendingDismiss.value = dismissOverride.value ?: latestOnDismiss
-            visible = false
-        }
-    }
-    // For an action that may close the sheet as well as move it on: play the hide animation first,
-    // then do the action; if the sheet is still in the composition next frame (e.g. back to the
-    // menu), it comes back with the new content.
-    val dismissThen: (() -> Unit) -> Unit = { action ->
-        if (visible && latestDismissible) {
-            pendingDismiss.value = action
-            visible = false
-        } else {
-            action()
-        }
-    }
-    val toneColors = rememberToneSheetColors(sheetTop.tone)
-    MiuixTheme(colors = toneColors ?: MiuixTheme.colorScheme) {
-    val sheetBackground = BottomSheetDefaults.backgroundColor()
-    val sheetBackdrop = if (Build.VERSION.SDK_INT >= 33 && LocalAppearance.current.blur) {
-        rememberLayerBackdrop(backgroundColor = sheetBackground)
-    } else null
-    WindowBottomSheet(
-        show = visible,
-        onDismissRequest = { requestDismiss() },
-        onDismissFinished = {
-            pendingDismiss.value?.invoke()
-            pendingDismiss.value = null
-            // If the action moved to another sheet underneath (e.g. back to the menu), the same
-            // AppSheet is still composed: bring it back so the new sheet can enter. A real close
-            // removes AppSheet in this same frame, which cancels this launch.
-            scope.launch {
-                withFrameNanos { }
-                if (!visible) visible = true
-            }
-        },
-        allowDismiss = dismissible,
-        insideMargin = DpSize(0.dp, 0.dp),
-        enableNestedScroll = true,
-        backgroundColor = sheetBackground,
-        // The blurred header carries the drag handle itself (as maimaid's sheet does); the
-        // library handle stays for sheets that have no fixed SheetTitle header.
-        dragHandleColor = if (headerState.title != null) Color.Transparent else BottomSheetDefaults.dragHandleColor(),
-    ) {
-        // The dialog window must reach behind the navigation bar too: otherwise the sheet's tint
-        // stops above the gesture area (a white strip at the bottom). Make the window edge-to-edge
-        // and its navigation bar transparent, keeping the icons in the theme's light/dark state.
-        val view = LocalView.current
-        val lightNavigation = MiuixTheme.colorScheme.background.luminance() > 0.5f
-        DisposableEffect(view, lightNavigation) {
-            val window = (view.parent as? DialogWindowProvider)?.window
-            if (window != null) {
-                WindowCompat.setDecorFitsSystemWindows(window, false)
-                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-                window.isNavigationBarContrastEnforced = false
-                @Suppress("DEPRECATION")
-                window.isStatusBarContrastEnforced = false
-                @Suppress("DEPRECATION")
-                window.statusBarColor = android.graphics.Color.TRANSPARENT
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                val bars = WindowCompat.getInsetsController(window, view)
-                bars.isAppearanceLightNavigationBars = lightNavigation
-                bars.isAppearanceLightStatusBars = lightNavigation
-                window.setLayout(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                )
-            }
-            onDispose { }
-        }
-        // DialogTopArea titles sit under the drag handle with the same top space as SheetTitle.
-        val scrollState = rememberScrollState()
-        // A sheet may change from one page to another in the same composition (e.g. 登记详情 →
-        // its log): start the new page at its top instead of keeping the old scroll offset.
-        LaunchedEffect(headerState.title) { scrollState.scrollTo(0) }
-        CompositionLocalProvider(
-            LocalDialogSheetTop provides sheetTop,
-            LocalSheetDismissAction provides dismissOverride,
-            LocalSheetDismissThen provides dismissThen,
-            LocalSheetHeaderState provides headerState,
-        ) {
-            Box(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().then(if (sheetBackdrop != null) Modifier.layerBackdrop(sheetBackdrop) else Modifier)) {
-                    Column(
-                        Modifier.fillMaxWidth()
-                            // The top inset must be inside the scroll: content has to pass under
-                            // the fixed header for its blurred backdrop to have anything to blur.
-                            .verticalScroll(scrollState)
-                            .padding(top = if (headerState.title != null) SheetFixedHeaderHeight else 4.dp)
-                            .padding(horizontal = SheetSideMargin)
-                            .navigationBarsPadding()
-                            .padding(bottom = 20.dp),
-                        content = content,
-                    )
-                }
-                val headerTitle = headerState.title
-                val closeTint = if (dismissible && visible) MiuixTheme.colorScheme.onSurfaceVariantSummary else TertiaryText
-                if (headerTitle != null) {
-                    // Pinned like maimaid's ExpandableBottomSheet header: the drag handle, title
-                    // and X are one blurred block at the very top. The body starts below the
-                    // library's 24 dp handle, so the block offsets up over it to cover it too.
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .offset(y = -SheetDragHandleHeight)
-                            .then(
-                                if (sheetBackdrop != null) {
-                                    Modifier.drawBackdrop(
-                                        backdrop = sheetBackdrop,
-                                        shape = { RectangleShape },
-                                        effects = { blur(24.dp.toPx()) },
-                                        onDrawSurface = { drawRect(sheetBackground.copy(alpha = 0.52f)) },
-                                    )
-                                } else {
-                                    Modifier.background(sheetBackground)
-                                }
-                            ),
-                    ) {
-                        Box(
-                            Modifier.fillMaxWidth().height(SheetDragHandleHeight),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier.size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp))
-                                    .background(BottomSheetDefaults.dragHandleColor()),
-                            )
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp).height(SheetFixedHeaderHeight),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            headerState.icon?.let { icon ->
-                                OperationIconImage(icon, PrimaryText, 22.dp)
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            MiuixText(
-                                headerTitle,
-                                style = MiuixTheme.textStyles.title3,
-                                color = PrimaryText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(onClick = requestDismiss, enabled = dismissible && visible) {
-                                Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = closeTint)
-                            }
-                        }
-                    }
-                } else {
-                    IconButton(
-                        onClick = requestDismiss,
-                        enabled = dismissible && visible,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(end = 8.dp),
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = closeTint)
-                    }
-                }
-            }
-        }
-    }
-    }
-}
-
-/** The 20 title of a sheet: inside [AppSheet] it becomes the pinned blurred header. */
-@Composable
-fun SheetTitle(title: String, icon: OperationIcon? = null, centred: Boolean = false) {
-    val header = LocalSheetHeaderState.current
-    if (header != null) {
-        if (header.title != title) header.title = title
-        if (header.icon != icon) header.icon = icon
+fun SheetTitle(title: String, icon: OperationIcon? = null) {
+    val page = LocalSheetPage.current
+    if (page != null) {
+        if (page.title != title) page.title = title
+        if (page.icon != icon) page.icon = icon
         return
     }
-    if (icon != null) {
-        Row(Modifier.fillMaxWidth().padding(end = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            OperationIconImage(icon, PrimaryText, 22.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(title, style = MiuixTheme.textStyles.title3, color = PrimaryText, modifier = Modifier.weight(1f))
-        }
-    } else {
-        Text(
-            title,
-            style = MiuixTheme.textStyles.title3,
-            color = PrimaryText,
-            textAlign = if (centred) TextAlign.Center else null,
-            modifier = Modifier.fillMaxWidth().padding(end = 44.dp),
-        )
+    val modifier = Modifier.fillMaxWidth().padding(horizontal = TitleInset)
+    if (icon != null) OperationDialogTitle(title, icon, modifier, gap = TitleIconGap)
+    else Text(title, style = playerTextStyles.title3, color = PrimaryText, modifier = modifier)
+}
+
+@Composable
+internal fun ReadOnlySheet(title: String, body: String, onDismiss: () -> Unit) {
+    AppSheet(onDismiss = onDismiss) {
+        SheetTitle(title)
+        body.split("\n\n").forEachIndexed { index, paragraph -> SheetText(paragraph, follows = index > 0) }
     }
 }
 
-/** The sentence under a sheet's title, in Miuix's secondary body text. */
+/** The sentence under a sheet's title: it starts where the title does. */
 @Composable
-fun SheetText(text: String, centred: Boolean = false, emphasized: String = "") {
+fun SheetText(
+    text: String,
+    centred: Boolean = false,
+    emphasized: String = "",
+    /** A paragraph after a paragraph: 8 above it. The sentence under a title has 12. */
+    follows: Boolean = false,
+) {
     Text(
         emphasize(text, emphasized),
-        style = MiuixTheme.textStyles.body2,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        style = playerTextStyles.body1,
+        color = SecondaryText,
         textAlign = if (centred) TextAlign.Center else null,
-        modifier = Modifier.padding(top = 6.dp).fillMaxWidth(),
+        modifier = Modifier.padding(top = if (follows) 8.dp else 12.dp).padding(horizontal = TitleInset).fillMaxWidth(),
     )
 }
 
-/** Miuix lists have no rule under their heading; only its closing space remains. */
+/** From a sheet's title, or the sentence under it, to the first card. */
 @Composable
 fun SheetTopLine() {
     Spacer(Modifier.height(14.dp))
 }
 
-/** A notice in a sheet: a native Miuix card, still amber or red for what it warns about. */
+/**
+ * Why something in a sheet cannot go on, or what to mind: coloured words on the sheet itself, amber
+ * or red, a heading over them where there is one. No tinted card (docs/mobile-ui-guide.md, 状态).
+ */
 @Composable
 fun SheetNotice(text: String, danger: Boolean = false, title: String? = null) {
     val fore = if (danger) NoShowStatusColor else WarningText
-    Card(
-        Modifier.fillMaxWidth().padding(top = 12.dp),
-        cornerRadius = 14.dp,
-        insideMargin = PaddingValues(0.dp),
-        colors = CardDefaults.defaultColors(color = if (danger) NoShowStatusBackground else WarningBackground),
-    ) {
-        BasicComponent(
-            title = title,
-            summary = text,
-            titleColor = BasicComponentDefaults.titleColor(color = fore),
-            summaryColor = BasicComponentDefaults.summaryColor(color = fore),
-            insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-        )
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp).padding(horizontal = TitleInset)) {
+        if (!title.isNullOrEmpty()) Text(title, color = fore, style = playerTextStyles.headline1, fontWeight = FontWeight.SemiBold)
+        // Under a coloured title the explanation is grey: one line carries the colour.
+        Text(text, color = if (title.isNullOrEmpty()) fore else SecondaryText, style = playerTextStyles.body1, modifier = Modifier.padding(top = if (title.isNullOrEmpty()) 0.dp else 2.dp))
     }
 }
 
-/** 取消, 关闭 or 返回: a native Miuix text button. */
+/**
+ * An icon and the words it belongs to, on a row or a button: 8 from the drawing of the icon to the
+ * words (a title has 12), and the middle of the drawing on the middle of the characters, not of the
+ * line (maintainer 2026-12-27: “标题和正文适用的间距不应该一概而论”, “做到视觉居中”).
+ */
 @Composable
-fun SheetTextButton(text: String, onClick: () -> Unit) {
-    TextButton(
-        text = text,
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-        colors = ButtonDefaults.textButtonColorsPrimary(),
-    )
-}
-
-@Composable
-private fun NativeSheetButton(
+internal fun IconLabel(
     text: String,
     icon: OperationIcon?,
     color: Color,
-    contentColor: Color,
+    style: androidx.compose.ui.text.TextStyle,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit,
+    iconSize: androidx.compose.ui.unit.Dp = 18.dp,
+    iconColor: Color = color,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
-    Button(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 52.dp),
-        colors = ButtonDefaults.buttonColors(color = color, contentColor = contentColor),
-    ) {
-        if (icon != null) {
-            OperationIconImage(icon, contentColor, 18.dp)
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(text, color = contentColor, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    if (icon == null) {
+        Text(text, color = color, style = style, textAlign = TextAlign.Center, maxLines = maxLines, modifier = modifier)
+        return
+    }
+    val toIconTop = with(LocalDensity.current) {
+        iconSize.toPx() * (icon.opticalCentreY / 24f) + style.fontSize.toPx() * CJK_CENTRE_ABOVE_BASELINE
+    }
+    Row(modifier) {
+        OperationIconImage(icon, iconColor, iconSize, Modifier.alignBy { toIconTop.roundToInt() }.operationIconInk(icon, iconSize))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = color, style = style, maxLines = maxLines, modifier = Modifier.alignBy(FirstBaseline))
     }
 }
 
-/** 取消 and the confirming button side by side, as two native Miuix buttons. */
+/** What a button of a sheet is: one main button at most, red only for the last step of leaving or removing. */
+internal enum class SheetButtonKind { PRIMARY, DANGER, SECONDARY, QUIET, DISABLED }
+
+/** A button of a sheet or a page's foot: 52 high, the icon of its operation before its name. */
+@Composable
+internal fun SheetButton(
+    text: String,
+    kind: SheetButtonKind,
+    modifier: Modifier = Modifier,
+    icon: OperationIcon? = null,
+    onClick: () -> Unit,
+) {
+    val fill = when (kind) {
+        SheetButtonKind.PRIMARY -> SystemBlue
+        SheetButtonKind.DANGER -> DestructiveFill
+        SheetButtonKind.SECONDARY -> CardBackground
+        SheetButtonKind.QUIET -> PreviewBackground
+        SheetButtonKind.DISABLED -> DisabledBackground
+    }
+    val ink = when (kind) {
+        SheetButtonKind.PRIMARY -> playerColors.onPrimary
+        SheetButtonKind.DANGER -> playerColors.onError
+        SheetButtonKind.SECONDARY, SheetButtonKind.QUIET -> SystemBlue
+        SheetButtonKind.DISABLED -> DisabledText
+    }
+    Button(
+        onClick = onClick,
+        // Grey, it still takes a press and says why ([SheetActions]).
+        modifier = modifier.heightIn(min = 52.dp)
+            .then(if (kind == SheetButtonKind.DISABLED) Modifier.semantics { stateDescription = NOT_AVAILABLE } else Modifier),
+        cornerRadius = 12.dp,
+        minHeight = 52.dp,
+        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+        colors = ButtonDefaults.buttonColors(color = fill, contentColor = ink),
+    ) {
+        IconLabel(text, icon, ink, playerTextStyles.button)
+    }
+}
+
+/**
+ * The way out of a sheet, left of its main button: 返回 where a step came before it, which leads
+ * back there; 取消 otherwise, which closes the sheet (maintainer 2026-12-27: “用返回按键代替取消比较合适”).
+ * Pressed on purpose, so neither asks about unsaved changes.
+ */
+@Composable
+internal fun SheetLeaveButton(modifier: Modifier = Modifier, onCancel: () -> Unit) {
+    val back = LocalSheetBack.current
+    val dismissThen = LocalSheetDismissThen.current
+    SheetButton(if (back != null) "返回" else "取消", SheetButtonKind.SECONDARY, modifier) {
+        if (back != null) back() else if (dismissThen != null) dismissThen(onCancel) else onCancel()
+    }
+}
+
+/**
+ * The two buttons of a sheet, equally wide and as tall as each other; they stay at its bottom.
+ * [icon]: one icon stands once in a sheet, on its title. The button carries an icon only where the
+ * way chosen has its own, another one (移除登记 chosen in 结束本轮 and 未到场), or where the title has none.
+ */
 @Composable
 fun SheetActions(
     confirmText: String,
@@ -442,73 +211,95 @@ fun SheetActions(
     disabledReason: String? = null,
 ) {
     val context = LocalContext.current
-    val dismissThen = LocalSheetDismissThen.current
-    // 取消 is the X in the top-right corner; the confirming button stands alone.
-    SheetDismissAction(onCancel)
-    Spacer(Modifier.height(20.dp))
-    val background = when {
-        !enabled -> DisabledBackground
-        danger -> playerColors.error
-        else -> SystemBlue
-    }
-    val ink = when {
-        !enabled -> TertiaryText
-        danger -> playerColors.onError
-        else -> playerColors.onPrimary
-    }
-    NativeSheetButton(
-        text = confirmText,
-        icon = icon,
-        color = background,
-        contentColor = ink,
-        modifier = Modifier.fillMaxWidth(),
-        onClick = {
-            if (enabled) {
-                if (dismissThen != null) dismissThen(onConfirm) else onConfirm()
-            } else {
-                showDisabledActionReason(context, confirmText, disabledReason)
+    SheetFooter {
+        Row(Modifier.fillMaxWidth().padding(top = SheetFooterGap).height(IntrinsicSize.Min)) {
+            SheetLeaveButton(Modifier.weight(1f).fillMaxHeight(), onCancel)
+            Spacer(Modifier.width(10.dp))
+            SheetButton(
+                confirmText,
+                when {
+                    !enabled -> SheetButtonKind.DISABLED
+                    danger -> SheetButtonKind.DANGER
+                    else -> SheetButtonKind.PRIMARY
+                },
+                Modifier.weight(1f).fillMaxHeight(),
+                icon,
+            ) {
+                if (enabled) onConfirm()
+                else if (!disabledReason.isNullOrBlank()) showDisabledActionReason(context, null, disabledReason)
             }
-        },
-    )
+        }
+    }
 }
 
-/** A choice among several: Miuix's native [RadioButtonPreference]. */
+
+@Composable
+internal fun RadioGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    FormCard(Modifier.selectableGroup(), content)
+}
+
+/** Mobile choices keep the same keys and availability rules as the terminal. */
+@Composable
+internal fun ChoiceList(choices: List<DialogChoice>, selected: String?, onSelect: (DialogChoice) -> Unit) {
+    RadioGroupCard {
+        choices.forEach { choice ->
+            RadioRow(
+                selected = selected == choice.key,
+                title = choice.title,
+                description = choice.description,
+                enabled = choice.enabled,
+                disabledReason = choice.disabledReason,
+            ) { onSelect(choice) }
+        }
+    }
+}
+
+/** A choice among several ([ChoiceRow]), with what the terminal's choices carry at their end. */
 @Composable
 fun RadioRow(
     selected: Boolean,
     title: String,
-    description: String?,
+    description: String? = null,
+    descriptionColor: Color = SecondaryText,
     enabled: Boolean = true,
     badge: String? = null,
+    wait: String? = null,
     disabledReason: String? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+    afterTitle: (@Composable RowScope.() -> Unit)? = null,
+    /** A box under this choice belongs to it: no line between the two. */
+    continuesBelow: Boolean = false,
+    icon: OperationIcon? = null,
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    RadioButtonPreference(
-        title = title,
+    ChoiceRow(
         selected = selected,
-        onClick = {
-            if (enabled) onClick() else showDisabledActionReason(context, title, disabledReason)
-        },
+        title = title,
         summary = description,
-        enabled = enabled || disabledReason != null,
-        endActions = if (badge != null) {
-            {
-                Text(badge, color = SystemBlue, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            }
-        } else null,
-        colors = if (enabled) RadioButtonPreferenceDefaults.radioButtonPreferenceColors() else
-            RadioButtonPreferenceDefaults.radioButtonPreferenceColors(
-                titleColor = BasicComponentDefaults.titleColor(color = TertiaryText),
-                selectedTitleColor = BasicComponentDefaults.titleColor(color = TertiaryText),
-                summaryColor = BasicComponentDefaults.summaryColor(color = TertiaryText),
-                selectedSummaryColor = BasicComponentDefaults.summaryColor(color = TertiaryText),
-            ),
+        summaryColor = descriptionColor,
+        greyed = !enabled,
+        divider = !continuesBelow,
+        startAction = icon?.let { { RowOperationIcon(it, if (!enabled) DisabledText else if (selected) SystemBlue else PrimaryText) } },
+        trailing = when {
+            wait != null -> ({ WaitEstimate(wait) })
+            else -> trailing
+        },
+        // What qualifies the name stands right after it: 推荐, or the sign of a gender.
+        afterTitle = when {
+            badge != null -> ({ Text(badge, color = SystemBlue, style = playerTextStyles.body2, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 8.dp).alignByBaseline()) })
+            else -> afterTitle
+        },
+        // A choice that cannot be taken is grey; pressed, it says why, unless the reason stands under it.
+        onClick = {
+            if (enabled) onClick()
+            else if (disabledReason == null || description?.contains(disabledReason) != true) showDisabledActionReason(context, null, disabledReason)
+        },
     )
 }
 
 @Composable
-internal fun PreferenceSwitch(
+internal fun PreferenceCheckRow(
     checked: Boolean,
     title: String,
     summary: String,
@@ -516,21 +307,13 @@ internal fun PreferenceSwitch(
     onHelp: () -> Unit,
     onChange: (Boolean) -> Unit,
 ) {
-    SwitchPreference(
-        checked = checked,
-        enabled = enabled,
-        onCheckedChange = onChange,
-        title = title,
-        summary = summary,
-        startAction = {
-            IconButton(onClick = onHelp) {
-                Text("?", color = SystemBlue, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            }
-        },
-    )
+    TickRow(checked, title, summary, enabled = enabled, onHelp = onHelp) { onChange(!checked) }
 }
 
-/** A tick box row of a sheet, a native Miuix [CheckboxPreference], with its optional “?” button. */
+/**
+ * A tick box row of a sheet ([CheckRow]), with its optional “?” button. A label that ends with a
+ * full stop is a sentence and is set as one.
+ */
 @Composable
 fun TickRow(
     checked: Boolean,
@@ -538,58 +321,98 @@ fun TickRow(
     description: String?,
     enabled: Boolean = true,
     onHelp: (() -> Unit)? = null,
-    nested: Boolean = false,
     onToggle: () -> Unit,
 ) {
-    CheckboxPreference(
-        title = title,
-        summary = description,
-        checked = checked,
-        onCheckedChange = { onToggle() },
-        enabled = enabled,
-        modifier = if (nested) Modifier.background(SelectedRowBackground) else Modifier,
-        endActions = if (onHelp != null) {
-            {
-                Box(
-                    Modifier.size(24.dp).clip(CircleShape).border(1.5.dp, SystemBlue, CircleShape).clickable(onClick = onHelp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("?", color = SystemBlue, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        } else null,
+    CheckRow(
+        checked = checked, title = title, summary = description, enabled = enabled,
+        sentence = title.endsWith("。"), onHelp = onHelp, onToggle = onToggle,
     )
 }
 
-/** The top area: title and one sentence; [tone] tints it. A line follows it. */
+/** The icon of an operation before a row's words: 18 across, placed by its drawing. */
 @Composable
-internal fun PlayerSheetHeading(
-    tone: Color? = null,
-    /** A dialog that is only a title and a few sentences has no line under its top. */
-    line: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val side = LocalDialogSidePadding.current
-    // A phone sheet's handle stands above, with its own space, and takes the tint too.
-    val sheet = LocalDialogSheetTop.current
-    if (sheet != null) {
-        DisposableEffect(tone) {
-            sheet.tone = tone
-            onDispose { sheet.tone = null }
+internal fun RowOperationIcon(icon: OperationIcon, tint: Color = PrimaryText) {
+    OperationIconImage(icon, tint, 18.dp, Modifier.operationIconInk(icon, 18.dp))
+}
+
+/**
+ * What an operation will do, one row for each registration or place, in the same card and on the
+ * same lines as every other list (the terminal's DialogResultList has its own). A nickname heads
+ * its row and what happens to it stands under it, a line each, in the colour of its state; where a
+ * place is meant and not a player, the row is a plain sentence. Where any row has an icon, all of
+ * them keep its column, so that the nicknames stand in one line.
+ */
+@Composable
+internal fun ResultRows(rows: List<com.abcccc.maimaiqueue.ResultRow>) {
+    val iconColumn = rows.any { it.icon != null }
+    FormCard {
+        rows.forEach { row ->
+            ListRow(
+                startAction = if (iconColumn) ({ LogRowIcon(row.icon, row.iconColor) }) else null,
+                bottomAction = row.card?.let { card ->
+                    {
+                        // The next group as the queue page draws its position, nicknames only.
+                        PlayerPositionRow(card.label, null, playing = false, overtime = false) { modifier ->
+                            card.nicknames.forEach { nickname ->
+                                Text(
+                                    nickname, color = PrimaryText, style = playerTextStyles.headline1, maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = modifier.background(CardBackground, RoundedCornerShape(ControlCorner)).padding(horizontal = 12.dp, vertical = 9.dp)
+                                        .evenLines(playerTextStyles.headline1.fontSize),
+                                )
+                            }
+                        }
+                    }
+                },
+            ) {
+                val place = row.place
+                if (place != null) {
+                    Text(place, color = PrimaryText, style = playerTextStyles.body1)
+                } else {
+                    row.name?.let { Text(it, color = PrimaryText, style = playerTextStyles.headline1) }
+                    row.outcomes.forEachIndexed { index, outcome ->
+                        val top = if (index == 0 && row.name == null) 0.dp else 2.dp
+                        Text(
+                            outcome.text, color = outcome.color, modifier = Modifier.padding(top = top),
+                            style = if (row.name == null) playerTextStyles.body1 else playerTextStyles.body2,
+                        )
+                    }
+                }
+            }
         }
     }
-    Column(
-        Modifier.fillMaxWidth()
-            .padding(start = side, end = side, top = if (sheet != null) 0.dp else 22.dp, bottom = 20.dp),
-        content = content
-    )
-    // Under a tinted top the line is the colour's edge and runs edge to edge; under a white top it
-    // stops at the margins (maintainer 2026-12-22: “第一个分割线还是改成不通首尾吧”).
-    if (line) {
-        HorizontalDivider(
-            Modifier.then(if (tone == null) Modifier.padding(horizontal = side) else Modifier),
-            color = DialogZoneLine,
-            thickness = 1.dp
+}
+
+/** Keep a pending command or a result with recovery instructions readable. */
+@Composable
+internal fun PersistentResult(
+    result: com.abcccc.maimaiqueue.phone.ResultBanner,
+    running: Boolean,
+    onClose: () -> Unit,
+) {
+    val color = when (result.kind) {
+        com.abcccc.maimaiqueue.phone.BannerKind.SUCCESS -> SuccessText
+        com.abcccc.maimaiqueue.phone.BannerKind.FAILURE -> Destructive
+        else -> SystemBlue
+    }
+    Card(
+        // A card on the cards' line, as every other; the colour is in its first line, not around it.
+        Modifier.fillMaxWidth().padding(horizontal = ControlEdge, vertical = 6.dp),
+        cornerRadius = CardCorner,
+        insideMargin = PaddingValues(0.dp),
+    ) {
+        ListRow(
+            modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
+            divider = false,
+            title = result.title,
+            titleColor = color,
+            summary = result.detail.ifBlank { null },
+            // A sign that can be pressed is not drawn in the colour of the words beside it.
+            endActions = if (running) null else ({
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = SystemBlue)
+                }
+            }),
         )
     }
 }

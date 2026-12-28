@@ -42,6 +42,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -53,7 +55,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
-import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -130,10 +131,12 @@ private fun LiquidGlassTabBar(
             return ((logicalX - horizontalPaddingPx) / tabWidthPx).toInt().coerceIn(tabs.indices)
         }
 
-        // The floating bar follows KernelSU's Miuix bottom bar: the whole bar takes the gesture.
-        // Pressing moves the pill and its ripple at once (a tap or drag does not switch the page
-        // yet); only letting go selects the tab, which starts the page's own switch animation.
-        val dragAnimation = remember(animationScope, tabs.size, density, isLtr) {
+        // A drag may stretch the glass, but only a tap can change pages.
+        val slop = LocalViewConfiguration.current.touchSlop
+        val dragAnimation = remember(animationScope, tabs.size, density, isLtr, totalWidthPx, slop) {
+            var pressedIndex = 0
+            var travel = Offset.Zero
+            var dragged = false
             DampedDragAnimation(
                 animationScope = animationScope,
                 initialValue = selectedIndex.coerceIn(tabs.indices).toFloat(),
@@ -143,10 +146,13 @@ private fun LiquidGlassTabBar(
                 pressedScale = 78f / 56f,
                 canDrag = { offset -> offset.x in 0f..totalWidthPx },
                 onDragStarted = { position ->
-                    updateValue(indexAt(position.x).toFloat())
+                    pressedIndex = indexAt(position.x)
+                    travel = Offset.Zero
+                    dragged = false
+                    updateValue(pressedIndex.toFloat())
                 },
                 onDragStopped = {
-                    val targetIndex = targetValue.fastRoundToInt().fastCoerceIn(0, tabs.lastIndex)
+                    val targetIndex = if (dragged) currentIndex else pressedIndex
                     if (currentIndex != targetIndex) {
                         currentIndex = targetIndex
                         onSelectedUpdated(targetIndex)
@@ -163,6 +169,8 @@ private fun LiquidGlassTabBar(
                     }
                 },
                 onDrag = { _, dragAmount ->
+                    travel += dragAmount
+                    if (travel.getDistance() > slop) dragged = true
                     if (tabWidthPx > 0f && dragAmount.x != 0f) {
                         updateValue(
                             (targetValue + dragAmount.x / tabWidthPx * if (isLtr) 1f else -1f)

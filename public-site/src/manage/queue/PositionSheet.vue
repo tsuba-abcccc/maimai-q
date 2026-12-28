@@ -139,7 +139,7 @@ function pairWithProfile() {
       :banner-subject="subject" @cancel="toMenu" />
 
     <template v-else-if="chosen.kind === 'pairConfirm'">
-      <!-- As the terminal: 选择现有登记 with the other registration of the position chosen already. -->
+      <!-- As the terminal: 选择朋友的登记 with the other registration of the position chosen already. -->
       <PairExisting v-if="registrations.length === 2" :scope="scope" :machine="machine" :single="registrations[0]"
         :preselected="registrations[1].registrationId" @back="toMenu" />
     </template>

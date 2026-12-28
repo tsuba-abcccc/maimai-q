@@ -1,25 +1,25 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.input.KeyboardType
 import com.abcccc.maimaiqueue.player.NotificationKind
 import com.abcccc.maimaiqueue.player.NotificationSettings
-import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 
 // The shared forms of QQ 号, 默认游玩偏好 and 排队通知 (profile pages P3, P4 and the creation
 // flow's same steps), drawn with Miuix's own controls.
 
-/** The sentence in the [TipCard] of 填写 QQ 号 when editing one's profile. */
+/** The sentence under the title of 填写 QQ 号 when editing one's profile. */
 internal const val QQ_PROFILE_TIP = "QQ 号用于登录玩家账户，也会显示在登记详情中，供现场联系。"
 
-/** The sentence in the [TipCard] of 填写 QQ 号 when creating a player profile. */
-internal const val QQ_CREATION_TIP = "QQ 号会与这份玩家资料绑定，并显示在登记详情中，供现场联系。"
+/** The sentence under the title of 填写 QQ 号 when creating a player profile. */
+internal const val QQ_CREATION_TIP = "QQ 号会显示在登记详情中，供现场联系。"
 
-/** The sentence in the [TipCard] of 选择默认游玩偏好 when editing one's profile. */
-internal const val PREFERENCE_PROFILE_TIP = "使用这份资料创建登记时，默认采用这里的选择。已有登记的本次游玩偏好不会改变。"
-
-/** The sentence in the [TipCard] of 选择默认游玩偏好 when creating a player profile. */
-internal const val PREFERENCE_CREATION_TIP = "使用这份资料创建登记时，默认采用这里的选择。"
+/** The sentence under the title of 选择默认游玩偏好 when editing one's profile. */
+internal const val PREFERENCE_PROFILE_TIP = "已有登记的本次游玩偏好不会改变。"
 
 /**
  * QQ 号: the Miuix text field for a numeric QQ number. [autoFocus] is for the creation flow's
@@ -31,8 +31,12 @@ internal fun QqField(
     onValueChange: (String) -> Unit,
     error: Boolean = false,
     autoFocus: Boolean = false,
+    onDone: (() -> Unit)? = null,
+    hasNext: Boolean = false,
+    /** Left out where the field is all its page has, under the page's own title. */
+    heading: Boolean = true,
 ) {
-    FormTitle("QQ 号")
+    if (heading) FormTitle("QQ 号") else Spacer(Modifier.height(14.dp))
     FormTextField(
         value = value,
         onValueChange = onValueChange,
@@ -40,7 +44,18 @@ internal fun QqField(
         error = error,
         keyboardType = KeyboardType.Number,
         autoFocus = autoFocus,
+        onDone = onDone,
+        hasNext = hasNext,
     )
+}
+
+@Composable
+internal fun QqVisibilityChoices(selected: String, onSelect: (String) -> Unit) {
+    FormTitle("QQ 显示范围")
+    RadioGroupCard {
+        RadioRow(selected == "TERMINAL_ONLY", "仅现场终端显示") { onSelect("TERMINAL_ONLY") }
+        RadioRow(selected == "PUBLIC_WEBSITE", "在所有设备上显示") { onSelect("PUBLIC_WEBSITE") }
+    }
 }
 
 private val playPreferenceOptions = listOf(
@@ -52,12 +67,13 @@ private val playPreferenceOptions = listOf(
 /** 默认游玩偏好: Miuix radio buttons for the three play preferences. */
 @Composable
 internal fun PlayPreferenceChoices(selected: String, onSelect: (String) -> Unit) {
-    FormTitle("默认游玩偏好")
-    FormCard {
+    // The page is named 默认游玩偏好 and has this one group: a heading would only say its title again.
+    Spacer(Modifier.height(14.dp))
+    RadioGroupCard {
         playPreferenceOptions.forEach { (value, title, summary) ->
-            RadioButtonPreference(
+            RadioRow(
                 title = title,
-                summary = summary,
+                description = summary,
                 selected = selected == value,
                 onClick = { onSelect(value) },
             )
@@ -77,17 +93,17 @@ internal fun NotificationSwitches(
     onEnabledChange: (Boolean) -> Unit,
     onKindChange: (NotificationKind, Boolean) -> Unit,
 ) {
-    FormTitle("排队通知")
+    FormTitle("通知开关")
     FormCard {
         FormSwitchRow(
             title = "接收排队通知",
-            description = NOTIFICATIONS_OFF_LINE,
+            description = null,
             checked = settings.enabled,
             enabled = enabled,
             onChange = onEnabledChange,
         )
     }
-    FormTitle("具体项目")
+    FormTitle("通知项目")
     FormCard {
         NotificationKind.entries.forEach { kind ->
             FormSwitchRow(

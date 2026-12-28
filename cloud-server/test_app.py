@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
@@ -15729,6 +15730,19 @@ class QueueStatusApiTest(unittest.TestCase):
         snapshot = self.remote_ready_snapshot(revision=revision, with_registration=True)
         snapshot["player_notices_supported"] = True
         snapshot["recent_events"] = list(events)
+        if any(notice["kind"] == "PLAYING" for event in events for notice in event["player_notices"]):
+            self.put_in_play(snapshot)
+        return snapshot
+
+    @staticmethod
+    def put_in_play(snapshot):
+        """The registration that waits plays now, as whoever is told that it does."""
+        machine = snapshot["machines"]["A"]
+        (position,) = machine["waiting_positions"]
+        machine.update(
+            playing=position["registrations"], playing_started_at=950_000,
+            waiting_positions=[], waiting_position_count=0,
+        )
         return snapshot
 
     def test_the_push_public_key_is_given_only_while_push_is_configured(self):
@@ -16210,6 +16224,417 @@ class QueueStatusApiTest(unittest.TestCase):
         self.app.config["PUSH_DISPATCHER"] = broken
         with self.assertLogs("maimai_q.push", "ERROR"):
             self.publish(self.noticed_snapshot(7, self.noticed_event(4, self.player_notice("LEFT"))))
+
+    # --- the server's own reminders for push: 即将轮到 and 签到时限将到 ------------------------------
+
+    SCAN_RULE = {"minutes": 45, "skipped_turns": 1, "scan": True}
+
+    def reminded_browser(self):
+        """A browser of the bound account; answers what it was sent since the last call."""
+        sent, _ = self.enable_push()
+        self.bind_web_account()
+        key, auth, keys = self.browser_keys()
+        self.assertEqual(201, self.subscribe(keys=keys).status_code)
+        return self.reader_of(sent, key, auth)
+
+    @staticmethod
+    def reader_of(sent, key, auth):
+        def read():
+            messages = [json.loads(decrypt_message(message["body"], key, auth)) for message in sent]
+            sent.clear()
+            return messages
+
+        read.sent = sent
+        return read
+
+    def queued(self, revision, *events, wait=12, machine="A", index=1, rule=None, captured_at=None, **fields):
+        """The player's registration waiting with these fields, in the snapshot of a terminal."""
+        snapshot = self.noticed_snapshot(revision, *events)
+        waiting = snapshot["machines"]["A"]["waiting_positions"]
+        waiting[0].update(index=index, estimated_wait_minutes=wait)
+        waiting[0]["registrations"][0].update(fields)
+        if index != 1:
+            waiting.insert(0, {
+                **waiting[0], "index": 1, "position_id": "c" * 24,
+                "registrations": [self.registration("d" * 24, "另一玩家")],
+            })
+            snapshot["machines"]["A"].update(registration_count=2, waiting_position_count=2)
+        if machine != "A":
+            snapshot["machines"][machine].update(
+                waiting_positions=waiting,
+                registration_count=snapshot["machines"]["A"]["registration_count"],
+                waiting_position_count=len(waiting),
+            )
+            snapshot["machines"]["A"].update(
+                waiting_positions=[], registration_count=0, waiting_position_count=0
+            )
+        if rule is not None:
+            snapshot["online_check_in"] = rule
+        if captured_at is not None:
+            snapshot["captured_at"] = captured_at
+        return snapshot
+
+    def playing_snapshot(self, revision):
+        return self.put_in_play(self.queued(revision))
+
+    def titles_after(self, read, snapshot):
+        self.publish(snapshot)
+        return [message["title"] for message in read()]
+
+    def test_the_next_group_is_pushed_once_for_each_of_its_turns(self):
+        read = self.reminded_browser()
+        self.publish(self.queued(5, index=2))
+        self.assertEqual([], read())
+        self.publish(self.queued(6, next_group=True))
+        headers = read.sent[0]["headers"]
+        self.assertEqual(("high", "600"), (headers["Urgency"], headers["TTL"]))
+        self.assertEqual(webpush.topic_header("a" * 24, "turn"), headers["Topic"])
+        (message,) = read()
+        message.pop("sent_at")
+        self.assertEqual(
+            {
+                "title": "即将轮到这份登记",
+                "body": "这份登记当前在位置 A1，约 12 分钟后游玩。请回到 左侧·机台 A 附近。",
+                "topic": "turn",
+                "category": "TURN",
+                "url": "https://queue.example.test/queue-status",
+                "notice_id": f"NEXT_GROUP:{'a' * 24}:A:0",
+                "registration_id": "a" * 24,
+                "quiet": False,
+            },
+            message,
+        )
+        again = ["即将轮到这份登记"]
+        # The terminal uploads every 30 seconds; pushed back, it is not said again either.
+        self.assertEqual([], self.titles_after(read, self.queued(6, next_group=True)))
+        self.assertEqual([], self.titles_after(read, self.queued(7, index=2)))
+        self.assertEqual([], self.titles_after(read, self.queued(8, next_group=True)))
+        # A round played; then a turn passed over on purpose, each of the three ways.
+        self.assertEqual([], self.titles_after(read, self.playing_snapshot(9)))
+        self.assertEqual(again, self.titles_after(read, self.queued(10, next_group=True)))
+        revision = 11
+        for field in ("deferred_once", "skips_one_turn", "temporarily_away"):
+            still_next = self.queued(revision, next_group=True, **{field: True})
+            self.assertEqual([], self.titles_after(read, still_next), field)
+            self.assertEqual([], self.titles_after(read, self.queued(revision + 1, **{field: True})), field)
+            self.assertEqual(again, self.titles_after(read, self.queued(revision + 2, next_group=True)), field)
+            revision += 3
+        # Marked as absent while it stays in the queue.
+        for number, kind in enumerate(("NO_SHOW_DEFERRED", "NO_SHOW_PASSED", "NO_SHOW_MOVED"), 1):
+            notice = self.player_notice(kind, topic="absence", title=kind)
+            absent = self.queued(revision, self.noticed_event(number, notice), index=2)
+            self.assertEqual([kind], self.titles_after(read, absent))
+            self.assertEqual(again, self.titles_after(read, self.queued(revision + 1, next_group=True)), kind)
+            revision += 2
+        # One more turn missed, or at the other machine: another turn.
+        missed = self.queued(revision, next_group=True, temporary_away_skipped_turns=1)
+        self.assertEqual(again, self.titles_after(read, missed))
+        self.publish(self.queued(revision + 1, machine="B", next_group=True, temporary_away_skipped_turns=1))
+        self.assertIn("当前在位置 B1，", read()[0]["body"])
+
+        # What was said is kept only for registrations in the queue.
+        self.assertEqual(3, self.sql("SELECT COUNT(*) FROM queue_push_reminder")[0][0])
+        self.publish(self.remote_ready_snapshot(revision=revision + 2))
+        self.assertEqual(0, self.sql("SELECT COUNT(*) FROM queue_push_reminder")[0][0])
+
+    def test_the_apps_notices_do_not_hold_the_servers_reminders(self):
+        read = self.reminded_browser()
+        bearer = {"Authorization": f"Bearer {self.mobile_login().get_json()['session_token']}"}
+        url = "/api/player-account/status"
+        app_client = self.app.test_client()
+        cursor = app_client.get(url, headers=bearer).get_json()["latest_event_cursor"]
+        self.publish(self.queued(5, next_group=True))
+        self.assertEqual(1, len(read()))
+        answer = app_client.get(url, query_string={"after_event": cursor}, headers=bearer).get_json()
+        self.assertEqual([], answer["notices"])
+        self.assertTrue(answer["registrations"][0]["next_group"])
+
+    def test_the_wait_of_the_next_group_is_written_as_everywhere(self):
+        read = self.reminded_browser()
+        for number, (fields, expected) in enumerate((
+            ({"wait": 0}, "，预计很快可以游玩。"),
+            ({"wait": None}, "这份登记当前在位置 A1。请回到"),
+            ({"wait": 75}, "，约 1 小时 15 分钟后游玩。"),
+            ({"wait": 121}, "，2 小时以上后游玩。"),
+        )):
+            self.publish(self.playing_snapshot(5 + 2 * number))
+            self.publish(self.queued(6 + 2 * number, next_group=True, **fields))
+            self.assertIn(expected, read()[0]["body"])
+        # The words are the website's and the app's: the cases both of them are held to.
+        cases = json.loads(
+            (
+                Path(__file__).resolve().parent.parent
+                / "android/player-client/src/test/resources/web-parity-fixtures.json"
+            ).read_text(encoding="utf-8")
+        )["cases"]
+        seen = Counter()
+        for case in cases:
+            args = case["args"]
+            if case["fn"] == "wait.formatWaitAmount":
+                actual = app_module.wait_amount_text(args["minutes"], args["earliest"])
+                self.assertEqual(case["result"], actual)
+            elif case["fn"] == "paired.uncertainEstimateText":
+                actual = app_module.registration_wait_text({
+                    "machine_operational": True,
+                    "estimated_wait_minutes": args["minutes"],
+                    "estimated_wait_uncertain": True,
+                })
+                self.assertEqual(case["result"], actual)
+            elif case["fn"] == "actions.onlineCheckInTexts":
+                rule = {"scan": False, **(args["rule"] or {})}
+                self.assertEqual(case["result"][3], app_module.check_in_how_text(rule, True))
+                self.assertEqual(case["result"][8], app_module.check_in_how_text(rule, False))
+            else:
+                continue
+            seen[case["fn"]] += 1
+        self.assertEqual(3, len(seen))
+
+    def test_a_notice_of_the_terminal_about_the_same_replaces_the_reminder(self):
+        read = self.reminded_browser()
+        self.publish(self.playing_snapshot(5))
+        withdrawn = self.player_notice("WITHDRAWN", "TURN", topic="turn", title="登记已撤回至等待顺序")
+        back = self.queued(6, self.noticed_event(1, withdrawn), next_group=True)
+        self.assertEqual(["登记已撤回至等待顺序"], self.titles_after(read, back))
+        self.assertEqual([], self.titles_after(read, self.queued(7, next_group=True)))
+        # One too old to be pushed replaces nothing.
+        self.publish(self.playing_snapshot(8))
+        late = self.queued(9, self.noticed_event(2, withdrawn), next_group=True)
+        late["recent_events"][0]["occurred_at"] = late["captured_at"] - 11 * 60 * 1000
+        self.assertEqual(["即将轮到这份登记"], self.titles_after(read, late))
+
+    def test_a_turn_that_is_over_again_is_not_pushed(self):
+        # The terminal had no connection for a while: the round began and passed in one upload.
+        read = self.reminded_browser()
+        self.assertEqual([], self.titles_after(read, self.queued(5, index=2)))
+        for number, kind in enumerate(("PLAYING", "ARRIVED"), 1):
+            began = self.player_notice(kind, "TURN", topic="turn", title="现在轮到你游玩")
+            passed = self.player_notice("NO_SHOW_PASSED", topic="absence", title="未到场，已轮空一次")
+            next_again = self.queued(5 + number, next_group=True)
+            next_again["recent_events"] = [
+                self.noticed_event(2 * number, began), self.noticed_event(2 * number + 1, passed)
+            ]
+            self.assertEqual(
+                ["未到场，已轮空一次", "即将轮到这份登记"], self.titles_after(read, next_again), kind
+            )
+        # The app is given it as before, and leaves it out by itself.
+        self.assertEqual(
+            {"PLAYING", "ARRIVED", "NO_SHOW_PASSED"},
+            {row["kind"] for row in self.sql("SELECT kind FROM queue_event_notice")},
+        )
+
+    def test_push_switched_on_later_still_tells_the_turn_and_the_time_to_check_in(self):
+        sent, _ = self.enable_push()
+        self.bind_web_account()
+        key, auth, keys = self.browser_keys()
+        read = self.reader_of(sent, key, auth)
+        self.publish(self.queued(5, next_group=True))
+        self.assertEqual(0, self.sql("SELECT COUNT(*) FROM queue_push_reminder")[0][0])
+        self.assertEqual(201, self.subscribe(keys=keys).status_code)
+        self.assertEqual(["即将轮到这份登记"], self.titles_after(read, self.queued(6, next_group=True)))
+        self.assertEqual([], self.titles_after(read, self.queued(7, next_group=True)))
+
+        self.sql("DELETE FROM player_push_subscription")
+        self.publish(self.check_in_snapshot(8, 8))
+        self.assertEqual(201, self.subscribe(keys=keys).status_code)
+        with self.app.app_context():
+            app_module.run_management_checks()
+        self.assertEqual(["请在 18:49 前签到"], [message["title"] for message in read()])
+
+    def test_a_new_queue_starts_without_what_was_said_before(self):
+        read = self.reminded_browser()
+        self.assertEqual(["即将轮到这份登记"], self.titles_after(read, self.queued(5, next_group=True)))
+        ((before,),) = self.sql("SELECT queue_id FROM queue_push_reminder")
+        following = self.queued(1, next_group=True)
+        following["queue_id"] = "00000000-0000-0000-0000-0000000000bb"
+        self.assertEqual(["即将轮到这份登记"], self.titles_after(read, following))
+        ((after,),) = self.sql("SELECT queue_id FROM queue_push_reminder")
+        self.assertNotEqual(before, after)
+
+    def test_health_needs_the_table_of_the_reminders(self):
+        self.assertEqual(200, self.client.get("/healthz").status_code)
+        self.sql("DROP TABLE queue_push_reminder")
+        self.assertEqual(503, self.client.get("/healthz").status_code)
+        # As a server of the version before finds it at its first start.
+        app_module.initialize_database(self.database_path)
+        self.assertEqual(200, self.client.get("/healthz").status_code)
+
+    def test_the_next_group_is_told_to_check_in_first(self):
+        read = self.reminded_browser()
+        pending = {"next_group": True, "online_registration_pending_check_in": True, "wait": None}
+        self.publish(self.queued(5, rule=self.SCAN_RULE, **pending))
+        (message,) = read()
+        self.assertEqual(
+            (
+                "即将轮到，请尽快签到",
+                "这份线上登记尚未签到。轮到进入游玩位置时仍未签到，这份登记会轮空一次并移至队尾。",
+                "check_in",
+                "CHECK_IN",
+            ),
+            tuple(message[field] for field in ("title", "body", "topic", "category")),
+        )
+        self.publish(self.queued(6, rule=self.SCAN_RULE, temporary_away_skipped_turns=1, **pending))
+        self.assertEqual(
+            "这份线上登记尚未签到。轮到进入游玩位置时仍未签到，这份登记会自动移除。", read()[0]["body"]
+        )
+
+    def test_the_reminders_follow_the_players_settings(self):
+        read = self.reminded_browser()
+        everything = {"notification_enabled": True, **{field: True for field in self.FOUR_KINDS}}
+
+        def published(revision, settings, **fields):
+            profile = self.client.get("/api/player-account").get_json()["account"]["profile"]
+            changed = self.client.patch(
+                "/api/player-account/profile",
+                json={"expected_profile_revision": profile["profile_revision"], **everything, **settings},
+                headers=self.csrf_headers(self.client),
+            )
+            self.assertEqual(200, changed.status_code, changed.get_json())
+            self.publish(self.queued(revision, rule=self.SCAN_RULE, **fields))
+            return [(message["title"], message["category"]) for message in read()]
+
+        self.assertEqual([], published(5, {"notify_turn": False}, next_group=True))
+        # Switched on later, it does not come late.
+        self.assertEqual([], published(6, {}, next_group=True))
+        pending = {"next_group": True, "online_registration_pending_check_in": True, "wait": None}
+        self.assertEqual(
+            [("即将轮到，请尽快签到", "TURN")],
+            published(7, {"notify_check_in": False}, temporary_away_skipped_turns=1, **pending),
+        )
+        self.assertEqual(
+            [("即将轮到，请尽快签到", "CHECK_IN")],
+            published(8, {"notify_turn": False}, temporary_away_skipped_turns=2, **pending),
+        )
+        neither = {"notify_turn": False, "notify_check_in": False}
+        self.assertEqual([], published(9, neither, temporary_away_skipped_turns=3, **pending))
+        self.assertEqual(
+            [], published(10, {"notification_enabled": False}, machine="B", **pending)
+        )
+
+    def check_in_snapshot(self, revision, minutes_left, rule=None, **fields):
+        """An online registration with this much of its time to check in left, at 18:41."""
+        captured_at = 1_795_862_460_000  # 2026-11-28 18:41 in Asia/Shanghai
+        rule = rule or self.SCAN_RULE
+        return self.queued(
+            revision, rule=rule, captured_at=captured_at, wait=None,
+            online_registration_pending_check_in=True,
+            created_at=captured_at - 60 * 60_000,
+            online_check_in_started_at=captured_at - int((rule["minutes"] - minutes_left) * 60_000),
+            **fields,
+        )
+
+    def test_the_end_of_the_time_to_check_in_is_pushed_once(self):
+        read = self.reminded_browser()
+        self.assertEqual([], self.titles_after(read, self.check_in_snapshot(5, 10.5)))
+        self.publish(self.check_in_snapshot(6, 10))
+        (message,) = read()
+        self.assertEqual(
+            (
+                "请在 18:51 前签到",
+                "这份线上登记尚未签到，超过时限会自动移除。请到现场扫描现场终端首页的二维码完成签到。",
+                "check_in",
+                "CHECK_IN",
+            ),
+            tuple(message[field] for field in ("title", "body", "topic", "category")),
+        )
+        self.assertEqual([], self.titles_after(read, self.check_in_snapshot(7, 10)))
+        # A new time limit (回溯) is another one; one that is over is not told.
+        self.assertEqual(["请在 18:46 前签到"], self.titles_after(read, self.check_in_snapshot(8, 5)))
+        self.assertEqual([], self.titles_after(read, self.check_in_snapshot(9, 0)))
+        # Its turn comes in the same upload: only the one with the time.
+        both = self.check_in_snapshot(10, 7, next_group=True)
+        self.assertEqual(["请在 18:48 前签到"], self.titles_after(read, both))
+        self.assertEqual([], self.titles_after(read, self.check_in_snapshot(11, 7, next_group=True)))
+        # An older terminal: 30 minutes, and without the scan.
+        older = self.check_in_snapshot(12, 4, rule={"minutes": 30, "skipped_turns": 0})
+        self.publish(older)
+        self.assertIn("或在现场终端点按你的登记并选择“已到场”。", read()[0]["body"])
+
+    def test_the_time_to_check_in_stands_still_on_a_stopped_machine(self):
+        read = self.reminded_browser()
+
+        def stopped(revision, minutes_left):
+            snapshot = self.check_in_snapshot(revision, minutes_left)
+            snapshot["machines"]["A"].update(
+                operational=False, stop_reason="MAINTENANCE", stopped_at=snapshot["captured_at"] - 60_000
+            )
+            return snapshot
+
+        self.assertEqual([], self.titles_after(read, stopped(5, 12)))
+        self.assertEqual([], self.titles_after(read, stopped(6, 9)))
+        with self.app.app_context():
+            app_module.run_management_checks()
+        self.assertEqual([], read())
+        self.assertEqual(0, self.sql("SELECT COUNT(*) FROM queue_push_reminder")[0][0])
+        self.assertEqual([], self.titles_after(read, stopped(7, -5)))
+        # Restored: the whole time again, and its last ten minutes are told.
+        self.assertEqual([], self.titles_after(read, self.check_in_snapshot(8, 45)))
+        self.assertEqual(["请在 18:50 前签到"], self.titles_after(read, self.check_in_snapshot(9, 9)))
+
+    def test_the_end_of_the_time_to_check_in_is_pushed_while_the_terminal_is_offline(self):
+        read = self.reminded_browser()
+        self.publish(self.check_in_snapshot(5, 25, next_group=False))
+        received_at = self.sql("SELECT received_at FROM queue_snapshot")[0][0]
+
+        def checked(minutes_later):
+            with self.app.app_context():
+                app_module.run_management_checks(received_at + int(minutes_later * 60))
+            return [message["title"] for message in read() if message["topic"] == "check_in"]
+
+        # By the terminal's clock, which in this test is far from the server's.
+        self.assertEqual([], checked(14.5))
+        self.assertEqual(["请在 19:06 前签到"], checked(15))
+        self.assertEqual([], checked(15.5))
+        self.assertEqual([], checked(26))
+
+    def test_the_periodic_checks_never_tell_a_turn(self):
+        read = self.reminded_browser()
+        # A server just updated, with a snapshot of last night in its database.
+        self.publish(self.queued(5, next_group=True))
+        self.assertEqual(1, len(read()))
+        self.sql("DELETE FROM queue_push_reminder")
+        with self.app.app_context():
+            app_module.run_management_checks()
+        self.assertEqual([], read())
+        self.assertEqual(["即将轮到这份登记"], self.titles_after(read, self.queued(6, next_group=True)))
+
+    def test_a_kept_profile_is_told_how_it_checks_in(self):
+        sent, _ = self.enable_push()
+        self.publish(self.remote_ready_snapshot(revision=4, with_registration=True))
+        browser, csrf, _ = self.keep_profile(client=None)
+        key, auth, keys = self.browser_keys()
+        saved = browser.post(
+            "/api/player-profile-memory/push/subscriptions",
+            json={"endpoint": self.push_endpoint, "keys": keys},
+            headers=csrf,
+        )
+        self.assertEqual(201, saved.status_code, saved.get_json())
+        read = self.reader_of(sent, key, auth)
+        expected = (
+            "这份线上登记尚未签到，超过时限会自动移除。签到前需要绑定玩家账户。请在现场终端点按这份登记"
+            "并选择“扫码签到”，再用此设备扫描现场终端上的二维码，绑定后自动完成签到。"
+        )
+        self.publish(self.check_in_snapshot(5, 10))
+        self.assertEqual([expected], [message["body"] for message in read()])
+        # What is left of an account whose profile is not bound any more is no account.
+        self.sql(
+            "INSERT INTO player_account SELECT 'left-over', device_id, profile_id, x'00', x'00', 0, 0, 0"
+            " FROM player_profile"
+        )
+        self.sql("DELETE FROM queue_push_reminder")
+        with self.app.app_context():
+            app_module.run_management_checks()
+        self.assertEqual([expected], [message["body"] for message in read()])
+
+    def test_reminders_that_fail_never_fail_the_upload(self):
+        self.reminded_browser()
+        with patch.object(app_module, "take_up_reminders", side_effect=RuntimeError("broken")):
+            with self.assertLogs("maimai_q.push", "ERROR"):
+                self.publish(self.queued(5, next_group=True))
+        self.assertEqual(5, self.sql("SELECT revision FROM queue_snapshot")[0][0])
+
+    def test_without_push_no_reminder_is_taken_up(self):
+        self.publish(self.queued(5, next_group=True))
+        self.assertEqual(0, self.sql("SELECT COUNT(*) FROM queue_push_reminder")[0][0])
 
     # --- 扫码签到 while no registration can be made (1.2.0) -------------------------------------
 
@@ -19864,7 +20289,7 @@ class QueueStatusApiTest(unittest.TestCase):
             ),
             409,
             "OWN_MOVE_INTO_PLAYING",
-            "不能将本人的登记补入至游玩位置；需要时，请由其他玩家或现场终端操作。",
+            "不能将你的登记补入至游玩位置；需要时，请由其他玩家或现场终端操作。",
         )
         for registration_ids in (["c" * 24], ["d" * 24, "a" * 24]):
             with self.subTest(registration_ids=registration_ids):
@@ -19896,6 +20321,58 @@ class QueueStatusApiTest(unittest.TestCase):
                 headers=terminal_headers,
             ).status_code,
         )
+
+    def test_a_player_starts_the_next_round_and_a_no_show_can_leave_the_position_empty(self):
+        # Maintainer 2026-12-27: 进入游玩位置 from a phone, only for a terminal that lists it.
+        older, terminal_headers = self.remote_operations_ready()
+        self.assert_refused(
+            self.player_action(older, "01", action="ENTER_PLAYING_POSITION"),
+            409,
+            "PLAYER_QUEUE_ACTION_UNSUPPORTED",
+            "现场终端不能执行这项操作。",
+        )
+        types = ["FINISH_ROUND", "MARK_NO_SHOW", "REMOVE_REGISTRATIONS", "ENTER_PLAYING_POSITION"]
+        newer, _ = self.remote_operations_snapshot(revision=12, player_queue_action_types=types)
+        self.publish_additions(newer, terminal_headers)
+        self.assertEqual(types, self.player_queue()["player_queue_actions"]["operations"])
+        # Someone plays: there is no round to start.
+        self.assert_refused(
+            self.player_action(newer, "02", action="ENTER_PLAYING_POSITION"),
+            409,
+            "QUEUE_CONTEXT_CHANGED",
+            "现场队列已经更新，请刷新后重试。",
+        )
+        # A no-show: the next round starts by itself for pages that say so, and not where the page asks.
+        def no_show(number, **fields):
+            answer = self.player_action(
+                newer, number, action="MARK_NO_SHOW", registration_ids=["c" * 24],
+                no_show_resolution="MOVE_TO_TAIL", **fields
+            )
+            self.assertEqual(202, answer.status_code, answer.get_json())
+            self.sql("UPDATE terminal_command SET status = 'APPLIED' WHERE status = 'PENDING'")
+            return answer.get_json()["payload"]["start_next_when_playing_becomes_empty"]
+
+        self.assertIs(True, no_show("03"))
+        self.assertIs(False, no_show("04", start_next_when_playing_becomes_empty=False))
+        for number, fields in (
+            ("05", {"action": "MARK_NO_SHOW", "registration_ids": ["c" * 24], "no_show_resolution": "REMOVE",
+                    "start_next_when_playing_becomes_empty": "no"}),
+            ("06", {"action": "REMOVE_REGISTRATIONS", "registration_ids": ["c" * 24],
+                    "start_next_when_playing_becomes_empty": False}),
+            ("07", {"action": "ENTER_PLAYING_POSITION", "registration_ids": ["a" * 24]}),
+        ):
+            with self.subTest(number=number):
+                self.assertEqual(400, self.player_action(newer, number, **fields).status_code)
+
+        empty, _ = self.remote_operations_snapshot(revision=13, player_queue_action_types=types)
+        empty["machines"]["A"]["playing"] = []
+        empty["machines"]["A"]["playing_started_at"] = None
+        empty["machines"]["A"]["registration_count"] = 2
+        self.publish_additions(empty, terminal_headers)
+        entered = self.player_action(empty, "08", action="ENTER_PLAYING_POSITION")
+        self.assertEqual(202, entered.status_code, entered.get_json())
+        payload = entered.get_json()["payload"]
+        self.assertEqual(("ENTER_PLAYING_POSITION", []), (payload["action"], payload["registration_ids"]))
 
     def only_confirming_scan(self, number, client=None, headers=None):
         client = client or self.client
@@ -19964,7 +20441,7 @@ class QueueStatusApiTest(unittest.TestCase):
                     "kind": "ON_SITE_CONFIRMED",
                     "allowed": False,
                     "reason": "NOT_QUEUED",
-                    "reason_text": "本人当前没有正在排队的登记。",
+                    "reason_text": "你当前没有正在排队的登记。",
                     "registration_id": None,
                     "machine_id": None,
                 },
@@ -20200,7 +20677,7 @@ class QueueStatusApiTest(unittest.TestCase):
         own_removal = self.player_action(
             snapshot, "05", action="REMOVE_REGISTRATIONS", registration_ids=["a" * 24]
         )
-        self.assert_refused(own_removal, 409, "OWN_REGISTRATION", "移除本人的登记，请使用“退出排队”。")
+        self.assert_refused(own_removal, 409, "OWN_REGISTRATION", "移除你的登记，请使用“退出排队”。")
         own_position = self.player_action(
             snapshot, "06", action="ADVANCE_TO_WAITING_POSITION", registration_ids=["a" * 24]
         )
@@ -20208,7 +20685,7 @@ class QueueStatusApiTest(unittest.TestCase):
             own_position,
             409,
             "OWN_POSITION",
-            "不能推进至本人登记所在的位置；需要时，请由其他玩家或现场终端操作。",
+            "不能推进至你的登记所在的位置；需要时，请由其他玩家或现场终端操作。",
         )
         self.assertEqual([], self.player_queue_action_rows())
 
@@ -20234,8 +20711,8 @@ class QueueStatusApiTest(unittest.TestCase):
         )
 
     def test_a_player_may_end_but_not_remove_or_mark_absent_their_own_registration(self):
-        own_removal = "移除本人的登记，请使用“退出排队”。"
-        own_no_show = "这个位置中有本人的登记，不能记录为未到场。"
+        own_removal = "移除你的登记，请使用“退出排队”。"
+        own_no_show = "这个位置中有你的登记，不能记录为未到场。"
         # Waiting: 未到场 of the own position is refused; another's round may be removed.
         snapshot, terminal_headers = self.remote_operations_ready()
         self.assert_refused(
@@ -20295,7 +20772,7 @@ class QueueStatusApiTest(unittest.TestCase):
             ),
             409,
             "OWN_NO_SHOW",
-            "这个位置中有本人的登记，不能记录为未到场。",
+            "这个位置中有你的登记，不能记录为未到场。",
         )
 
     def test_a_round_may_be_ended_by_a_player_only_once_it_is_under_way(self):

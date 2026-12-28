@@ -146,6 +146,38 @@ class OnlineJoinTest {
     }
 
     @Test
+    fun theMachineOfTheLastJoinComesFirstThenTheShortestWait() {
+        val context = context()
+        fun chosen(last: String?, now: Long = this.now, context: OnlineJoinContext = context()): Pair<String, String>? {
+            val answer = lookupAnswer()
+            answer.getJSONObject("profile").put("last_joined_machine_id", last ?: JSONObject.NULL)
+            val lookup = OnlineJoinRules.readLookup(answer, context)!!
+            return OnlineJoinRules.preselectedMachine(lookup.machines, lookup.profile, context, now)?.let { it.first.id to it.second }
+        }
+        assertEquals("the longer wait, but the one joined last", "A" to "已选择上次加入排队的机台", chosen("A"))
+        assertEquals("B" to "尚未加入排队，已选择新登记预计等待最短的机台", chosen(null))
+        assertEquals("a machine that is gone", "B" to "已选择新登记预计等待最短的机台", chosen("D"))
+        assertEquals("not one that would run past closing", "B" to "已选择新登记预计等待最短的机台", chosen("A", context = context(closesAt = now + 30 * 60_000)))
+        assertNull("nothing to choose from", OnlineJoinRules.preselectedMachine(emptyList(), null, context, now))
+    }
+
+    @Test
+    fun aReadingOfTheOwnProfileThatCannotStartSaysSoInsteadOfWaiting() {
+        val own = OnlineJoinFlow(ScriptedJoin(), noWait, OnlineJoinAudience.SELF) { "req-1" }
+        val refused = own.lookUp("1234", context())
+        assertEquals(OnlineJoinStep.SELF_ERROR, refused.step)
+        assertEquals(OnlineJoinRules.QQ_INVALID, refused.error)
+
+        val unread = OnlineJoinFlow(ScriptedJoin(), noWait, OnlineJoinAudience.SELF) { "req-1" }.cannotLookUp()
+        assertEquals(OnlineJoinStep.SELF_ERROR, unread.step)
+        assertEquals(OnlineJoinRules.LOOKUP_FAILED, unread.error)
+
+        // The page with the QQ field stays, the reason under the field.
+        val other = OnlineJoinFlow(ScriptedJoin(), noWait, OnlineJoinAudience.OTHER) { "req-1" }
+        assertEquals(OnlineJoinStep.LOOKUP, other.lookUp("1234", context()).step)
+    }
+
+    @Test
     fun aChangedQueueAsksForANewLookup() {
         val server = ScriptedJoin("lookup" to { lookupAnswer("SOLO") })
         val flow = OnlineJoinFlow(server, noWait, OnlineJoinAudience.SELF) { "req-1" }
@@ -183,7 +215,8 @@ class OnlineJoinTest {
     @Test
     fun lookupProblemsUseTheWebsitesSentences() {
         val flow = OnlineJoinFlow(ScriptedJoin(), noWait, OnlineJoinAudience.OTHER)
-        assertEquals("请输入 5 至 12 位数字的 QQ 号。", flow.lookUp("1234", context()).error)
+        assertEquals("QQ 号应为 5 至 12 位数字。", flow.lookUp("1234", context()).error)
+        assertEquals("请输入 QQ 号。", flow.lookUp(" ", context()).error)
         val incomplete = OnlineJoinFlow(
             ScriptedJoin("lookup" to { JSONObject().put("profile", JSONObject().put("nickname", "北川")) }),
             noWait, OnlineJoinAudience.SELF

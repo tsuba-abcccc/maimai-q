@@ -28,7 +28,7 @@ const DONE_TEXT = '请在现场终端继续操作。'
 const EXPIRED_TEXT = '二维码已过期，请在现场终端上重新操作。'
 const NOT_FOUND_TEXT = '二维码无效或已过期，请在现场终端上重新操作。'
 const REFUSAL_TEXT = '这项操作须由这份登记的玩家本人确认。'
-const SIGN_IN_TEXT = '请先登录本人的玩家账户。'
+const SIGN_IN_TEXT = '请先登录玩家账户。'
 const CONNECTION_TEXT = '暂时无法连接服务端，请稍后重试。'
 
 // LOADING, SIGN_IN, READY, DONE or FAILED (with [failure]).

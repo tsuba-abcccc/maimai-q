@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { logEntryIconName, logTitleOperation, menuLogAgo, menuLogKind, menuLogRows } from '../src/queue/menuLogRows.js'
+import { logEntryIconName, logTitleOperation, menuLogAgo, menuLogKind, menuLogRows, menuLogTime } from '../src/queue/menuLogRows.js'
 
 const item = (title) => ({ title, clock: '08:00', icon: null, time: null })
 
@@ -27,6 +27,10 @@ test('how long ago, within half an hour only', () => {
   assert.equal(menuLogAgo(0, 5 * 60_000), '5 分钟前')
   assert.equal(menuLogAgo(0, 31 * 60_000), '')
   assert.equal(menuLogAgo(null, 0), '')
+  // One time only: how long ago while it is recent, the clock time after that.
+  assert.equal(menuLogTime({ clock: '13:05', time: 0 }, 5 * 60_000), '5 分钟前')
+  assert.equal(menuLogTime({ clock: '13:05', time: 0 }, 31 * 60_000), '13:05')
+  assert.equal(menuLogTime({ clock: '13:05', time: null }, 0), '13:05')
 })
 
 test('an old entry names its operation by its title', () => {

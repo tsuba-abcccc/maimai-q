@@ -1,6 +1,5 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -10,42 +9,34 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.abcccc.maimaiqueue.PageBackground
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 internal val LocalBarSpace = compositionLocalOf { 0.dp }
 internal val LocalGlassPage = compositionLocalOf<Backdrop?> { null }
 
+/**
+ * The pages of the bottom bar with the bar floating over them. The bar is not shown on the scan
+ * page, which is full-screen and left with 返回. [checkIn]: see [AppTabBar]. [notice] stands over
+ * the pages right above the bar, before the fade that hides what scrolls behind the bar.
+ */
 @Composable
-internal fun PlayerFrame(tab: AppTab, select: (AppTab) -> Unit, content: @Composable () -> Unit) {
-    val a = LocalAppearance.current
-    val page = PageBackground
-    val capture = rememberLayerBackdrop {
-        drawRect(page)
-        drawContent()
-    }
-    val glass = a.floating && a.glass && Build.VERSION.SDK_INT >= 33
+internal fun PlayerFrame(tab: AppTab, select: (AppTab) -> Unit, checkIn: Boolean = false, notice: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     val density = LocalDensity.current
-    var bottom by remember { mutableStateOf(84.dp) }
+    var bottom by remember { mutableStateOf(104.dp) }
+    val bar = tab != AppTab.SCAN
     Box(Modifier.fillMaxSize().background(PageBackground)) {
-        CompositionLocalProvider(LocalBarSpace provides if (a.floating) bottom + 12.dp else 12.dp) {
+        // A page ends 20 above this (PlayerScaffold): its last item stays clear of the bar.
+        CompositionLocalProvider(LocalBarSpace provides if (bar) bottom - BarFade else 0.dp) {
+            Box(Modifier.fillMaxSize().background(PageBackground)) { content() }
+        }
+        if (bar) {
             Box(
-                Modifier.fillMaxSize()
-                    .padding(bottom = if (a.floating) 0.dp else bottom)
-                    .then(if (glass) Modifier.layerBackdrop(capture) else Modifier)
-                    .background(PageBackground)
+                Modifier.align(Alignment.BottomCenter).onSizeChanged {
+                    bottom = with(density) { it.height.toDp() }
+                }
             ) {
-                content()
+                AppTabBar(tab, checkIn, select)
             }
         }
-        Box(
-            Modifier.align(Alignment.BottomCenter).onSizeChanged {
-                bottom = with(density) { it.height.toDp() }
-            }
-        ) {
-            CompositionLocalProvider(LocalGlassPage provides if (glass) capture else null) {
-                AppTabBar(tab, select)
-            }
-        }
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = if (bar) bottom - BarFade else 0.dp)) { notice() }
     }
 }

@@ -153,7 +153,7 @@ fun alreadyQueuedStatus(registration: com.abcccc.maimaiqueue.player.AccountRegis
     val minutes = registration.estimatedWaitMinutes
     val title = when {
         registration.onlineRegistrationPendingCheckIn -> "线上登记仍待现场签到"
-        playing -> "现在轮到本人游玩"
+        playing -> "现在轮到你游玩"
         minutes == null -> "正在排队"
         minutes <= 0 -> "很快可以游玩"
         else -> "${com.abcccc.maimaiqueue.player.WaitEstimateCopy.formatWaitAmount(minutes)}后游玩"
@@ -203,6 +203,8 @@ class LoginState {
     var password by mutableStateOf("")
     var error by mutableStateOf("")
     var submitting by mutableStateOf(false)
+    /** [error] is about what was typed: the field turns red. Not so when the server could not be reached. */
+    var fieldError by mutableStateOf(false)
     var forgotPasswordVisible by mutableStateOf(false)
     /** PROFILE or NONE when the QQ number has no 玩家账户; null from servers before 2026-11-29. */
     var lookupState by mutableStateOf<String?>(null)
@@ -324,20 +326,73 @@ class AppState(private val context: Context) {
     // 机厅与系统 (Q6)
     val venueSystem = VenueSystemState()
 
-    fun savedVenues(): List<SavedVenue> = graph.preferences.venues()
+    var savedVenues by mutableStateOf(graph.preferences.venues())
+        private set
+
+    fun venueLoginKind(saved: SavedVenue): String? = graph.tokens.kind(saved.origin)
+
+    /** Forget just this phone's access. Nothing here changes a registration or deletes a profile. */
+    fun removeVenue(saved: SavedVenue) {
+        if (saved !in savedVenues) return
+        val here = venue?.origin == saved.origin
+        val token = graph.tokens.read(saved.origin)
+        val kept = venueLoginKind(saved) == SecureTokens.MEMORY
+        if (here) {
+            com.abcccc.maimaiqueue.player.app.reminders.ReminderService.stop(context)
+            com.abcccc.maimaiqueue.player.app.reminders.ReminderService.forgetTerminalOffline(context)
+        }
+        graph.tokens.remove(saved.origin)
+        val next = graph.preferences.removeVenue(saved)
+        savedVenues = graph.preferences.venues()
+        queueCache(saved).delete()
+        if (token != null) {
+            // Use only the old session, even if this venue is added and signed in to again.
+            scope.launch(Dispatchers.IO) {
+                val api = PlayerApi(saved.origin, graph.http) { token }
+                runCatching { if (kept) api.forgetProfile() else api.logout() }
+            }
+        }
+        if (!here) return
+        notificationAction = null
+        ownActions.banner = null
+        profileBanner = null
+        detailToReopen = null
+        venueSystem.versions = null
+        venueSystem.selectedVersion = null
+        address = ""
+        addressError = ""
+        login.reset()
+        login.qq = ""
+        tab = AppTab.QUEUE
+        if (next == null) {
+            signedIn = false
+            profileKept = false
+            repository = null
+            venue = null
+            screen = Screen.Welcome
+        } else {
+            open(next)
+            screen = Screen.Main
+            scope.launch { repository?.refresh() }
+        }
+    }
 
     fun openVenueSystem() {
         screen = Screen.VenueSystem
-        val api = api() ?: return
+        val source = venue?.origin ?: return
+        val api = graph.api(source)
         venueSystem.loading = true
         scope.launch {
             try {
-                venueSystem.versions = withContext(Dispatchers.IO) { api.readVersions() }
-                venueSystem.error = false
+                val versions = withContext(Dispatchers.IO) { api.readVersions() }
+                if (venue?.origin == source) {
+                    venueSystem.versions = versions
+                    venueSystem.error = false
+                }
             } catch (_: Exception) {
-                venueSystem.error = true
+                if (venue?.origin == source) venueSystem.error = true
             } finally {
-                venueSystem.loading = false
+                if (venue?.origin == source) venueSystem.loading = false
             }
         }
     }
@@ -357,7 +412,7 @@ class AppState(private val context: Context) {
         private set
     var notificationsError by mutableStateOf("")
     /** The result banner of P1 (design 1.5), after a page saved. */
-    var profileSaveMessage by mutableStateOf<String?>(null)
+    var profileBanner by mutableStateOf<ResultBanner?>(null)
 
     /** The tab a page goes back to: 玩家资料, whose rows open them, unless opened from elsewhere. */
     private var profileReturnTab = AppTab.PROFILE
@@ -403,7 +458,7 @@ class AppState(private val context: Context) {
         val account = repository?.state?.value?.account ?: return
         if (state.saving) return
         state.error = ""
-        state.notice = ""
+        state.errorField = null
         if (state.page == ProfilePage.PASSWORD) {
             if (state.newPassword != state.confirmation) {
                 state.error = "两次输入的密码不一致。"
@@ -415,10 +470,9 @@ class AppState(private val context: Context) {
                     val message = withContext(Dispatchers.IO) {
                         api.changePassword(state.currentPassword, state.newPassword, state.confirmation)
                     }
-                    state.notice = message.ifEmpty { "密码已修改。" }
-                    state.currentPassword = ""
-                    state.newPassword = ""
-                    state.confirmation = ""
+                    // Done is done: back, with the result over the page, as after every other change.
+                    leaveProfilePage()
+                    profileBanner = ResultBanner(BannerKind.SUCCESS, "密码已修改", message.removePrefix("密码已修改").trimStart('，', '。'))
                 } catch (error: Exception) {
                     state.error = messageOf(error)
                 } finally {
@@ -433,6 +487,7 @@ class AppState(private val context: Context) {
                 val nickname = state.nickname.trim()
                 if (nickname.isEmpty()) {
                     state.error = "请填写昵称。"
+                    state.errorField = ProfileField.NICKNAME
                     return
                 }
                 if (nickname != state.originalNickname) changes.put("nickname", nickname)
@@ -442,11 +497,13 @@ class AppState(private val context: Context) {
                 val qq = state.qq.trim()
                 if (qq != state.originalQq) {
                     if (!Regex("^\\d{5,12}$").matches(qq)) {
-                        state.error = "请输入 5 至 12 位数字的 QQ 号。"
+                        state.error = if (qq.isEmpty()) "请输入 QQ 号。" else "QQ 号应为 5 至 12 位数字。"
+                        state.errorField = ProfileField.QQ
                         return
                     }
                     if (state.currentPassword.isEmpty()) {
                         state.error = "修改 QQ 号前需要输入当前账户密码。"
+                        state.errorField = ProfileField.PASSWORD
                         return
                     }
                     changes.put("qq_number", qq).put("current_password", state.currentPassword)
@@ -467,7 +524,7 @@ class AppState(private val context: Context) {
                 repository?.markAccountStale()
                 repository?.refresh()
                 leaveProfilePage()
-                profileSaveMessage = "资料已保存。现场终端会在下一次与服务端同步后更新。"
+                profileBanner = ResultBanner(BannerKind.SUCCESS, "资料已保存", "现场终端会在下一次与服务端同步后更新。")
             } catch (error: Exception) {
                 state.error = messageOf(error)
             } finally {
@@ -510,15 +567,20 @@ class AppState(private val context: Context) {
         }
     }
 
+    /** Why the picture chosen was not taken, under the profile's card. */
+    var avatarError by mutableStateOf("")
+
     /** 点按头像修改头像: uploads the picked picture (at most 8 MB; the server crops it). */
     fun uploadAvatar(bytes: ByteArray, contentType: String) {
         val api = api() ?: return
         val account = repository?.state?.value?.account ?: return
+        avatarError = ""
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { api.uploadAvatar(bytes, contentType, account.profile.profileRevision) }
+                profileBanner = ResultBanner(BannerKind.SUCCESS, "头像已更新", "")
             } catch (error: Exception) {
-                privacyError = messageOf(error)
+                avatarError = messageOf(error)
             }
             repository?.markAccountStale()
             repository?.refresh()
@@ -541,6 +603,8 @@ class AppState(private val context: Context) {
 
     fun api(): PlayerApi? = venue?.let { graph.api(it.origin) }
 
+    private fun queueCache(saved: SavedVenue) = File(context.cacheDir, "queue-${saved.origin.hashCode()}.json")
+
     private fun open(saved: SavedVenue) {
         venue = saved
         val kind = graph.tokens.read(saved.origin)?.let { graph.tokens.kind(saved.origin) }
@@ -550,7 +614,7 @@ class AppState(private val context: Context) {
             venue = saved,
             api = graph.api(saved.origin),
             reader = { graph.tokens.read(saved.origin)?.let { graph.tokens.kind(saved.origin) } },
-            cacheFile = File(context.cacheDir, "queue-${saved.origin.hashCode()}.json"),
+            cacheFile = queueCache(saved),
             onKeptProfileEnded = {
                 // Only the kept profile's token: a sign-in written meanwhile stays.
                 graph.tokens.removeIfKind(saved.origin, SecureTokens.MEMORY)
@@ -565,6 +629,11 @@ class AppState(private val context: Context) {
     /** 继续 of S2: the venue answers at [address] when its version list can be read. */
     fun checkAddress() {
         if (addressChecking) return
+        // An empty field is not an address that cannot be reached.
+        if (address.isBlank()) {
+            addressError = ADDRESS_MISSING
+            return
+        }
         // The address is tidied here, when 继续 is pressed, and the field shows the tidied form.
         address = VenueAddresses.normalize(address, keepLocalHttp = com.abcccc.maimaiqueue.player.app.BuildConfig.DEBUG || com.abcccc.maimaiqueue.player.app.BuildConfig.TEST_BUILD)
         val origin = originOf(address) ?: run {
@@ -580,7 +649,14 @@ class AppState(private val context: Context) {
                 addressError = ADDRESS_UNREACHABLE
             } else {
                 useVenue(saved)
-                screen = Screen.Login
+                // A venue one is already signed in to, or has a profile kept for, opens on its
+                // queue, as a scanned code does; signing in is asked only where it is missing.
+                if (signedIn || profileKept) {
+                    screen = Screen.Main
+                    tab = AppTab.QUEUE
+                } else {
+                    screen = Screen.Login
+                }
             }
         }
     }
@@ -600,6 +676,7 @@ class AppState(private val context: Context) {
 
     fun useVenue(saved: SavedVenue) {
         graph.preferences.saveVenue(saved)
+        savedVenues = graph.preferences.venues()
         open(saved)
     }
 
@@ -609,7 +686,8 @@ class AppState(private val context: Context) {
         if (login.submitting) return
         val qq = login.qq.trim()
         if (!Regex("^\\d{5,12}$").matches(qq)) {
-            login.error = "请输入 5 至 12 位数字的 QQ 号。"
+            login.error = if (qq.isEmpty()) "请输入 QQ 号。" else "QQ 号应为 5 至 12 位数字。"
+            login.fieldError = true
             return
         }
         login.submitting = true
@@ -625,6 +703,7 @@ class AppState(private val context: Context) {
                 login.password = ""
             } catch (error: Exception) {
                 login.error = messageOf(error)
+                login.fieldError = error is PlayerApiException
             } finally {
                 login.submitting = false
             }
@@ -668,6 +747,7 @@ class AppState(private val context: Context) {
                 }
             } catch (error: Exception) {
                 login.error = messageOf(error)
+                login.fieldError = error is PlayerApiException
             } finally {
                 login.submitting = false
             }
@@ -710,6 +790,7 @@ class AppState(private val context: Context) {
                 }
             } catch (error: Exception) {
                 login.error = messageOf(error)
+                login.fieldError = error is PlayerApiException
             } finally {
                 login.submitting = false
             }
@@ -950,8 +1031,9 @@ class AppState(private val context: Context) {
     /**
      * 线上登记 of J0: with the own profile when signed in (SELF), otherwise, or with [audience]
      * OTHER, for someone else by QQ number. A join whose result is still open is shown again.
+     * [machineId]: the machine whose details it was opened from.
      */
-    fun openOnlineJoin(audience: OnlineJoinAudience? = null, qq: String = "") {
+    fun openOnlineJoin(audience: OnlineJoinAudience? = null, qq: String = "", machineId: String? = null) {
         val api = api() ?: return
         val data = repository?.state?.value
         val ownQq = data?.account?.profile?.qqNumber?.takeIf { signedIn && data.sessionExpired != true && it.isNotEmpty() }
@@ -981,7 +1063,8 @@ class AppState(private val context: Context) {
                 if (join.audience == OnlineJoinAudience.SELF && !join.inBackground && !graph.preferences.reminderAsked) {
                     join.reminderTick = true
                 }
-            }
+            },
+            presetMachineId = machineId
         )
         controller.qq = qq
         if (screen == Screen.OnlineJoin && chosen == OnlineJoinAudience.OTHER) {
@@ -1224,12 +1307,17 @@ class AppState(private val context: Context) {
                 showScanSheet(ScanSheet.SignInFirst(link))
             } else if (profileKept) {
                 // As the website's pages for a kept profile (CHECK_IN_ONLY, ON_SITE_ERROR): the
-                // reason, and the card that says how a kept profile checks in.
+                // reason, and the card that says how a kept profile checks in. Its title says that
+                // there is an online registration, so it is left out when the queue has none
+                // (maintainer 2026-12-27: what is fixed and what depends on the state are kept apart).
+                queue.await()
+                val noneWaits = repository?.state?.value?.accountQueue?.registrations?.none { it.onlineRegistrationPendingCheckIn } == true
+                val note = if (noneWaits) "" else com.abcccc.maimaiqueue.player.OnlineCheckInCopy.KEPT_PROFILE_CHECK_IN
                 showScanSheet(
                     if (apiError?.code == "CHECK_IN_ONLY") {
-                        ScanSheet.Failed(checkInOnlyTitle(apiError.message), CHECK_IN_ONLY_TEXT, KEPT_CHECK_IN_CARD_TITLE, com.abcccc.maimaiqueue.player.OnlineCheckInCopy.KEPT_PROFILE_CHECK_IN)
+                        ScanSheet.Failed(checkInOnlyTitle(apiError.message), CHECK_IN_ONLY_TEXT, KEPT_CHECK_IN_CARD_TITLE, note)
                     } else {
-                        ScanSheet.Failed(ON_SITE_FAILED_TITLE, messageOf(error), KEPT_CHECK_IN_CARD_TITLE, com.abcccc.maimaiqueue.player.OnlineCheckInCopy.KEPT_PROFILE_CHECK_IN)
+                        ScanSheet.Failed(ON_SITE_FAILED_TITLE, messageOf(error), KEPT_CHECK_IN_CARD_TITLE, note)
                     }
                 )
             } else {
@@ -1455,14 +1543,10 @@ class AppState(private val context: Context) {
         scope.launch {
             try {
                 val session = withContext(Dispatchers.IO) { api.completeProfileCreation(state.token, state.draft) }
-                val nickname = session.account.profile.nickname.takeIf(String::isNotEmpty)
                 creation = null
                 signedInWith(session)
-                ownActions.banner = ResultBanner(
-                    BannerKind.SUCCESS,
-                    "玩家账户已创建",
-                    nickname?.let { "“$it”的玩家账户已经创建。" } ?: "玩家账户已经创建。"
-                )
+                // As 玩家账户已绑定: whose it is stands in 我的排队 above.
+                ownActions.banner = ResultBanner(BannerKind.SUCCESS, "玩家账户已创建", "")
             } catch (error: Exception) {
                 val code = (error as? PlayerApiException)?.code
                 if (code in com.abcccc.maimaiqueue.player.ProfileCreationDraft.FORM_ERROR_CODES) {
@@ -1697,7 +1781,7 @@ class AppState(private val context: Context) {
             ownActions.banner = when (step) {
                 ScanStep.SUCCESS -> ResultBanner(BannerKind.SUCCESS, "已加入排队", join.state.resultDetail)
                 ScanStep.REJECTED -> ResultBanner(BannerKind.FAILURE, "这次登记没有执行", join.state.resultDetail)
-                ScanStep.SUBMIT_ERROR -> ResultBanner(BannerKind.FAILURE, "暂时无法确认提交结果", join.state.resultDetail)
+                ScanStep.SUBMIT_ERROR -> ResultBanner(BannerKind.FAILURE, "暂时无法确认登记是否已经提交", join.state.resultDetail)
                 ScanStep.RESULT_ERROR -> ResultBanner(BannerKind.FAILURE, "暂时无法读取处理结果", join.state.resultDetail)
                 else -> ResultBanner(BannerKind.FAILURE, "无法继续使用这张二维码", join.state.errorDetail)
             }
@@ -1815,6 +1899,7 @@ class AppState(private val context: Context) {
 
     companion object {
         const val ADDRESS_UNREACHABLE = "暂时无法连接这个地址。请核对地址后重试。"
+        const val ADDRESS_MISSING = "请输入机厅地址。"
         const val REMINDERS_BLOCKED = "系统已关闭 maimai Q 的通知。请在系统设置中允许通知后再开启。"
 
         /** The website's title when its on-site code cannot be used (ON_SITE_ERROR). */

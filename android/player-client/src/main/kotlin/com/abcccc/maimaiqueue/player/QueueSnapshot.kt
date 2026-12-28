@@ -1007,10 +1007,10 @@ object QueueSnapshot {
         if (!state.terminalOnline) return "队列状态待更新"
         if (location == null) {
             if (state.ambiguous) return if (state.accountSessionActive) "玩家账户关联了多份登记" else "发现多份同名登记"
-            if (state.accountSessionActive) return "本人没有正在排队的登记"
-            if (state.identity == null || state.identity.queueId != state.queueId) return "当前队列中还没有本人的登记"
+            if (state.accountSessionActive) return "你没有正在排队的登记"
+            if (state.identity == null || state.identity.queueId != state.queueId) return "当前队列中还没有你的登记"
             state.lastEvent?.let { return eventOutcomeTitle(it) }
-            return "本人的登记当前不在队列中"
+            return "你的登记当前不在队列中"
         }
         val registration = location.registration
         return when {
@@ -1019,7 +1019,7 @@ object QueueSnapshot {
             registration.temporarilyAway -> "已设置“暂时离开”"
             registration.skipsOneTurn -> "将轮空一次"
             registration.deferredOnce -> "将暂缓一次"
-            location.kind == RegistrationPlace.PLAYING -> "现在轮到本人游玩"
+            location.kind == RegistrationPlace.PLAYING -> "现在轮到你游玩"
             else -> positionEstimateText(
                 location.estimate,
                 location.registrations,
@@ -1049,18 +1049,18 @@ object QueueSnapshot {
         val location = state.location
         if (!state.terminalOnline) {
             return if (location != null) {
-                "上次同步时，本人的登记在${location.label}。现场终端恢复同步后，请重新确认排队位置。"
+                "上次同步时，你的登记在${location.label}。现场终端恢复同步后，请重新确认排队位置。"
             } else {
-                "${if (state.snapshotStale) "队列状态已长时间未更新" else "现场终端已离线"}，暂时无法确认本人的排队状态。" +
+                "${if (state.snapshotStale) "队列状态已长时间未更新" else "现场终端已离线"}，暂时无法确认你的排队状态。" +
                     if (state.accountSessionActive) "恢复同步后，请重新确认队列状态。" else "标记会继续保留。"
             }
         }
         if (location == null) {
             if (state.ambiguous) {
                 return if (state.accountSessionActive) {
-                    "此玩家账户关联了多份登记，请在现场终端核对本人的登记。"
+                    "此玩家账户关联了多份登记，请在现场终端核对你的登记。"
                 } else {
-                    "当前有多份昵称为“${state.markedSelf?.displayId}”的登记。请打开属于本人的登记，并再次选择“标记为自己”。"
+                    "当前有多份昵称为“${state.markedSelf?.displayId}”的登记。请打开你的登记，并再次选择“标记为自己”。"
                 }
             }
             // The title says it already (本人没有正在排队的登记).
@@ -1077,7 +1077,7 @@ object QueueSnapshot {
         if (!location.machine.operational) {
             val playingTimerNotice = if (location.machine.playing.isNotEmpty()) "游玩计时会在恢复正常使用后从头开始。" else ""
             val checkInTimerNotice = if (registration.onlineRegistrationPendingCheckIn) {
-                "机台停止使用期间，待签到计时暂停；恢复正常使用后会从头开始。"
+                "机台停止使用期间，待签到计时暂停。恢复正常使用后会从头开始。"
             } else {
                 ""
             }

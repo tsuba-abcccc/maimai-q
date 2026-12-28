@@ -44,6 +44,14 @@ export function menuLogRows(items, maxRows = 4) {
   return chosen.map((index, n) => ({ item: items[index], gapAbove: n > 0 && index - chosen[n - 1] > 1 }))
 }
 
+/**
+ * When an entry of the menu's log happened, one time only (maintainer 2026-12-27: “时间和几分钟前不再
+ * 堆叠显示，只显示一个”): how long ago within half an hour, the clock time for an older one.
+ */
+export function menuLogTime(item, now) {
+  return menuLogAgo(item.time, now) || item.clock
+}
+
 /** 刚刚 or N 分钟前 within half an hour; nothing after that. */
 export function menuLogAgo(time, now) {
   if (time === null || time === undefined || Number.isNaN(time)) return ''

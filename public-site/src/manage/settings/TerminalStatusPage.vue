@@ -59,7 +59,7 @@ function checkUpdate() {
 </script>
 
 <template>
-  <FullPage title="终端状态" subtitle="现场终端每 30 秒报告一次。现场终端离线时，这里显示其最后一次报告的内容。">
+  <FullPage title="终端状态" subtitle="现场终端离线时，这里显示其最后一次报告的内容。">
     <template v-if="status">
       <RowGroup :top="14">
         <div v-for="[label, value, colour] in rows" :key="label" class="s-status-row">

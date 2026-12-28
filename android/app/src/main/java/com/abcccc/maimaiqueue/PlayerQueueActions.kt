@@ -4,8 +4,8 @@ package com.abcccc.maimaiqueue
  * 使用移动设备操作队列 (1.4.0, docs/plans/remote-player-operations-2026-12.md; was 玩家操作现场队列):
  * a player queueing here, signed in on the phone or the website and seen on site lately, ends a
  * round, reports a no-show, removes a registration, advances the queue to a position, takes the
- * playing registrations back to the waiting order or (1.4.1) moves a waiting one into the
- * playing position: every grey-card operation of the terminal's menus, for a position or one
+ * playing registrations back to the waiting order, (1.4.1) moves a waiting one into the
+ * playing position or lets the next group enter an empty one: every grey-card operation of the terminal's menus, for a position or one
  * registration. The server decides who may (contract 三, 六); the terminal carries
  * out the same management queue action the management app would send, names the player and
  * checks again what only it knows exactly.
@@ -19,7 +19,9 @@ internal val PLAYER_QUEUE_ACTIONS = setOf(
     ManagementQueueAction.ADVANCE_TO_WAITING_POSITION,
     ManagementQueueAction.RETURN_PLAYING_TO_WAITING_FRONT,
     // 1.4.1: the server sends it only to a terminal that lists it (player_queue_action_types).
-    ManagementQueueAction.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND
+    ManagementQueueAction.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND,
+    // Maintainer 2026-12-27: the next group enters a playing position nobody plays at.
+    ManagementQueueAction.ENTER_PLAYING_POSITION
 )
 
 private val PLAYER_ROUND_END_ACTIONS = setOf(
@@ -41,10 +43,10 @@ internal const val PLAYER_QUEUE_CHANGED = "现场队列已经更新，请刷新�
 internal const val PLAYER_ROUND_JUST_STARTED = "这一轮刚刚开始，请稍后再结束本轮。"
 /** 结束本轮 or 仅结束本轮 in 闭店收尾, which the pages no longer offer (review 2026-12-16). */
 internal const val PLAYER_CLOSING_GRACE_ROUND_END = "闭店收尾期间，只能移除本轮玩家的登记并开始下一轮。"
-internal const val PLAYER_OWN_POSITION_ADVANCE = "不能推进至本人登记所在的位置；需要时，请由其他玩家或现场终端操作。"
-internal const val PLAYER_OWN_REMOVAL = "移除本人的登记，请使用“退出排队”。"
-internal const val PLAYER_OWN_NO_SHOW = "这个位置中有本人的登记，不能记录为未到场。"
-internal const val PLAYER_OWN_MOVE_INTO_PLAYING = "不能将本人的登记补入至游玩位置；需要时，请由其他玩家或现场终端操作。"
+internal const val PLAYER_OWN_POSITION_ADVANCE = "不能推进至你的登记所在的位置；需要时，请由其他玩家或现场终端操作。"
+internal const val PLAYER_OWN_REMOVAL = "移除你的登记，请使用“退出排队”。"
+internal const val PLAYER_OWN_NO_SHOW = "这个位置中有你的登记，不能记录为未到场。"
+internal const val PLAYER_OWN_MOVE_INTO_PLAYING = "不能将你的登记补入至游玩位置；需要时，请由其他玩家或现场终端操作。"
 
 internal data class PlayerQueueActionCommand(
     override val commandId: String,
@@ -126,6 +128,10 @@ internal fun decidePlayerQueueAction(
             ) {
                 return reject(PLAYER_OWN_REMOVAL)
             }
+        }
+        // The order decides who enters, so it may be the player's own registration.
+        ManagementQueueAction.ENTER_PLAYING_POSITION -> {
+            if (queue.playing.isNotEmpty()) return reject(PLAYER_QUEUE_CHANGED)
         }
         ManagementQueueAction.REMOVE_REGISTRATIONS -> {
             if (actorId != null && actorId in base.registrationIds) return reject(PLAYER_OWN_REMOVAL)
@@ -294,7 +300,10 @@ private fun playerNoShowResult(
             val after = result.queues.getValue(action.machineId).allRegistrations.associateBy { it.key }
             val pending = remaining.any { after[it.key]?.absenceStatus == QueueAbsenceStatus.DEFER_ONE_ROUND }
             if (pending) {
-                "未到场，登记将暂缓一次" to "${subject}将暂缓一次，等待顺序不变。"
+                // From the playing position it went back to the front; a waiting one has not moved.
+                val fromPlaying = remaining.any { player -> before.playing.any { it.key == player.key } }
+                "未到场，登记将暂缓一次" to
+                    if (fromPlaying) "${subject}已回到队首，将暂缓一次。" else "${subject}将暂缓一次，等待顺序不变。"
             } else {
                 "未到场，本次机会已跳过" to "本次机会已跳过，暂缓已自动解除。"
             }
@@ -330,6 +339,12 @@ internal fun playerQueueActionFeedback(
         is QueueAction.FinishRound -> PlayerQueueActionFeedback(
             if (entered.isEmpty()) "本轮已结束" else "本轮已结束，下一轮已开始",
             "${who}结束了本轮，$nextRound",
+            warning = false
+        )
+        is QueueAction.EnterPlayingPosition -> PlayerQueueActionFeedback(
+            // The title of the management app's own 进入游玩位置.
+            "登记已进入游玩位置",
+            "${who}开始了下一轮，$nextRound",
             warning = false
         )
         is QueueAction.EndRoundOnly -> PlayerQueueActionFeedback(

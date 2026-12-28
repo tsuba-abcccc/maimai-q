@@ -45,7 +45,7 @@ function save() {
 </script>
 
 <template>
-  <FullPage title="机厅与终端名称" subtitle="修改后点按“保存”，由现场终端执行。机厅名称显示在移动设备和现场终端的首页。">
+  <FullPage title="机厅与终端名称">
     <SectionLabel text="机厅名称" />
     <InputField :model-value="venue" label="机厅名称" :error="validVenue == null"
       @update:model-value="venue = limit($event)" @input="showKept($event, venue)" @compositionend="showKept($event, venue)" />

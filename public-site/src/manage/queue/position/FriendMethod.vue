@@ -26,7 +26,7 @@ const selectReason = computed(() => (candidates.value.length ? '' : '当前没�
 const ways = computed(() => [
   {
     key: 'friendExisting',
-    title: '选择现有登记',
+    title: '选择朋友的登记',
     description: selectReason.value || '朋友已在当前机台排队时选择。',
     enabled: !selectReason.value,
     reason: selectReason.value,

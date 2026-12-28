@@ -1986,7 +1986,25 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 - 测试同步期间，测试终端上传的通知从测试副本发送，发给副本中的订阅（测试开始时从机厅数据复制）。
 - 推送未配置，或服务端缺少 `webpush.py` 或 `cryptography` 时，通知照常保存给移动端，只是不发送推送。
 
-“即将轮到”“现在轮到本人游玩”“即将轮到但仍未签到”和“签到时限将到”不是终端上传的通知，而是移动端按 `registrations` 自己判断的，服务端没有这些内容，因此不推送。终端上传的轮到游玩一类通知（`PLAYING`、`ARRIVED`、`WITHDRAWN`）照常推送。
+#### 服务端自己判断的提醒
+
+“即将轮到”和“签到时限将到”不是终端上传的通知。移动端按 `registrations` 自己判断；网页没有打开时浏览器无法判断，因此从 1.6.0 之后的版本起，由服务端按同样的规则和句子判断并推送（`take_up_reminders`，对应移动端的 `Reminders.kt`）。“现在轮到你游玩”由终端上传（`PLAYING`、`ARRIVED`），照常推送；同一次上传的快照中这份登记已经不在游玩位置时不推送，移动端此时也不显示。
+
+| 标题 | `category` | `topic` | 什么时候推送 |
+| --- | --- | --- | --- |
+| 即将轮到这份登记 | `TURN` | `turn` | 登记的 `next_group` 变为 `true` |
+| 即将轮到，请尽快签到 | `CHECK_IN`；这一类关闭而 `TURN` 开启时为 `TURN` | `check_in` | 同上，登记还没有签到 |
+| 请在 HH:mm 前签到 | `CHECK_IN` | `check_in` | 距签到时限不足 10 分钟，登记还没有签到 |
+
+- **每次轮到只推送一次。** 登记被推后、再次成为下一组时不重复。进入过游玩位置，经过暂缓一次、轮空一次、暂时离开或未到场，转至另一机台，或因未签到、暂时离开又轮空一次之后，再次成为下一组时重新推送。每个签到时限推送一次。
+- **设置关闭时视为已经提醒**，之后开启不补发。玩家没有任何推送订阅时不作记录，之后开启推送，仍会收到当时有效的提醒。
+- **机台停止使用期间不推送签到时限，也不作记录。** 终端在停止期间暂停待签到计时，恢复正常使用后从头开始，而快照中仍是原来的 `online_check_in_started_at`。停止使用的机台没有 `next_group`，因此也不会推送“即将轮到”。移动端的 `Reminders.kt` 目前没有这条规则。
+- **同一次上传中，终端已有同一份登记、同一 `topic` 的通知时，只推送终端的那一条**（例如 `WITHDRAWN`）。不会推送的通知除外：时间过早的，以及上面所说已经过去的 `PLAYING` 和 `ARRIVED`。两条签到提醒同时出现时，只推送带时间的那一条。
+- **什么时候判断**：每次保存终端上传之后；签到时限另由定时检查（`QUEUE_MANAGEMENT_CHECK_INTERVAL_SECONDS`）判断，终端离线时也能推送。定时检查不推送“即将轮到”，因为离线前的快照不能说明现在轮到谁。签到时限按终端的时钟计算。
+- **只推送，不放进 `GET /api/player-account/status` 的 `notices`**，否则移动端会提醒两次。`notice_id` 为 `NEXT_GROUP:<登记编号>:<机台>:<已轮空次数>` 或 `CHECK_IN_LIMIT:<登记编号>:<时限的毫秒时间戳>`。
+- 没有玩家账户、只在设备上记住资料的玩家，签到方法写为先在现场终端绑定。
+- 已推送的记录保存在表 `queue_push_reminder` 中，登记离开队列后删除。推送未配置时不判断。判断或发送失败时只记日志，不影响终端上传。
+- 浏览器不允许网页在没有打开时撤下通知。登记被推后时，“即将轮到”会留在通知栏，直到同一 `topic` 的下一条替换它，这一点与移动端不同。
 
 ### 账户与会话失效
 
@@ -2110,9 +2128,9 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 4. 不显示入口：`403` `PLAYER_QUEUE_ACTIONS_UNAVAILABLE`，`当前不能操作现场队列，请刷新后查看。`；不能发出：`403`（离线为 `503`），`code` 为 `reason`，`error` 为对应的句子。
 5. 队列编号、版本、机台配置版本、机台稳定身份、游玩位置和等待位置与当前快照不符，或所选登记不是游玩位置或一个等待位置的全部登记（撤回只能选游玩位置，推进只能选等待位置）：`409` `QUEUE_CONTEXT_CHANGED`，`现场队列已经更新，请刷新后重试。`。
 6. 结束本轮的三种：游玩位置为空时同第 5 条；`playing_started_at` 已知并且这一轮开始不满 `180` 秒（终端时钟算到上传时刻，加上服务端收到快照后经过的时间）：`409` `ROUND_JUST_STARTED`，`这一轮刚刚开始，请稍后再结束本轮。`。
-7. `REMOVE_REGISTRATIONS` 包含本人的登记，或本人的登记正在这台机台的游玩位置时发出 `REMOVE_CURRENT_ROUND_AND_START_NEXT`：`409` `OWN_REGISTRATION`，`移除本人的登记，请使用“退出排队”。`。
-8. `MARK_NO_SHOW` 所选的登记包含本人的登记：`409` `OWN_NO_SHOW`，`这个位置中有本人的登记，不能记录为未到场。`。
-9. `ADVANCE_TO_WAITING_POSITION` 的位置包含本人的登记：`409` `OWN_POSITION`，`不能推进至本人登记所在的位置；需要时，请由其他玩家或现场终端操作。`。
+7. `REMOVE_REGISTRATIONS` 包含本人的登记，或本人的登记正在这台机台的游玩位置时发出 `REMOVE_CURRENT_ROUND_AND_START_NEXT`：`409` `OWN_REGISTRATION`，`移除你的登记，请使用“退出排队”。`。
+8. `MARK_NO_SHOW` 所选的登记包含本人的登记：`409` `OWN_NO_SHOW`，`这个位置中有你的登记，不能记录为未到场。`。
+9. `ADVANCE_TO_WAITING_POSITION` 的位置包含本人的登记：`409` `OWN_POSITION`，`不能推进至你的登记所在的位置；需要时，请由其他玩家或现场终端操作。`。
 10. 这台机台已有等待处理的 `PLAYER_QUEUE_ACTION` 或 `MANAGEMENT_QUEUE_ACTION`：`409` `OPERATION_PENDING`，`这台机台已有一项操作正在等待现场终端处理，请稍后重试。`。
 
 通过后返回 `202` 和命令对象（与管理端相同）。命令类型为 `PLAYER_QUEUE_ACTION`，`payload` 为 `operation_source: "WEBSITE_REMOTE"`、`queue_id`、`queue_revision`、`expected_management_policy_revision: null`、`machine_configuration_revision`、`action`、`machine_id`、`machine_stable_id`、`expected_playing_registration_ids`、`expected_waiting_positions`、`registration_ids`、`start_next_when_playing_becomes_empty: true`、`advance_when_playing_empty: false`、`actor_profile_id`、`actor_name`（资料昵称）、`actor_registration_id`（本人登记），`MARK_NO_SHOW` 另有 `no_show_resolution`，移动端会话另有 `operation_client: "MOBILE"`；`_request` 是幂等比较用的请求内容，终端忽略。结果由发出的玩家本人读取：`GET /api/queue-online/commands/<command_id>`，其他人得到 `404`。
@@ -2127,9 +2145,9 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 
 - **句子改名**：`BLOCKED` 为 `管理员已停用这个账户使用移动设备操作队列的功能。`，`TERMINAL_OFFLINE` 为 `现场终端离线，暂不能使用移动设备操作队列。`，`ON_SITE_CONFIRMATION_REQUIRED` 为 `扫描现场终端上的二维码后，可以使用移动设备操作队列。`；`PLAYER_QUEUE_ACTIONS_UNAVAILABLE` 为 `当前不能使用移动设备操作队列，请刷新后查看。`（作废命令的说明相同）。
 - **终端能执行哪些操作**：快照顶层可选 `player_queue_action_types`（操作名称的数组，服务端不认识的名称丢弃，重复的只算一次；不是数组或含非法名称时拒绝上传）。1.4.1 终端列出全部八种；没有这个字段的终端按 1.4.0 的七种处理。玩家读到的 `player_queue_actions` 增加 `operations`：终端能执行的操作，按上一节的顺序，`available` 为 `false` 时没有这个键。
-- **补入至游玩位置**：`action` 增加 `MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND`，`registration_ids` 为一个等待位置中的一份登记，并且游玩位置恰好有一组登记；终端不在 `operations` 中列出时 `409` `PLAYER_QUEUE_ACTION_UNSUPPORTED`，`现场终端不能执行这项操作。`（先于第 5 条检查）；所选的是本人的登记时 `409` `OWN_MOVE_INTO_PLAYING`，`不能将本人的登记补入至游玩位置；需要时，请由其他玩家或现场终端操作。`。
+- **补入至游玩位置**：`action` 增加 `MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND`，`registration_ids` 为一个等待位置中的一份登记，并且游玩位置恰好有一组登记；终端不在 `operations` 中列出时 `409` `PLAYER_QUEUE_ACTION_UNSUPPORTED`，`现场终端不能执行这项操作。`（先于第 5 条检查）；所选的是本人的登记时 `409` `OWN_MOVE_INTO_PLAYING`，`不能将你的登记补入至游玩位置；需要时，请由其他玩家或现场终端操作。`。
 - **单独一份登记**：`REMOVE_REGISTRATIONS`、`MARK_NO_SHOW` 可以选游玩位置或一个等待位置中的部分登记，`RETURN_PLAYING_TO_WAITING_FRONT` 可以选游玩位置中的部分登记（与终端登记菜单相同）；`ADVANCE_TO_WAITING_POSITION` 仍须是一个等待位置的全部登记。
-- **只做确认的扫码**：`POST /api/queue-mobile/on-site` 的请求体可以另带 `"confirm_on_site": true`（布尔值），用于“在现场扫码后可以操作”后的扫码，不会开出加入排队。已登录、在队列中已有已签到或现场的登记时，记下在现场确认并回答 `200` `{"kind": "ON_SITE_CONFIRMED", "allowed", "reason", "reason_text", "registration_id", "machine_id"}`，无论此刻能否操作：能操作时 `reason`、`reason_text` 为 `null`，否则与 `player_queue_actions` 的原因相同（入口不显示时为 `PLAYER_QUEUE_ACTIONS_UNAVAILABLE`）。没有登记时回答 `200` `{"kind": "ON_SITE_CONFIRMED", "allowed": false, "reason": "NOT_QUEUED", "reason_text": "本人当前没有正在排队的登记。", "registration_id": null, "machine_id": null}`；未登录时 `401` `ACCOUNT_LOGIN_REQUIRED`。待签到的线上登记照旧直接签到。带 `accepts_on_site_confirmed` 的普通扫码，`ON_SITE_CONFIRMED` 也带上这三个字段。
+- **只做确认的扫码**：`POST /api/queue-mobile/on-site` 的请求体可以另带 `"confirm_on_site": true`（布尔值），用于“在现场扫码后可以操作”后的扫码，不会开出加入排队。已登录、在队列中已有已签到或现场的登记时，记下在现场确认并回答 `200` `{"kind": "ON_SITE_CONFIRMED", "allowed", "reason", "reason_text", "registration_id", "machine_id"}`，无论此刻能否操作：能操作时 `reason`、`reason_text` 为 `null`，否则与 `player_queue_actions` 的原因相同（入口不显示时为 `PLAYER_QUEUE_ACTIONS_UNAVAILABLE`）。没有登记时回答 `200` `{"kind": "ON_SITE_CONFIRMED", "allowed": false, "reason": "NOT_QUEUED", "reason_text": "你当前没有正在排队的登记。", "registration_id": null, "machine_id": null}`；未登录时 `401` `ACCOUNT_LOGIN_REQUIRED`。待签到的线上登记照旧直接签到。带 `accepts_on_site_confirmed` 的普通扫码，`ON_SITE_CONFIRMED` 也带上这三个字段。
 - **当天**：`TODAY` 在营业时间以外也有效：从上次闭店到下次开门算作一段，在这一段中确认的，到下次开门为止有效（1.4.0 在营业时间以外一律无效，闭店后仍在排队的玩家扫码也确认不了）。
 - **操作日志**：每条标题是所做的那一项操作（补入至游玩位置、撤回至等待顺序、仅结束本轮等），不再按队列的变化推测；`仅结束本轮` 的操作图标为 `END_ROUND`。终端把玩家和管理端的 `MARK_NO_SHOW` 按处理方式记为“记录未到场并暂缓一次／移至队尾／移除登记”。扫码加入的来源说明（`command_source_label` 在分不出哪一端时）写 `移动设备`。
 
@@ -2208,7 +2226,7 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 - 通知只通过 `GET /api/player-account/status` 返回给本人，1.2.0 起另推送到本人开启推送的浏览器（见“网页推送”），不进入公开快照和公开日志。
 - 事件因超出上限被删除、收件关系过期（`QUEUE_EVENT_RECIPIENT_RETENTION_SECONDS`）、管理端删除玩家资料时，通知一并删除。
 
-“即将轮到”“现在轮到本人游玩”“即将轮到但仍未签到”和“签到时限将到”由移动端自己按 `registrations` 判断，不依赖通知。`PLAYING` 留给 QQ Bot，移动端不使用；`ARRIVED` 的正文在移动端用作“现在轮到本人游玩”的正文。
+“即将轮到”“现在轮到你游玩”“即将轮到但仍未签到”和“签到时限将到”由移动端自己按 `registrations` 判断，不依赖通知。`PLAYING` 留给 QQ Bot，移动端不使用；`ARRIVED` 的正文在移动端用作“现在轮到你游玩”的正文。
 
 ### 扫码登记只取本人资料
 

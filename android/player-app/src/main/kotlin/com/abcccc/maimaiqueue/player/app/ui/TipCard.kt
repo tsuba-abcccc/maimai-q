@@ -1,5 +1,6 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
+import com.abcccc.maimaiqueue.QueueTextSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.abcccc.maimaiqueue.CardBackground
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SystemBlue
@@ -31,7 +31,8 @@ import top.yukonga.miuix.kmp.basic.Icon
 internal fun TipCard(text: String, modifier: Modifier = Modifier) {
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBackground)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            // The words 16 from the card's side, top and bottom by what is drawn ([TextCard]).
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Icon(
@@ -45,8 +46,8 @@ internal fun TipCard(text: String, modifier: Modifier = Modifier) {
             text = text,
             modifier = Modifier.weight(1f),
             color = PrimaryText,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
+            fontSize = QueueTextSize.Body,
+            lineHeight = playerTextStyles.body1.lineHeight,
         )
     }
 }

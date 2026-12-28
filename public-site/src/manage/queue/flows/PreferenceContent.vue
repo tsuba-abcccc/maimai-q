@@ -66,10 +66,10 @@ function togglePassing() {
 const lead = computed(() => {
   const profile = props.registration.profileId !== null
   // In the playing position nothing changes this round, which can surprise the player.
-  if (playing.value) return profile ? '新的选择只用于本次排队，本轮游玩结束后生效；玩家资料中的默认游玩偏好不会改变。' : '新的选择在本轮游玩结束后生效。'
+  if (playing.value) return profile ? '新的选择只用于本次排队，本轮游玩结束后生效。' : '新的选择在本轮游玩结束后生效。'
   return profile
-    ? '新的选择只用于本次排队，并会立即用于重新划分等待位置；玩家资料中的默认游玩偏好不会改变。'
-    : '新的选择会立即用于重新划分等待位置。'
+    ? '新的选择只用于本次排队。'
+    : ''
 })
 
 function send(step) {
@@ -156,18 +156,23 @@ function openFriend() {
     @cancel="releasing = null" @confirm="choose(releasing)" @disabled="scope.explain('解除固定组合', waitingReason, 'dissolve-pair')" />
   <template v-else>
     <SheetTitle title="更改游玩偏好" icon="change-preference" />
-    <SheetText :text="lead" />
+    <SheetText v-if="lead" :text="lead" />
     <SheetText v-if="isPair" :text="`改为单人游玩或允许他人加入时，双方的固定组合会同时解除。${fixedPairRetention(registration)}`" />
     <div class="m-sheet-line"></div>
-    <RowGroup v-if="machine.capacity > 1" :top="14">
-      <RadioRow :selected="solo" title="单人游玩" description="这份登记将独自占用一个等待位置。" :enabled="!waitingReason" @click="tap('SOLO')" />
-      <PassingTick v-if="solo && passingOffered" class="m-no-divider" nested :scope="scope" :checked="passingChecked"
-        :reason="waitingReason" @toggle="togglePassing" />
-      <RadioRow :selected="open" title="允许他人加入" style="--m-divider-inset: 39.56px" :enabled="!waitingReason"
-        description="与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。" @click="tap('OPEN_TO_JOIN')" />
-    </RowGroup>
+    <template v-if="machine.capacity > 1">
+      <p class="m-dialog-heading is-first">本次游玩偏好</p>
+      <RowGroup :top="0">
+        <RadioRow :selected="solo" title="单人游玩" description="这份登记将独自占用一个等待位置。" :enabled="!waitingReason" @click="tap('SOLO')" />
+        <PassingTick v-if="solo && passingOffered" class="m-no-divider" nested :scope="scope" :checked="passingChecked"
+          :reason="waitingReason" @toggle="togglePassing" />
+        <RadioRow :selected="open" title="允许他人加入" style="--m-divider-inset: 39.56px" :enabled="!waitingReason"
+          description="与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。" @click="tap('OPEN_TO_JOIN')" />
+      </RowGroup>
+    </template>
     <SheetText v-else text="当前机台仅能容纳一人游玩，这份登记使用“单人游玩”。" />
-    <RowGroup v-if="pairedName !== null" :top="10.32">
+    <!-- The only group on a machine for one player: no heading there. -->
+    <p v-if="pairedName !== null && machine.capacity > 1" class="m-dialog-heading">机台</p>
+    <RowGroup v-if="pairedName !== null" :top="machine.capacity > 1 ? 0 : 10.32">
       <TickRow :checked="paired" named :title="pairedMachineArrangementLabel(pairedName)" :description="pairedDescription"
         :enabled="!pairedReason" help @help="explainPaired" @toggle="togglePaired" />
     </RowGroup>

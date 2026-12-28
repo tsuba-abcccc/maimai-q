@@ -152,7 +152,7 @@ internal fun ManagementRegistrationLog(scope: ManagementQueueSheetScope, registr
     when {
         loading && logs.isEmpty() -> PageNote("正在读取日志", centred = true, top = 18.dp)
         failed && logs.isEmpty() -> {
-            PageNote("暂时无法读取日志", centred = true, top = 18.dp)
+            PageNote("暂时无法读取日志，请稍后重试。", centred = true, top = 18.dp)
             TextLink("重新读取") { attempt += 1 }
         }
         logs.isEmpty() -> PageNote("这份登记还没有日志", centred = true, top = 18.dp)
@@ -210,6 +210,7 @@ internal fun ManagementPostponeChoices(
     SheetText((if (partner != null) "${subject}是固定组合，两份登记会一起处理。" else "") + "暂不能游玩时，请选择延后方式。")
     SheetTopLine()
     Spacer(Modifier.height(12.dp))
+    DialogHeading("延后方式", first = true)
     DialogChoiceList(
         listOf(
             DialogChoice(
@@ -406,19 +407,20 @@ internal fun ManagementPreferenceContent(
     val tapped = { preference: String -> if (isPair) releasingFor = preference else choose(preference) }
 
     SheetTitle("更改游玩偏好", OperationIcon.CHANGE_PREFERENCE)
-    SheetText(
-        // In the playing position nothing changes this round, which can surprise the player.
-        when {
-            playing && registration.profileId != null -> "新的选择只用于本次排队，本轮游玩结束后生效；玩家资料中的默认游玩偏好不会改变。"
-            playing -> "新的选择在本轮游玩结束后生效。"
-            registration.profileId != null -> "新的选择只用于本次排队，并会立即用于重新划分等待位置；玩家资料中的默认游玩偏好不会改变。"
-            else -> "新的选择会立即用于重新划分等待位置。"
-        }
-    )
+    // In the playing position nothing changes this round, which can surprise the player. A temporary
+    // registration that waits has nothing to be told (2026-12-27).
+    when {
+        playing && registration.profileId != null -> "新的选择只用于本次排队，本轮游玩结束后生效。"
+        playing -> "新的选择在本轮游玩结束后生效。"
+        registration.profileId != null -> "新的选择只用于本次排队。"
+        else -> null
+    }?.let { SheetText(it) }
     if (isPair) SheetText("改为单人游玩或允许他人加入时，双方的固定组合会同时解除。${fixedPairRetention(registration)}")
     SheetTopLine()
     Spacer(Modifier.height(12.dp))
     if (machine.capacity > 1) {
+        FlowSectionLabel("本次游玩偏好", top = 0.dp)
+        Spacer(Modifier.height(10.dp))
         FlowListGroup {
             val passing = passingOption(listOf(registration), fixedPair = false).takeIf { solo && passingOffered }
             FlowListRow(
@@ -455,7 +457,9 @@ internal fun ManagementPreferenceContent(
             registration.profileId == null -> "临时登记关联玩家资料后，才能选择这一项。"
             else -> null
         } ?: waitingReason
-        Spacer(Modifier.height(QueueSpacing.M))
+        // The only group on a machine for one player: no heading there.
+        if (machine.capacity > 1) FlowSectionLabel("机台")
+        Spacer(Modifier.height(if (machine.capacity > 1) 10.dp else QueueSpacing.M))
         FlowPairedMachineChoice(
             PairedMachineQueueJoinOption(
                 machineLabel = machine.name,
@@ -1227,13 +1231,13 @@ internal fun ManagementNoShowChoices(
                     else "需要保留另一份登记时，请分别对两份登记记录未到场。"
                 )
             } else {
-                append("请根据这组玩家是否仍会回来，选择处理方式。")
+                append("请选择处理方式。")
             }
         }
     } else {
         val registration = registrations.single()
         "“${registration.displayId}”轮到时不在现场，这是第 ${registration.noShowCount + 1} 次未到场。" +
-            if (removalOnly) ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY else "请根据玩家是否仍会回来，选择处理方式。"
+            if (removalOnly) ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY else "请选择处理方式。"
     }
     SheetFullWidth {
         DialogTopArea(DialogToneRed) {
@@ -1243,6 +1247,7 @@ internal fun ManagementNoShowChoices(
         }
     }
     Spacer(Modifier.height(18.dp))
+    DialogHeading("处理方式", first = true)
     DialogChoiceList(
         listOf(
             DialogChoice(
@@ -1277,7 +1282,7 @@ internal fun ManagementNoShowChoices(
                 )
             )
         } else {
-            val front = machine.waitingPositions.firstOrNull()?.index?.let { managementPositionName(scope.overview, machine, it) } ?: "等待顺序最前"
+            val front = machine.waitingPositions.firstOrNull()?.index?.let { managementPositionName(scope.overview, machine, it) } ?: "队首"
             val moved = when {
                 choice == deferKey && playing -> "暂缓一次，离开$label，回到$front"
                 choice == deferKey -> "暂缓一次，等待顺序不变"
@@ -1306,7 +1311,7 @@ internal fun ManagementNoShowChoices(
         DialogNote(
             when (choice) {
                 deferKey -> "跳过一次后自动解除，游玩一轮之前不能再次暂缓。$NO_SHOW_CLEARS_NOTE"
-                NO_SHOW_MOVE_TO_TAIL -> "之后按正常轮换再次轮到，不需要再操作。$NO_SHOW_CLEARS_NOTE"
+                NO_SHOW_MOVE_TO_TAIL -> NO_SHOW_CLEARS_NOTE
                 else -> "玩家如需继续游玩，须重新加入排队。"
             }
         )

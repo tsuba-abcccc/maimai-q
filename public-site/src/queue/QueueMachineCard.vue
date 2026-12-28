@@ -63,7 +63,7 @@ function keptTogether(status) {
     <template v-else>
     <div v-if="!machine.operational" class="q-m-msg t-warn">
       <b>机台已停止使用</b>
-      <span>玩家仍可退出排队或将登记转至其他机台。未签到的线上登记暂不能转至其他机台。</span>
+      <span>玩家仍可退出排队或将登记转至其他机台。未签到的线上登记暂不能转至其他机台。待签到计时暂停，恢复正常使用后会从头开始。</span>
     </div>
     <div v-else-if="text.closingGrace()" class="q-m-msg t-warn">
       <b>今日营业时间已结束</b>

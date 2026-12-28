@@ -166,7 +166,7 @@ internal fun ManagementTerminalStatusPage(state: ManagementState, overview: Mana
     val status = overview.terminalStatus
     FullPage(
         title = "终端状态",
-        subtitle = "现场终端每 30 秒报告一次。现场终端离线时，这里显示其最后一次报告的内容。",
+        subtitle = "现场终端离线时，这里显示其最后一次报告的内容。",
         onBack = { state.back() }
     ) {
         if (status == null) return@FullPage
@@ -333,7 +333,6 @@ internal fun ManagementTerminalNamesPage(state: ManagementState, overview: Manag
     val supported = overview.capabilities.venueNamesEdit
     FullPage(
         title = "机厅与终端名称",
-        subtitle = "修改后点按“保存”，由现场终端执行。机厅名称显示在移动设备和现场终端的首页。",
         onBack = { state.back() },
         bottom = {
             BarButton(
@@ -385,7 +384,6 @@ internal fun ManagementTerminalSizePage(state: ManagementState, overview: Manage
     val close = rememberPageCloser(state)
     FullPage(
         title = "界面大小",
-        subtitle = "修改后点按“保存”，由现场终端执行。",
         onBack = { state.back() },
         bottom = {
             BarButton("保存", enabled = overview.capabilities.terminalSizeEdit && !pending && level != null && level != saved, onClick = {

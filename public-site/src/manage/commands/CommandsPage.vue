@@ -76,8 +76,8 @@ function cancel() {
 
 <template>
   <PullRefresh>
-    <FullPage title="等待执行的操作" subtitle="这里列出已发送给现场终端但尚未执行的操作。现场终端尚未取走的操作可以撤销。">
-      <PageNote v-if="!list" :text="failed ? '暂时无法读取等待执行的操作，请稍后重新读取。' : '正在读取'" centred class="m-ops-note" />
+    <FullPage title="等待执行的操作" subtitle="现场终端尚未取走的操作可以撤销。">
+      <PageNote v-if="!list" :text="failed ? '暂时无法读取等待执行的操作，请稍后重试。' : '正在读取'" centred class="m-ops-note" />
       <PageNote v-else-if="!list.waiting.length && !list.recent.length" text="当前没有等待执行的操作。" centred class="m-ops-note" />
       <template v-else>
         <template v-for="section in [{ label: '等待执行', items: list.waiting, undo: true }, { label: '最近 10 分钟', items: list.recent, undo: false }]" :key="section.label">

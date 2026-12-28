@@ -276,7 +276,7 @@ const bandCells = computed(() => {
     const who = partner.value ? '这组玩家' : '这名玩家'
     cells.push({
       title: NO_SHOW_SECTION_TITLE,
-      description: reason || ('由现场其他玩家记录未到场，再选择处理方式。' +
+      description: reason || ('由现场其他玩家记录未到场，并处理这份登记。' +
         (partner.value ? `这份登记与“${partner.value.displayId}”是固定组合，两份登记会一起处理。` : '')),
       button: bandButton(`${who}未到场`, 'no-show', 'noShow', reason || null)
     })

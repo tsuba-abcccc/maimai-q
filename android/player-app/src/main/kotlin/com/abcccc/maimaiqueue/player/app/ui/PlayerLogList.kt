@@ -1,9 +1,17 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
+import com.abcccc.maimaiqueue.SecondaryText
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,121 +27,102 @@ import com.abcccc.maimaiqueue.TertiaryText
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.phone.LogRowContent
 import com.abcccc.maimaiqueue.phone.LogTiles
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * One row of a log list, in Miuix's native list style: an [ArrowPreference] with the operation's
- * icon at the start, its time at the end, and the log's tiles/sentence/outcomes in its bottom slot.
+ * The icon before a log row's title: its drawing starts on the text line, where the words of the
+ * rows without an icon start, and every icon has the same slot, so the titles stand in one column.
+ */
+@Composable
+internal fun LogRowIcon(icon: com.abcccc.maimaiqueue.OperationIcon?, tint: androidx.compose.ui.graphics.Color = PrimaryText) {
+    Box(Modifier.width(LogIconSlot).height(20.dp)) {
+        if (icon != null) {
+            OperationIconImage(icon, tint, 20.dp, Modifier.requiredSize(20.dp).offset(x = (20.dp - LogIconSlot) / 2 - 20.dp * (icon.inkStart / 24f)))
+        }
+    }
+}
+
+/** The same place for the pencil of 修改登记昵称, whose drawing starts at 3 of its 24 grid. */
+@Composable
+internal fun PencilRowIcon(tint: androidx.compose.ui.graphics.Color = PrimaryText) {
+    Box(Modifier.width(LogIconSlot).height(20.dp)) {
+        top.yukonga.miuix.kmp.basic.Icon(
+            AppIcons.Pencil, contentDescription = null, tint = tint,
+            modifier = Modifier.requiredSize(20.dp).offset(x = (20.dp - LogIconSlot) / 2 - 20.dp * (3f / 24f)),
+        )
+    }
+}
+
+/** The widest drawing of an operation's icon at 20 (转至, 19 of its 24 grid) fits in it. */
+internal val LogIconSlot = 18.dp
+
+/**
+ * One row of a log list: the operation with its icon and, at the end, the time; under it the log's
+ * tiles or sentence, its outcomes, the machine and the source. The › belongs to the whole row and
+ * stands in its vertical middle, as every row's.
  */
 @Composable
 internal fun MiuixLogListRow(row: LogRowContent, onClick: () -> Unit) {
-    ArrowPreference(
-        title = row.title,
-        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        startAction = {
-            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                row.icon?.let { OperationIconImage(it, PrimaryText, 20.dp) }
+    ListRow(arrow = true, onClick = onClick) {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(Modifier.height(lineHeightDp(playerTextStyles.headline1)), contentAlignment = Alignment.Center) { LogRowIcon(row.icon) }
+            Spacer(Modifier.width(RowIconGap))
+            Text(row.title, color = PrimaryText, style = playerTextStyles.headline1, modifier = Modifier.weight(1f).alignByBaseline())
+            Spacer(Modifier.width(12.dp))
+            Text(row.clock, style = playerTextStyles.body2, color = SecondaryText, modifier = Modifier.alignByBaseline())
+        }
+        Column(Modifier.fillMaxWidth().padding(start = LogIconSlot + RowIconGap, top = 2.dp)) {
+            if (row.tiles.isNotEmpty()) {
+                LogTiles(row.tiles)
+            } else if (row.sentence.isNotEmpty()) {
+                Text(row.sentence, style = playerTextStyles.body2, color = SecondaryText)
             }
-        },
-        endActions = {
-            Text(
-                row.clock,
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        },
-        bottomAction = {
-            Column(Modifier.fillMaxWidth().padding(start = 28.dp)) {
-                if (row.tiles.isNotEmpty()) {
-                    LogTiles(row.tiles)
-                } else if (row.sentence.isNotEmpty()) {
-                    Text(
-                        row.sentence,
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-                val hasLead = row.tiles.isNotEmpty() || row.sentence.isNotEmpty()
-                row.outcomes.forEachIndexed { index, outcome ->
-                    Column(Modifier.padding(top = if (index == 0) { if (hasLead) 6.dp else 0.dp } else 7.dp)) {
-                        Text(
-                            outcome.title,
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                        if (outcome.tiles.isNotEmpty()) {
-                            LogTiles(outcome.tiles, modifier = Modifier.padding(top = 5.dp))
-                        }
-                    }
-                }
-                Row(
-                    Modifier.padding(top = 4.dp).fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        row.meta,
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = TertiaryText,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (row.mine) {
-                        Text(
-                            "与我有关",
-                            style = MiuixTheme.textStyles.footnote2,
-                            color = SystemBlue,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+            val hasLead = row.tiles.isNotEmpty() || row.sentence.isNotEmpty()
+            row.outcomes.forEachIndexed { index, outcome ->
+                Column(Modifier.padding(top = if (index == 0) { if (hasLead) 6.dp else 0.dp } else 7.dp)) {
+                    Text(outcome.title, style = playerTextStyles.footnote1, color = SecondaryText)
+                    if (outcome.tiles.isNotEmpty()) LogTiles(outcome.tiles, modifier = Modifier.padding(top = 5.dp))
                 }
             }
-        },
-        onClick = onClick,
-    )
+            Row(Modifier.padding(top = 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(row.meta, style = playerTextStyles.footnote1, color = SecondaryText, modifier = Modifier.weight(1f))
+                if (row.mine) {
+                    Text("与我有关", style = playerTextStyles.footnote2, color = SystemBlue, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
 }
 
-/** The recent-log list of a registration menu: Miuix native rows, each opening the whole log. */
+/**
+ * The log of a registration in its sheet: its latest records as they are (the operation, when),
+ * then 查看日志, the one row that opens the whole log. A record has no › of its own: with one,
+ * “加入排队 ›” read as the way to join (review 2026-12-27).
+ */
 @Composable
 internal fun MiuixMenuLogBox(rows: List<com.abcccc.maimaiqueue.MenuLogRow>, nowMillis: Long, onOpen: () -> Unit) {
     FormCard(Modifier.padding(top = 4.dp)) {
-        if (rows.isEmpty()) {
-            ArrowPreference(
-                title = "查看日志",
-                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                startAction = { OperationIconImage(com.abcccc.maimaiqueue.OperationIcon.LOG, PrimaryText, 20.dp) },
-                onClick = onOpen,
-            )
-        } else {
-            rows.forEach { row ->
-                val ago = row.item.timestampMillis?.let { com.abcccc.maimaiqueue.menuLogAgo(it, nowMillis) }
-                ArrowPreference(
-                    title = row.item.title,
-                    insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    startAction = {
-                        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                            row.item.icon?.let { OperationIconImage(it, PrimaryText, 20.dp) }
-                        }
-                    },
-                    endActions = {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                row.item.clock,
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                            if (ago != null) {
-                                Text(
-                                    ago,
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = TertiaryText,
-                                )
-                            }
-                        }
-                    },
-                    onClick = onOpen,
-                )
+        rows.forEach { row ->
+            if (row.gapAbove) {
+                val ink = TertiaryText
+                Canvas(Modifier.fillMaxWidth().padding(start = 16.dp + LogIconSlot + RowIconGap, end = 16.dp).height(1.dp)) {
+                    drawLine(ink, Offset.Zero, Offset(size.width, 0f), strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())))
+                }
             }
+            ListRow(
+                title = row.item.title,
+                titleColor = SecondaryText,
+                startAction = { LogRowIcon(row.item.icon, SecondaryText) },
+                endActions = {
+                    Text(com.abcccc.maimaiqueue.menuLogTime(row.item, nowMillis), style = playerTextStyles.body2, color = SecondaryText)
+                },
+            )
         }
+        ListRow(
+            title = "查看日志",
+            arrow = true,
+            startAction = { LogRowIcon(com.abcccc.maimaiqueue.OperationIcon.LOG) },
+            onClick = onOpen,
+        )
     }
 }

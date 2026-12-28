@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 import com.abcccc.maimaiqueue.OperationIconPath
-import com.abcccc.maimaiqueue.circlePath
 import com.abcccc.maimaiqueue.strokeIcon
 
 /**
@@ -23,24 +22,8 @@ object AppIcons {
         strokeIcon("Pencil", OperationIconPath("M4 20h4L19 9a2.83 2.83 0 0 0-4-4L4 16v4zM13.5 6.5l4 4"))
     }
 
-    /** 扫码, candidate 甲: four corners and a line. */
-    val ScanTab: ImageVector by lazy {
-        strokeIcon(
-            "ScanTab",
-            OperationIconPath(
-                "M3 8V5.5A2.5 2.5 0 0 1 5.5 3H8M16 3h2.5A2.5 2.5 0 0 1 21 5.5V8M21 16v2.5a2.5 2.5 0 0 1-2.5 2.5H16M8 21H5.5A2.5 2.5 0 0 1 3 18.5V16M7 12h10"
-            )
-        )
-    }
-
-    /** 玩家资料, candidate 甲: the outline of the chosen avatar icon. */
-    val ProfileTab: ImageVector by lazy {
-        strokeIcon(
-            "ProfileTab",
-            OperationIconPath(circlePath(12f, 8f, 3.8f)),
-            OperationIconPath("M4.5 20.5v-.8a5.2 5.2 0 0 1 5.2-5.2h4.6a5.2 5.2 0 0 1 5.2 5.2v.8")
-        )
-    }
+    /** 扫码: the operation's own icon ([com.abcccc.maimaiqueue.OperationIcon.SCAN]). */
+    val ScanTab: ImageVector get() = com.abcccc.maimaiqueue.OperationIcon.SCAN.imageVector
 
     /**
      * The logo on the welcome and sign-in pages, in its own colours. The paths are the ones

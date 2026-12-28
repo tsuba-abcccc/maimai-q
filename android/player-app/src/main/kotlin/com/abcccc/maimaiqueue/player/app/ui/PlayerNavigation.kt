@@ -96,12 +96,17 @@ private fun AppState.backStaysInForm() =
             creation?.let { it.reviewing || it.step != CreationStep.IDENTITY } == true
         Screen.OnlineJoin, Screen.OtherOnlineJoin ->
             onlineJoin?.let {
-                it.audience == OnlineJoinAudience.OTHER && it.state.step == OnlineJoinStep.CONFIRM
+                it.audience == OnlineJoinAudience.OTHER && (
+                    it.state.step == OnlineJoinStep.CONFIRM ||
+                        (screen == Screen.OtherOnlineJoin && it.state.step != OnlineJoinStep.LOOKUP)
+                    )
             } == true
         Screen.ScanJoin ->
             scanJoin?.let {
                 it.state.step == ScanStep.CONFIRM && it.completing && !it.showingCompletion
             } == true
+        // It asks first (ProfilePageScreen).
+        Screen.Profile -> profilePage?.changed == true
         else -> false
     }
 
@@ -109,6 +114,7 @@ private fun AppState.backStaysInForm() =
 internal fun PlayerNavHost(state: AppState, render: @Composable (Screen) -> Unit) {
     val nav = state.navigation
     val top = nav.top
+    val detailTransition = if (Effect.SLIDE in LocalAppearance.current) PlayerDetailTransition else NavTransitions.MiuixDefault
     val predictive = LocalAppearance.current.predictive && !state.backStaysInForm()
     val commit: () -> Unit = {
         if (nav.top === top) {
@@ -126,7 +132,7 @@ internal fun PlayerNavHost(state: AppState, render: @Composable (Screen) -> Unit
         onBack = commit,
     ) {
         entry<PlayerEntry>(
-            transition = PlayerDetailTransition,
+            transition = detailTransition,
             swipeDismiss = if (predictive) NavSwipeDirection.LeftToRight else NavSwipeDirection.None
         ) { entry ->
             CompositionLocalProvider(LocalEntry provides entry) {

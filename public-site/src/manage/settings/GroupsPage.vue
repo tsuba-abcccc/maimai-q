@@ -138,7 +138,7 @@ function save() {
     <FieldHelp v-if="editable && groups.length >= groupLimit" text="分组数量不能超过机台数量。" />
     <!-- With one group every machine is in it and it is the one shown first. -->
     <template v-if="groups.length > 1">
-      <SectionLabel text="机台" />
+      <SectionLabel text="机台所属的分组" />
       <RowGroup>
         <DetailRow v-for="machine in machines" :key="machine.id" :label="machine.name"
           :value="groups.find((group) => group.id === groupOf(machine))?.name ?? ''" @click="choose(machine)" />
@@ -146,7 +146,7 @@ function save() {
       <NoticeBox v-for="[first, second] in acrossGroups" :key="`${first.id}-${second.id}`" tone="absence"
         :text="`机台 ${first.id} 和机台 ${second.id} 是一对机台，但分在不同分组。玩家在一个分组的页面上看不到另一机台的队列，建议放在同一分组。`" />
       <template v-if="shownFirst.length > 1">
-        <SectionLabel text="默认显示" />
+        <SectionLabel text="默认显示的分组" />
         <RowGroup style="--m-divider-inset: 48px">
           <RadioRow v-for="group in shownFirst" :key="group.id" :selected="defaultGroupId === group.id" :title="groupName(group)"
             :enabled="editable" @click="defaultGroupId = group.id" />

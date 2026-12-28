@@ -328,7 +328,7 @@ const ON_SITE_ANSWERS = {
   allowed140: { kind: 'ON_SITE_CONFIRMED', registration_id: 'a'.repeat(24), machine_id: 'A' },
   allowed: { kind: 'ON_SITE_CONFIRMED', allowed: true, reason: null, reason_text: null, registration_id: 'a'.repeat(24), machine_id: 'A' },
   offline: { kind: 'ON_SITE_CONFIRMED', allowed: false, reason: 'TERMINAL_OFFLINE', reason_text: ' 现场终端离线，暂不能使用移动设备操作队列。 ', registration_id: 'a'.repeat(24), machine_id: 'A' },
-  notQueued: { kind: 'ON_SITE_CONFIRMED', allowed: false, reason: 'NOT_QUEUED', reason_text: '本人当前没有正在排队的登记。', registration_id: null, machine_id: null },
+  notQueued: { kind: 'ON_SITE_CONFIRMED', allowed: false, reason: 'NOT_QUEUED', reason_text: '你当前没有正在排队的登记。', registration_id: null, machine_id: null },
   silent: { kind: 'ON_SITE_CONFIRMED', allowed: false, reason: 'SOMETHING_NEW' }
 }
 for (const [key, answer] of Object.entries(ON_SITE_ANSWERS)) {

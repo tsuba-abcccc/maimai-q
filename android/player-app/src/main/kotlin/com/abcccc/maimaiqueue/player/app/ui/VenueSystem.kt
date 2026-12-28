@@ -2,22 +2,16 @@ package com.abcccc.maimaiqueue.player.app.ui
 
 import com.abcccc.maimaiqueue.phone.*
 
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.ComponentVersion
 import com.abcccc.maimaiqueue.player.QueueSnapshot
@@ -26,16 +20,8 @@ import com.abcccc.maimaiqueue.player.VersionComponent
 import com.abcccc.maimaiqueue.player.app.BuildConfig
 import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.abcccc.maimaiqueue.player.app.storage.SecureTokens
+import com.abcccc.maimaiqueue.player.app.storage.venueAfterRemoval
 
 // 机厅与系统 (design Q6, mockup Q6), drawn with Miuix's own sections and rows: the current venue
 // as the website's dialog lists it, the saved venues (switching, adding), and 版本信息 with the
@@ -86,17 +72,20 @@ fun VenueSystemScreen(
     current: SavedVenue?,
     onBack: () -> Unit,
     onSwitch: (SavedVenue) -> Unit,
+    loginKind: (SavedVenue) -> String?,
+    onRemove: (SavedVenue) -> Unit,
     onAdd: () -> Unit,
     onRetry: () -> Unit
 ) {
+    var removing by remember(current, venues) { mutableStateOf(false) }
     FullPage(title = "当前机厅", onBack = onBack) {
         val snapshot = data.snapshot
         val fields = snapshot?.fields
-        FormTitle("当前机厅")
+        FormTitle("机厅信息")
         FormCard {
             FormInfoRow("机厅名称", fields?.venue?.name?.takeIf(String::isNotEmpty) ?: current?.name?.takeIf(String::isNotEmpty) ?: "尚未提供")
             FormInfoRow("机厅 ID", fields?.venue?.code?.takeIf(String::isNotEmpty) ?: "尚未分配")
-            FormInfoRow("现场终端", data.terminalName ?: "尚未上报")
+            FormInfoRow("现场终端名称", data.terminalName ?: "尚未上报")
             val pageState = snapshot?.let { QueueSnapshot.pageState(it, System.currentTimeMillis(), loading = false, loadError = data.loadError) }
             FormInfoRow(
                 "终端状态",
@@ -108,28 +97,23 @@ fun VenueSystemScreen(
             venues.forEach { venue ->
                 SavedVenueRow(venue, here = venue.origin == current?.origin, onSwitch = onSwitch)
             }
-            ArrowPreference(
-                title = "添加机厅",
-                titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.primary),
-                onClick = onAdd,
-            )
+            ListRow(title = "添加机厅", arrow = true, onClick = onAdd)
+            if (venues.isNotEmpty()) ListRow(title = "移除机厅", arrow = true, onClick = { removing = true })
+        }
+        if (removing) {
+            RemoveVenueSheet(venues, current, loginKind, onDismiss = { removing = false }) { venue ->
+                removing = false
+                onRemove(venue)
+            }
         }
         FormTitle("版本信息")
         val versions = state.versions
         val components = versions?.components.orEmpty().filter { it.name.isNotEmpty() }
         when {
-            state.loading && versions == null -> FormHelp("正在读取版本信息")
-            versions == null -> {
-                FormHelp("暂时无法读取版本信息，请稍后重试。")
-                TextButton(
-                    text = "重新读取",
-                    onClick = onRetry,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    modifier = Modifier.padding(horizontal = 4.dp).padding(top = 4.dp),
-                )
-            }
+            // A heading has its card under it, while reading and after a failure too.
+            state.loading && versions == null -> StateCard("正在读取版本信息")
+            versions == null -> StateCard("暂时无法读取版本信息，请稍后重试。", failed = true, onRetry = onRetry)
             else -> {
-                if (state.error) FormHelp("更新失败，以下为上次读取的结果。")
                 FormCard {
                     components.forEach { component ->
                         VersionComponentRow(
@@ -138,46 +122,18 @@ fun VenueSystemScreen(
                         )
                     }
                 }
+                // A note about the card stands under it.
+                if (state.error) FormHelp("更新失败，以上为上次读取的结果。", error = true)
             }
         }
-        val selected = components.firstOrNull { it.key == state.selectedVersion }
-        var shown by remember { mutableStateOf<VersionComponent?>(null) }
-        LaunchedEffect(selected) { if (selected != null) shown = selected }
-        // While closing, the last opened component stays until the sheet has gone.
-        val sheetComponent = selected ?: shown
-        OverlayBottomSheet(
-            show = selected != null,
-            title = sheetComponent?.name ?: "版本信息",
-            onDismissRequest = { state.selectedVersion = null },
-        ) {
-            sheetComponent?.let { component ->
-                // Miuix's list in a bottom sheet: a SmallTitle and a Card of native rows, with the
-                // navigation bar's safe area kept clear below it.
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                ) {
-                    item {
-                        SmallTitle(
-                            text = "版本信息",
-                            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                        Card(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                            insideMargin = PaddingValues(0.dp),
-                        ) {
-                            versionLines(component).forEach { (label, value) -> FormInfoRow(label, value) }
-                        }
-                        component.notice?.let { notice ->
-                            Text(
-                                notice,
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
-                            )
-                        }
-                    }
-                }
+        // One part's versions, in the app's own sheet: its name as the title, the rows in one card
+        // (one group needs no heading), what there is to say about them under the card.
+        components.firstOrNull { it.key == state.selectedVersion }?.let { component ->
+            AppSheet(onDismiss = { state.selectedVersion = null }) {
+                SheetTitle(component.name)
+                SheetTopLine()
+                FormCard { versionLines(component).forEach { (label, value) -> FormInfoRow(label, value) } }
+                component.notice?.let { FormHelp(it) }
             }
         }
     }
@@ -195,52 +151,74 @@ private fun versionLines(component: VersionComponent): List<Pair<String, String>
     }
 }
 
+private val SavedVenue.host get() = origin.substringAfter("://")
+private val SavedVenue.label get() = name.ifEmpty { host }
+
+/** Keep the destructive action separate from the rows that switch immediately. */
+@Composable
+private fun RemoveVenueSheet(
+    venues: List<SavedVenue>,
+    current: SavedVenue?,
+    loginKind: (SavedVenue) -> String?,
+    onDismiss: () -> Unit,
+    onRemove: (SavedVenue) -> Unit
+) {
+    var selected by remember(venues) { mutableStateOf(venues.singleOrNull()) }
+    AppSheet(onDismiss = onDismiss) {
+        SheetTitle("移除机厅")
+        val target = selected
+        if (venues.size > 1) {
+            SheetText("请选择要从这台手机移除的机厅。")
+            SheetTopLine()
+            FormCard {
+                venues.forEach { venue ->
+                    ChoiceRow(
+                        selected = venue == target,
+                        title = venue.label,
+                        summary = listOfNotNull(
+                            "当前机厅".takeIf { venue.origin == current?.origin },
+                            venue.host.takeIf { venue.name.isNotEmpty() }
+                        ).joinToString("·").ifEmpty { null },
+                        onClick = { selected = venue },
+                    )
+                }
+            }
+        } else if (target != null) {
+            SheetText("从这台手机移除“${target.label}”？")
+        }
+        if (target != null) {
+            val session = when (loginKind(target)) {
+                SecureTokens.ACCOUNT -> "这台手机将退出该机厅的玩家账户，停止接收该机厅的排队通知。"
+                SecureTokens.MEMORY -> "这台手机将不再记住该机厅的玩家资料，停止接收该机厅的排队通知。"
+                else -> ""
+            }
+            val next = venueAfterRemoval(venues, current, target)
+            val switch = if (target.origin == current?.origin && next != null) "移除后将切换到“${next.label}”。" else ""
+            SheetText("${session}玩家资料和登记不受影响。", follows = true)
+            if (switch.isNotEmpty()) SheetText(switch, follows = true)
+        }
+        SheetActions(
+            confirmText = "移除", onConfirm = { target?.let(onRemove) }, onCancel = onDismiss,
+            danger = true, enabled = target != null, disabledReason = "请先选择机厅。",
+        )
+    }
+}
+
 /** A saved venue: the current one has a tick and cannot be clicked, the others switch to it. */
 @Composable
 private fun SavedVenueRow(venue: SavedVenue, here: Boolean, onSwitch: (SavedVenue) -> Unit) {
-    val host = venue.origin.substringAfter("://")
-    BasicComponent(
-        title = venue.name.ifEmpty { host },
-        summary = host.takeIf { venue.name.isNotEmpty() },
-        endActions = {
-            if (here) {
-                Icon(
-                    com.abcccc.maimaiqueue.TickIcon,
-                    contentDescription = "当前机厅",
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-            } else {
-                Icon(
-                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        },
-        onClick = if (here) null else ({ onSwitch(venue) }),
+    // The saved venues are a choice of one: the current one is blue with the tick, as any chosen
+    // row; pressing another switches to it.
+    ChoiceRow(
+        selected = here,
+        title = venue.label,
+        summary = venue.host.takeIf { venue.name.isNotEmpty() },
+        onClick = { if (!here) onSwitch(venue) },
     )
 }
 
 /** One part of 版本信息: its name, the version summary, and the arrow opening its bottom sheet. */
 @Composable
 private fun VersionComponentRow(component: VersionComponent, onClick: () -> Unit) {
-    BasicComponent(
-        title = component.name,
-        endActions = {
-            Text(
-                versionSummary(component),
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-            )
-            Icon(
-                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                modifier = Modifier.padding(start = 4.dp).size(20.dp),
-            )
-        },
-        onClick = onClick,
-    )
+    ListRow(title = component.name, value = versionSummary(component), arrow = true, onClick = onClick)
 }

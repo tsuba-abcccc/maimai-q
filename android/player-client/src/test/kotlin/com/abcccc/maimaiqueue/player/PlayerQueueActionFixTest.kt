@@ -287,6 +287,29 @@ class PlayerQueueActionFixTest {
     // ---- 结束本轮 on the machine's heading -----------------------------------------------------------
 
     @Test
+    fun theNextRoundIsStartedFromThePhoneOnlyWhereTheTerminalListsIt() {
+        // Maintainer 2026-12-27: 进入游玩位置, and a no-show leaves the position empty with it.
+        val waiting = listOf(position(1, registration("w1")))
+        val empty = machine(emptyList(), waiting)
+        val able = access(operations = listOf("ENTER_PLAYING_POSITION"))
+        fun button(access: PlayerQueueAccess?, machine: QueueMachine, online: Boolean = true) =
+            PlayerQueueActions.enterPlayingButton(access, machine, emptyMap(), online, busy = false)
+        assertEquals(MachineRoundButton(true, "", null), button(able, empty))
+        assertNull("an older terminal", button(access(), empty))
+        assertNull("someone plays", button(able, machine(listOf(registration("p1")), waiting)))
+        assertNull("nobody can enter", button(able, machine(emptyList(), emptyList())))
+        assertEquals(false, button(able, empty, online = false)?.enabled)
+        fun body(keeps: Boolean) = PlayerQueueActions.requestBody(
+            PlayerQueueActions.MARK_NO_SHOW, empty, "q", 41, 3, listOf("p1"), PlayerQueueActions.NO_SHOW_REMOVE, keepsPlayingPositionEmpty = keeps
+        )
+        assertEquals(false, body(true).get("start_next_when_playing_becomes_empty"))
+        assertEquals(false, body(false).has("start_next_when_playing_becomes_empty"))
+        val enter = PlayerQueueActions.requestBody(PlayerQueueActions.ENTER_PLAYING_POSITION, empty, "q", 41, 3, keepsPlayingPositionEmpty = true)
+        assertEquals(0, enter.getJSONArray("registration_ids").length())
+        assertEquals(false, enter.has("start_next_when_playing_becomes_empty"))
+    }
+
+    @Test
     fun theMachinesRoundButtonTakesThePlayingPositionsRules() {
         val machine = machine(listOf(registration("p1")), listOf(position(0, registration("n1"))))
         assertNull(PlayerQueueActions.machineRoundButton(null, machine, now, true, false))
@@ -297,6 +320,9 @@ class PlayerQueueActionFixTest {
             PlayerQueueActions.machineRoundButton(access(), machine(machine.playing, machine.waitingPositions, startedAt = now - minute), now, true, false)
         )
         val ownPlaying = machine(listOf(registration("own")), emptyList())
+        assertEquals(MachineRoundButton(true, "", null), PlayerQueueActions.machineRoundButton(access(), ownPlaying, now, true, false))
+        assertTrue(PlayerQueueActions.machineRoundButton(access(reason = "ON_SITE_CONFIRMATION_REQUIRED"), ownPlaying, now, true, false)!!.gate!!.scan)
+        assertFalse(PlayerQueueActions.machineRoundButton(access(), ownPlaying, now, true, true)!!.enabled)
         assertEquals(
             MachineRoundButton(false, PlayerQueueCopy.OWN_REMOVAL_TEXT, null),
             PlayerQueueActions.machineRoundButton(access(), ownPlaying, now, true, false, closingGrace = true)
@@ -325,9 +351,9 @@ class PlayerQueueActionFixTest {
     @Test
     fun aRefusedConfirmationSaysWhy() {
         val refused = OnSiteAnswer.fromJson(
-            JSONObject("""{"kind": "ON_SITE_CONFIRMED", "allowed": false, "reason": "NOT_QUEUED", "reason_text": "本人当前没有正在排队的登记。"}""")
+            JSONObject("""{"kind": "ON_SITE_CONFIRMED", "allowed": false, "reason": "NOT_QUEUED", "reason_text": "你当前没有正在排队的登记。"}""")
         )
-        assertEquals(OnSiteAnswer.OnSiteConfirmed(null, null, allowed = false, reason = "NOT_QUEUED", reasonText = "本人当前没有正在排队的登记。"), refused)
+        assertEquals(OnSiteAnswer.OnSiteConfirmed(null, null, allowed = false, reason = "NOT_QUEUED", reasonText = "你当前没有正在排队的登记。"), refused)
         val allowed = OnSiteAnswer.fromJson(
             JSONObject("""{"kind": "ON_SITE_CONFIRMED", "allowed": true, "reason": null, "reason_text": "", "registration_id": "r", "machine_id": "A"}""")
         ) as OnSiteAnswer.OnSiteConfirmed

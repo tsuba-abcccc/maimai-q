@@ -1,5 +1,6 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
+import com.abcccc.maimaiqueue.QueueTextSize
 import com.abcccc.maimaiqueue.phone.*
 
 import androidx.compose.foundation.background
@@ -27,9 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.abcccc.maimaiqueue.CardBackground
 import com.abcccc.maimaiqueue.Destructive
+import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SecondaryText
 import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.Text
@@ -38,18 +39,16 @@ import com.abcccc.maimaiqueue.player.NotificationSettings
 import com.abcccc.maimaiqueue.player.PlayerAccount
 import com.abcccc.maimaiqueue.player.PlayerProfile
 import com.abcccc.maimaiqueue.player.app.BuildConfig
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
-// 玩家资料 (design 4.6, mockup P1, P1-b): the profile card, then 资料, 移动端, 隐私与终端权限,
-// 账户安全 and 机厅与系统. A switch saves when tapped and springs back with the reason when the
+// 玩家资料 (design 4.6, mockup P1, P1-b): the profile card, then five groups whose headings stand side
+// by side (maintainer 2026-12-27: “希望层级清晰，最好彼此并列”): 资料与偏好, 通知与提醒, 隐私与权限,
+// 账户与登录, 机厅与系统. Each word of a heading names rows that are under it, none repeats the page's
+// title, and the same names serve the page signed in, with a kept profile and signed out. A switch saves when tapped and springs back with the reason when the
 // save fails (design 4.6). The list is drawn with Miuix's own SmallTitle, Card and preference rows,
 // as maimaid's settings page (maintainer 2026-12-23).
 
@@ -79,6 +78,7 @@ fun ProfileTab(
     remindersEnabled: Boolean,
     remindersError: String,
     privacyError: String,
+    avatarError: String,
     updateAvailable: Boolean,
     callbacks: ProfileCallbacks,
     /** The profile this phone keeps without an account (1.4.0): A4 instead of 登录玩家账户. */
@@ -86,27 +86,14 @@ fun ProfileTab(
 ) {
     TestNoticeBox()
     if (account == null && keptProfile != null) {
-        KeptProfileContent(keptProfile, venueName, updateAvailable, callbacks)
+        KeptProfileContent(keptProfile, venueName, remindersEnabled, remindersError, updateAvailable, callbacks)
         return
     }
     if (account == null) {
-        Card(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(top = 12.dp, bottom = 4.dp),
-            cornerRadius = 14.dp,
-            insideMargin = PaddingValues(0.dp),
-        ) {
-            ArrowPreference("登录玩家账户", onClick = callbacks.onSignIn)
+        ProfileSection(ACCOUNT_SECTION) {
+            ListRow("登录玩家账户", arrow = true, onClick = callbacks.onSignIn)
         }
-        ProfileSection("机厅与系统") {
-            ProfileValueRow("当前机厅", venueName, onClick = callbacks.onVenue)
-            AppearanceRow(callbacks)
-            ProfileValueRow(
-                "应用详情",
-                if (updateAvailable) "发现新版本" else BuildConfig.VERSION_NAME,
-                notice = updateAvailable,
-                onClick = callbacks.onAppDetails,
-            )
-        }
+        SystemSection(venueName, updateAvailable, callbacks)
         return
     }
     val profile = account.profile
@@ -114,34 +101,26 @@ fun ProfileTab(
         profile = profile,
         venue = account.venue.name?.takeIf(String::isNotEmpty) ?: venueName,
         onEditAvatar = callbacks.onAvatar,
+        avatarError = avatarError,
     )
-    ProfileSection("资料") {
-        ProfileValueRow("昵称和性别", "${profile.nickname}·${genderWord(profile.gender)}") { callbacks.onEditRow(ProfileRow.NICKNAME_GENDER) }
-        ProfileValueRow("QQ 号", listOfNotNull(profile.qqNumber, qqVisibilityWord(profile.qqVisibility)).joinToString("·")) {
+    ProfileSection("资料与偏好") {
+        FormValueRow("昵称和性别", "${profile.nickname}·${genderWord(profile.gender)}") { callbacks.onEditRow(ProfileRow.NICKNAME_GENDER) }
+        FormValueRow("QQ 号", listOfNotNull(profile.qqNumber, qqVisibilityWord(profile.qqVisibility)).joinToString("·")) {
             callbacks.onEditRow(ProfileRow.QQ)
         }
-        ProfileValueRow("默认游玩偏好", preferenceWord(profile.defaultPreference)) { callbacks.onEditRow(ProfileRow.DEFAULT_PREFERENCE) }
-        ProfileValueRow("排队通知", notificationSummary(profile.notifications)) { callbacks.onEditRow(ProfileRow.NOTIFICATIONS) }
+        FormValueRow("默认游玩偏好", preferenceWord(profile.defaultPreference)) { callbacks.onEditRow(ProfileRow.DEFAULT_PREFERENCE) }
     }
-    ProfileSection("移动端") {
-        ProfileSwitchRow(
-            "排队期间在这台手机上提醒",
-            remindersError.ifEmpty { "在现场终端创建的登记，打开一次移动端后开始提醒。" },
-            remindersEnabled,
-            errorText = remindersError.isNotEmpty(),
-            onChange = callbacks.onRemindersChange
-        )
-    }
-    ProfileSection("隐私与终端权限") {
-        ProfileSwitchRow("公开到访过的机厅", "允许网页端展示本人的机厅记录。", profile.visitedVenuesPublic) {
+    NotificationSection(profile, remindersEnabled, remindersError, callbacks)
+    ProfileSection("隐私与权限") {
+        FormSwitchRow("公开到访过的机厅", "允许网页端展示你的机厅记录。", profile.visitedVenuesPublic) {
             callbacks.onPrivacyChange("visited_venues_public", it)
         }
-        ProfileSwitchRow("允许现场终端编辑资料", "关闭后，在现场终端编辑资料前，须由本人扫码认证。如需修改 QQ 号，请在移动设备上登录玩家账户。", profile.terminalEditingAllowed) {
+        FormSwitchRow("允许现场终端编辑资料", "关闭后，在现场终端编辑资料前，须由本人扫码认证。如需修改 QQ 号，请在移动设备上登录玩家账户。", profile.terminalEditingAllowed) {
             callbacks.onPrivacyChange("terminal_editing_allowed", it)
         }
         // 终端操作前扫码认证 (1.4.0): shown where the server knows the switch.
         profile.terminalOperationAllowed?.let { allowed ->
-            ProfileSwitchRow(
+            FormSwitchRow(
                 "允许现场终端操作登记",
                 "关闭后，在现场终端更改游玩偏好、转至其他机台、延后游玩或退出排队前，须由本人扫码认证，固定组合中的任一名玩家均可认证。现场终端无法连接服务端时，仍可直接操作登记。",
                 allowed
@@ -150,31 +129,45 @@ fun ProfileTab(
             }
         }
     }
-    if (privacyError.isNotEmpty()) FieldHelp(privacyError, error = true)
-    ProfileSection("账户安全") {
-        ProfileValueRow("修改密码", "", onClick = callbacks.onChangePassword)
-        BasicComponent(
-            title = "退出登录",
-            titleColor = BasicComponentDefaults.titleColor(color = Destructive),
-            onClick = callbacks.onSignOut,
+    if (privacyError.isNotEmpty()) FormHelp(privacyError, error = true)
+    ProfileSection(ACCOUNT_SECTION) {
+        FormValueRow("修改密码", "", onClick = callbacks.onChangePassword)
+        ListRow(title = "退出登录", titleColor = Destructive, onClick = callbacks.onSignOut)
+    }
+    FormHelp("网页端与移动端使用同一个玩家账户。")
+    SystemSection(account.venue.name?.takeIf(String::isNotEmpty) ?: venueName, updateAvailable, callbacks)
+}
+
+private const val ACCOUNT_SECTION = "账户与登录"
+
+/** 通知与提醒: which notifications there are, and whether this phone reminds; the same two rows with and without an account. */
+@Composable
+private fun NotificationSection(profile: PlayerProfile, remindersEnabled: Boolean, remindersError: String, callbacks: ProfileCallbacks) {
+    ProfileSection("通知与提醒") {
+        FormValueRow("排队通知", notificationSummary(profile.notifications)) { callbacks.onEditRow(ProfileRow.NOTIFICATIONS) }
+        FormSwitchRow(
+            "排队期间在这台手机上提醒",
+            remindersError.ifEmpty { "在现场终端创建的登记，打开一次移动端后开始提醒。" },
+            remindersEnabled,
+            errorText = remindersError.isNotEmpty(),
+            onChange = callbacks.onRemindersChange
         )
     }
+}
+
+/** 机厅与系统, named as the website's page and the terminal's. */
+@Composable
+private fun SystemSection(venue: String, updateAvailable: Boolean, callbacks: ProfileCallbacks) {
     ProfileSection("机厅与系统") {
-        ProfileValueRow("当前机厅", account.venue.name?.takeIf(String::isNotEmpty) ?: venueName, onClick = callbacks.onVenue)
+        FormValueRow("当前机厅", venue, onClick = callbacks.onVenue)
         AppearanceRow(callbacks)
-        ProfileValueRow(
+        FormValueRow(
             "应用详情",
             if (updateAvailable) "发现新版本" else BuildConfig.VERSION_NAME,
             notice = updateAvailable,
             onClick = callbacks.onAppDetails,
         )
     }
-    Text(
-        "网页端与移动端使用同一个玩家账户。",
-        style = MiuixTheme.textStyles.footnote1,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
-    )
 }
 
 /**
@@ -190,9 +183,11 @@ private fun ProfileHeaderCard(
     venue: String,
     onEditAvatar: (() -> Unit)?,
     status: String? = null,
+    /** Why the picture was not changed, under the card it is on. */
+    avatarError: String = "",
 ) {
     Card(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(top = 12.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
         cornerRadius = 14.dp,
         insideMargin = PaddingValues(0.dp),
         pressFeedbackType = PressFeedbackType.None,
@@ -237,11 +232,9 @@ private fun ProfileHeaderCard(
                 Row(Modifier.fillMaxWidth()) {
                     Text(
                         profile.nickname,
-                        color = SystemBlue,
-                        fontSize = 22.sp,
+                        color = PrimaryText,
+                        fontSize = QueueTextSize.SectionTitle,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
                     )
                     profile.publicPlayerId?.takeIf(String::isNotBlank)?.let { id ->
@@ -249,7 +242,7 @@ private fun ProfileHeaderCard(
                         Text(
                             "#$id",
                             color = SecondaryText,
-                            fontSize = 14.sp,
+                            fontSize = QueueTextSize.Body,
                             modifier = Modifier.alignByBaseline(),
                         )
                     }
@@ -258,8 +251,8 @@ private fun ProfileHeaderCard(
                     Text(
                         venue,
                         color = SecondaryText,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = playerTextStyles.body1.lineHeight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
@@ -270,8 +263,8 @@ private fun ProfileHeaderCard(
                     Text(
                         "QQ 号 $qq",
                         color = SecondaryText,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = playerTextStyles.body1.lineHeight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
@@ -281,87 +274,27 @@ private fun ProfileHeaderCard(
                     Text(
                         status,
                         color = SecondaryText,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = playerTextStyles.body1.lineHeight,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
             }
         }
     }
+    if (avatarError.isNotEmpty()) FormHelp(avatarError, error = true)
 }
 
-/**
- * One settings section as maimaid's settings page draws it: a Miuix [SmallTitle] above a
- * [Card] whose [ArrowPreference] and [SwitchPreference] rows sit edge to edge, without rules.
- * The page already pads its content by 12 dp, so the 4 dp here gives the card the 16 dp margin
- * and the title the 28 dp margin both apps use.
- */
 @Composable
-private fun ProfileSection(
-    title: String,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(Modifier.fillMaxWidth()) {
-        SmallTitle(
-            text = title,
-            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        )
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-            cornerRadius = 14.dp,
-            insideMargin = PaddingValues(0.dp),
-            content = content,
-        )
-    }
+private fun ProfileSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    FormTitle(title)
+    FormCard(content = content)
 }
 
-/** A row that opens another page or dialog: its value is at the end, before the arrow. */
-@Composable
-private fun ProfileValueRow(
-    title: String,
-    value: String,
-    notice: Boolean = false,
-    onClick: () -> Unit,
-) {
-    ArrowPreference(
-        title = title,
-        endActions = {
-            if (value.isNotEmpty())
-                Text(
-                    text = value,
-                    style = MiuixTheme.textStyles.body2,
-                    color = if (notice) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantActions,
-                )
-        },
-        onClick = onClick,
-    )
-}
-
-/** A switch row with its explanation underneath, as the native [SwitchPreference]. */
-@Composable
-private fun ProfileSwitchRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    errorText: Boolean = false,
-    enabled: Boolean = true,
-    onChange: (Boolean) -> Unit,
-) {
-    SwitchPreference(
-        checked = checked,
-        onCheckedChange = onChange,
-        title = title,
-        summary = description,
-        summaryColor = if (errorText) BasicComponentDefaults.summaryColor(Destructive) else BasicComponentDefaults.summaryColor(),
-        enabled = enabled,
-    )
-}
-
-/** 外观, between 当前机厅 and 应用详情: the current mode at the end, without an icon. */
+/** Display experiments are local to this device. */
 @Composable
 private fun AppearanceRow(callbacks: ProfileCallbacks) {
-    ProfileValueRow("外观", "", onClick = callbacks.onAppearance)
+    FormValueRow("实验性功能", if (LocalAppearance.current.enabled) "已开启" else "已关闭", onClick = callbacks.onAppearance)
 }
 
 /** The website's playerGenderLabel. */
@@ -393,6 +326,8 @@ fun qqVisibilityWord(visibility: String?): String? = when (visibility) {
 private fun KeptProfileContent(
     kept: com.abcccc.maimaiqueue.player.KeptProfile,
     venueName: String,
+    remindersEnabled: Boolean,
+    remindersError: String,
     updateAvailable: Boolean,
     callbacks: ProfileCallbacks
 ) {
@@ -407,33 +342,16 @@ private fun KeptProfileContent(
     Text(
         KEPT_PROFILE_NOTE,
         color = SecondaryText,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
-        modifier = Modifier.padding(top = 12.dp).padding(horizontal = 4.dp)
+        fontSize = QueueTextSize.Caption,
+        lineHeight = playerTextStyles.body1.lineHeight,
+        modifier = Modifier.padding(top = 12.dp).padding(horizontal = TitleInset)
     )
-    Card(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(top = 12.dp, bottom = 4.dp),
-        cornerRadius = 14.dp,
-        insideMargin = PaddingValues(0.dp),
-    ) {
-        ProfileValueRow("排队通知", notificationSummary(profile.notifications)) { callbacks.onEditRow(ProfileRow.NOTIFICATIONS) }
-        ProfileValueRow(BIND_ACCOUNT, "", onClick = callbacks.onKeptBinding)
-        BasicComponent(
-            title = FORGET_KEPT,
-            titleColor = BasicComponentDefaults.titleColor(color = Destructive),
-            onClick = callbacks.onForgetKept,
-        )
+    NotificationSection(profile, remindersEnabled, remindersError, callbacks)
+    ProfileSection(ACCOUNT_SECTION) {
+        FormValueRow(BIND_ACCOUNT, "", onClick = callbacks.onKeptBinding)
+        ListRow(title = FORGET_KEPT, titleColor = Destructive, onClick = callbacks.onForgetKept)
     }
-    ProfileSection("机厅与系统") {
-        ProfileValueRow("当前机厅", venue, onClick = callbacks.onVenue)
-        AppearanceRow(callbacks)
-        ProfileValueRow(
-            "应用详情",
-            if (updateAvailable) "发现新版本" else BuildConfig.VERSION_NAME,
-            notice = updateAvailable,
-            onClick = callbacks.onAppDetails,
-        )
-    }
+    SystemSection(venue, updateAvailable, callbacks)
 }
 
 /** A4's sentences (plan 第八章). */
@@ -445,21 +363,11 @@ const val FORGET_KEPT = "取消记住"
 const val KEPT_NOTIFICATIONS_NOTE = "绑定玩家账户后，可以在这里修改排队通知设置。"
 
 /** Under 设置排队通知, as on the terminal and the website. */
-const val NOTIFICATIONS_SUBTITLE = "排队通知会显示在移动端。开启网页推送后，也可以在网页端接收部分通知。"
-const val NOTIFICATIONS_OFF_LINE = "关闭后，不会向这名玩家发送下列通知。"
+const val NOTIFICATIONS_SUBTITLE = "排队通知会显示在移动端。开启网页推送后，也可以在网页端接收这些通知。"
 
 /** 排队通知 on the row (design 4.6): “已开启：全部 4 项”, “已开启：N 项”, or “已关闭”. */
 fun notificationSummary(settings: NotificationSettings): String {
     if (!settings.enabled) return "已关闭"
     val on = settings.kinds.size
     return if (on == NotificationKind.entries.size) "已开启：全部 $on 项" else "已开启：$on 项"
-}
-
-/** The four kinds, each with its line and its switch; under a main switch that is off they are grey. */
-@Composable
-fun NotificationKindRows(settings: NotificationSettings, enabled: Boolean = true, onChange: (NotificationKind, Boolean) -> Unit) {
-    NotificationKind.entries.forEachIndexed { index, kind ->
-        if (index > 0) RowDivider()
-        SwitchRow(kind.title, kind.line, kind in settings.kinds, enabled = enabled && settings.enabled) { onChange(kind, it) }
-    }
 }

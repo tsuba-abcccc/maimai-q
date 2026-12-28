@@ -76,7 +76,8 @@ fun AppSwitch(checked: Boolean, enabled: Boolean = true) {
 @Composable
 fun SwitchRow(
     title: String,
-    description: String,
+    /** Null where the title says it all. */
+    description: String?,
     checked: Boolean,
     errorText: Boolean = false,
     enabled: Boolean = true,
@@ -88,12 +89,14 @@ fun SwitchRow(
             Spacer(Modifier.width(10.dp))
             AppSwitch(checked, enabled)
         }
-        Text(
-            description,
-            color = if (errorText) NoShowStatusColor else SecondaryText,
-            fontSize = 11.sp,
-            lineHeight = 16.5.sp,
-            modifier = Modifier.padding(top = 3.dp, end = 56.dp)
-        )
+        if (description != null) {
+            Text(
+                description,
+                color = if (errorText) NoShowStatusColor else SecondaryText,
+                fontSize = 11.sp,
+                lineHeight = 16.5.sp,
+                modifier = Modifier.padding(top = 3.dp, end = 56.dp)
+            )
+        }
     }
 }

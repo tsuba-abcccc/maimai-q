@@ -333,22 +333,18 @@ private fun ManagementRegistrationSheet(scope: ManagementQueueSheetScope, sheet:
                         // As the terminal's confirmation (ClaimConfirmScreen), in one column.
                         else -> {
                             SheetTitle("认领临时登记")
-                            SheetText("认领后，登记昵称会更新为“${profile.nickname}”；当前位置和等待顺序不会改变。")
+                            SheetText("认领后，当前位置和等待顺序不会改变。")
                             SheetTopLine()
                             Spacer(Modifier.height(12.dp))
-                            DialogHeading("认领的登记", first = true)
                             FlowListGroup {
-                                FlowDetailRow("当前登记", registration.displayId, first = true)
+                                FlowDetailRow("认领的登记", registration.displayId, first = true)
                                 FlowDetailRow("认领后昵称", profile.nickname)
                                 FlowDetailRow(
                                     "本次游玩偏好",
                                     if (registration.fixedPair) "与朋友共同游玩" else managementPreferenceLabel(registration.preference)
                                 )
                             }
-                            FlowNote(
-                                if (profile.defaultPreference == "ASK_EVERY_TIME") "这份资料设为每次询问。认领后，本次将保留当前登记的游玩偏好。"
-                                else "资料默认游玩偏好与当前登记一致。"
-                            )
+                            if (profile.defaultPreference == "ASK_EVERY_TIME") FlowNote("这份资料设为每次询问。认领后，本次将保留这份登记的游玩偏好。")
                             SheetActions(
                                 confirmText = "确认",
                                 onConfirm = { claim(if (decision == ManagementClaimPreference.Solo) "SOLO" else null) },
@@ -762,7 +758,7 @@ private fun RegistrationMenu(
             MenuBandCell(
                 NO_SHOW_SECTION_TITLE,
                 reason.ifEmpty {
-                    "由现场其他玩家记录未到场，再选择处理方式。" +
+                    "由现场其他玩家记录未到场，并处理这份登记。" +
                         (partner?.let { "这份登记与“${it.displayId}”是固定组合，两份登记会一起处理。" } ?: "")
                 },
                 menuBandButton("${who}未到场", OperationIcon.NO_SHOW, { onStep(RegistrationStep.NoShow) }, reason.ifEmpty { null })

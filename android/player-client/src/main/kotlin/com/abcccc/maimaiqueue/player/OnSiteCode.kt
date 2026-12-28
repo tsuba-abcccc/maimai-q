@@ -161,7 +161,7 @@ class OnSiteCheckInFollower(
             }
             when (command?.string("status")) {
                 "PENDING" -> pending = true
-                "APPLIED" -> return OnSiteCheckInResult(QueueCommandOutcome.Kind.SUCCESS, DONE_TITLE, DONE_DETAIL)
+                "APPLIED" -> return OnSiteCheckInResult(QueueCommandOutcome.Kind.SUCCESS, DONE_TITLE, "")
                 "REJECTED", "CANCELLED" -> return OnSiteCheckInResult(
                     QueueCommandOutcome.Kind.ERROR,
                     NOT_DONE_TITLE,
@@ -184,7 +184,6 @@ class OnSiteCheckInFollower(
         /** The sheet's title while the terminal carries out the check-in. */
         const val TITLE = "现场签到"
         const val DONE_TITLE = "现场签到已完成"
-        const val DONE_DETAIL = "这份线上登记已完成现场签到。"
         const val NOT_DONE_TITLE = "操作未完成"
         const val STILL_PENDING_TITLE = "等待现场终端处理"
         const val STILL_PENDING_DETAIL = "操作仍在等待现场终端处理，请稍后刷新查看。"

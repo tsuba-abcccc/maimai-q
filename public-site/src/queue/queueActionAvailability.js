@@ -123,11 +123,11 @@ export function onlineCheckInTurnNotice(rule = ONLINE_CHECK_IN_BEFORE_1_1_0, ski
 // Where and how to check in, for a player who is not at the venue. [signedIn]: said to the player
 // in their own account, which the scan needs; otherwise to anybody.
 export function onlineCheckInHow(rule = ONLINE_CHECK_IN_BEFORE_1_1_0, signedIn = true, profileKept = false) {
-  if (!rule.scan) return '请到现场扫描现场终端首页的二维码，或在现场终端点按本人的登记并选择“已到场”。'
+  if (!rule.scan) return '请到现场扫描现场终端首页的二维码，或在现场终端点按你的登记并选择“已到场”。'
   if (profileKept) return KEPT_PROFILE_CHECK_IN
   return signedIn
     ? '请到现场扫描现场终端首页的二维码完成签到。'
-    : '请到现场扫描现场终端首页的二维码，登录玩家账户后完成签到；还没有玩家账户时，请在现场终端点按本人的登记，先绑定玩家账户。'
+    : '请到现场扫描现场终端首页的二维码，登录玩家账户后完成签到；还没有玩家账户时，请在现场终端点按你的登记，先绑定玩家账户。'
 }
 
 // A profile kept on this device without an account (1.4.0): the scan check-in is for bound
@@ -138,10 +138,21 @@ export const KEPT_PROFILE_CHECK_IN = `${KEPT_PROFILE_CHECK_IN_TITLE}。${KEPT_PR
 
 // 为他人创建线上登记: who checks the registration in.
 export function onlineCheckInForOtherText(rule = ONLINE_CHECK_IN_BEFORE_1_1_0) {
-  return rule.scan
-    ? '请先取得这名玩家的同意。登记创建后，须由这名玩家本人到现场登录其玩家账户完成签到；创建登记的人不能代为签到，也不能代替这名玩家操作这份登记。'
-    : '请先取得这名玩家的同意。登记创建后，须由这名玩家本人到现场完成签到；创建登记的人不能代为签到，也不能代替这名玩家操作这份登记。'
+  return `请先取得这名玩家的同意。登记创建后，${checkInByThePlayer(rule)}`
 }
+
+// [onlineCheckInHow] of a registration made for somebody else, said to the one who made it (not
+// 你的登记; the phone's OnlineCheckInCopy.howForOther).
+export function onlineCheckInHowForOther(rule = ONLINE_CHECK_IN_BEFORE_1_1_0) {
+  return checkInByThePlayer(rule) + (rule.scan ? '还没有玩家账户时，请在现场终端点按这份登记，先绑定玩家账户。' : '')
+}
+
+function checkInByThePlayer(rule) {
+  return `须由这名玩家本人到现场${rule.scan ? '登录其玩家账户' : ''}完成签到；创建登记的人不能代为签到，也不能代替这名玩家操作这份登记。`
+}
+
+// Under the default preference used for somebody else: 我的排队 is not theirs to be told of.
+export const OTHER_PREFERENCE_NOTE = '这是玩家资料中的默认游玩偏好。'
 
 // The title of the notice in the online join.
 export function onlineCheckInNoticeTitle(rule) {
@@ -211,7 +222,7 @@ export function queueActionUnavailableReason({
     return STOPPED_MACHINE_ACTION_NOTICE
   }
   if (!remoteActions) {
-    return '现场未开启网页端远程操作，当前只能查看状态。'
+    return '现场终端未开启远程操作，当前只能查看状态。'
   }
   if (registration?.position === 'PLAYING' && PLAYING_POSITION_REFUSALS[mode]) {
     return PLAYING_POSITION_REFUSALS[mode]
@@ -492,8 +503,8 @@ export function preferenceChooserText(registration) {
     // In the playing position nothing changes this round, which can surprise the player; worded
     // like the tick box for two machines, as on the terminal (maintainer, 2026-11-26).
     intro: registration?.position === 'PLAYING'
-      ? '新的选择只用于本次排队，本轮游玩结束后生效；玩家资料中的默认游玩偏好不会改变。'
-      : '新的选择只用于本次排队，并会立即用于重新划分等待位置；玩家资料中的默认游玩偏好不会改变。',
+      ? '新的选择只用于本次排队，本轮游玩结束后生效。'
+      : '新的选择只用于本次排队。',
     fixedPairNote: registration?.fixed_pair
       ? `当前属于固定组合。改为单人游玩或允许他人加入时，双方的固定组合会同时解除。${fixedPairAbsenceRetention(registration)}`
       : '',
@@ -672,7 +683,8 @@ export const FRIEND_PAIR_ENTRY_TITLE = '与朋友共同游玩'
 const FRIEND_PAIR_ENTRY_DESCRIPTION = '与朋友组成固定组合，其他玩家不会因此延后。'
 const FRIEND_PAIR_PLAYING_POSITION_REASON =
   '这份登记处于游玩位置。请在本轮结束、这份登记回到等待顺序后，再组成固定组合。'
-const FRIEND_PAIR_NO_CANDIDATE_REASON = '当前没有可用于组成固定组合的其他等待登记。'
+export const FRIEND_PAIR_NO_CANDIDATE_REASON =
+  '当前没有可用于组成固定组合的其他等待登记。朋友尚未排队时，请在现场终端使用“为朋友加入排队”。'
 const FRIEND_PAIR_PENDING_CHECK_IN_REASON =
   '这份线上登记尚未完成现场签到，签到后才能组成固定组合。'
 
@@ -684,7 +696,7 @@ export const FRIEND_PAIR_TEXT = {
   rule: '组成固定组合时，两份登记中较靠前的一份会后移，其他玩家不会因此延后。',
   note: '组成固定组合后，两名玩家将在同一轮游玩。其他允许他人加入的登记可能重新组合，这些登记的游玩轮次不会推迟。',
   consent: '双方已经明确同意组成固定组合。',
-  consentMissing: '请先确认两位玩家都同意组成固定组合。',
+  consentMissing: '请先确认双方都同意组成固定组合。',
   confirm: '确认组成固定组合',
   changed: '等待顺序或登记状态已经发生变化，请返回后重新选择朋友。'
 }
@@ -757,7 +769,7 @@ export function friendPairEntry(registration, pageRegistrations) {
 
 // 修改登记昵称 (2026-11-28), in the terminal's words: the name this one registration shows, not
 // the profile's. The terminal's pencil asks first whether the registration or the profile is
-// meant; the website edits the profile under 资料设置, so its pencil opens this at once.
+// meant; the website edits the profile under 资料与偏好, so its pencil opens this at once.
 export const REGISTRATION_RENAME_ENTRY_LABEL = '编辑登记昵称'
 export const REGISTRATION_RENAME_MAX_LENGTH = 18
 export const REGISTRATION_RENAME_TEXT = {

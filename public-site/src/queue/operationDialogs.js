@@ -60,7 +60,7 @@ export function fixedPartnerAt(machine, registration) {
 }
 
 function noShowDescription(machine, registrations, kind) {
-  const base = '由现场其他玩家记录未到场，再选择处理方式。'
+  const base = `由现场其他玩家记录未到场，并处理${kind !== 'registration' && registrations.length > 1 ? '这组登记' : '这份登记'}。`
   if (kind !== 'registration' || registrations.length !== 1) return base
   const partner = fixedPartnerAt(machine, registrations[0])
   return partner ? `${base}这份登记与“${partner.displayId}”是固定组合，两份登记会一起处理。` : base
@@ -72,14 +72,14 @@ function correctionDescription(correction, machine, registrations, kind) {
   if (correction.action === MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND) {
     return `将这份登记补入至${label}，与${quotedNames(machine.playing)}共同游玩。`
   }
-  if (registrations.length > 1) return `将整组按原顺序撤回至等待顺序最前，${label} 会保持空缺。`
+  if (registrations.length > 1) return `将整组按原顺序撤回至队首，${label} 会保持空缺。`
   const remaining = kind === 'position'
     ? null
     : machine.playing.find((other) => other.registrationId !== registrations[0].registrationId)
-  if (!remaining) return `将这份登记撤回至等待顺序最前，${label} 会保持空缺。`
+  if (!remaining) return `将这份登记撤回至队首，${label} 会保持空缺。`
   return registrations[0].fixedPair
-    ? `将这份登记撤回至等待顺序最前，并解除固定组合。“${remaining.displayId}”会继续留在${label}。`
-    : `将这份登记撤回至等待顺序最前。“${remaining.displayId}”会继续留在${label}，双方的游玩偏好不变。`
+    ? `将这份登记撤回至队首，并解除固定组合。“${remaining.displayId}”会继续留在${label}。`
+    : `将这份登记撤回至队首。“${remaining.displayId}”会继续留在${label}，双方的游玩偏好不变。`
 }
 
 /**
@@ -101,7 +101,7 @@ export function operationBandItems({ actions, kind, machine, registrations }) {
     items.push({
       title: END_ROUND_SECTION_TITLE,
       icon: 'end-round',
-      description: reason || `结束${label} 的本轮游玩，再选择结束方式。`,
+      description: reason || `结束${label} 的本轮游玩。`,
       button: { text: '结束本轮', icon: 'end-round', primary: true, enabled: actions.endRound.enabled, event: 'end-round' }
     })
   }
@@ -420,7 +420,9 @@ export function friendPairDialog({ registration, positions, friendId, friendName
   const friend = placeOf(friendId)
   const kept = '其他允许他人加入的登记可能重新组合，游玩轮次不会推迟。'
   if (own < 0 || friend < 0) return { rows: [], note: `组成固定组合时，两份登记中较靠前的一份会后移，其他玩家不会因此延后。${kept}` }
-  if (own === friend) return { rows: [], note: `两份登记的游玩轮次不变。${kept}` }
+  if (own === friend) {
+    return { rows: [{ name: `${registration.display_id}、${friendName}`, outcomes: [{ text: '游玩轮次不变' }] }], note: kept }
+  }
   const [earlier, later, from] = own < friend
     ? [registration.display_id, friendName, own]
     : [friendName, registration.display_id, friend]

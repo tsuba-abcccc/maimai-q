@@ -1,19 +1,18 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
+import com.abcccc.maimaiqueue.QueueTextSize
 import com.abcccc.maimaiqueue.phone.*
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.FlowRow
+import com.abcccc.maimaiqueue.player.LogSubject
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,17 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SecondaryText
 import com.abcccc.maimaiqueue.Text
@@ -46,14 +37,14 @@ import com.abcccc.maimaiqueue.player.LogRow
 import com.abcccc.maimaiqueue.player.PlayerApi
 import com.abcccc.maimaiqueue.player.QueueMachine
 import com.abcccc.maimaiqueue.player.QueueSnapshot
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 // 操作日志 (design 2.6, mockup L1): the website's log, its two groups of filters and its sentences
-// (QueueStatusPanel.vue, the logs section). Read when the tab opens or on explicit retry/pagination, so
-// that the list being read does not move. Since 1.4.0 the rows are the visual log's (P1), grouped by
+// (QueueStatusPanel.vue, the logs section). Read when the tab opens, on explicit retry/pagination and,
+// while the list stands at its top, with every new reading of the queue: further down the list being
+// read does not move (maintainer 2026-12-27). Since 1.4.0 the rows are the visual log's (P1), grouped by
 // day, and a row opens (P2, P3): docs/plans/log-visualisation-2026-12.md.
 
 class LogsState {
@@ -63,8 +54,10 @@ class LogsState {
     var loadingMore by mutableStateOf(false)
     var error by mutableStateOf(false)
     var queueId by mutableStateOf<String?>(null)
-    // 机台, 类别 and 来源 (docs/plans/log-categories-titles-2026-12.md 一, 1.4.0), now multi-select:
-    // an empty set is 全部, otherwise any selected value matches.
+    /** What failed was the reading of older entries: 重新读取 asks for those again, not for the newest. */
+    var olderFailed by mutableStateOf(false)
+    // 机台, 类别 and 来源 (docs/plans/log-categories-titles-2026-12.md 一, 1.4.0): one choice at a
+    // time; an empty set is 全部.
     var machineFilter by mutableStateOf<Set<String>>(emptySet())
     var groupFilter by mutableStateOf<Set<String>>(emptySet())
     var sourceFilter by mutableStateOf<Set<String>>(emptySet())
@@ -72,12 +65,19 @@ class LogsState {
     var opened by mutableStateOf<OpenedLogEntry?>(null)
     private var api: PlayerApi? = null
 
-    /** loadCurrentLogs of the website: [reset] reads the newest page, otherwise the one before. */
-    suspend fun load(api: PlayerApi, currentQueueId: String?, reset: Boolean) {
+    /** The list stands at its first entry: only then do new ones come in by themselves. */
+    var atTop by mutableStateOf(true)
+
+    /**
+     * loadCurrentLogs of the website: [reset] reads the newest page, otherwise the one before.
+     * [background]: the newest page again while the list is read, the older pages kept; a failure
+     * leaves everything as it is (排队状态 says that the connection is lost).
+     */
+    suspend fun load(api: PlayerApi, currentQueueId: String?, reset: Boolean, background: Boolean = false) {
         if (currentQueueId == null || loading || loadingMore) return
         this.api = api
         if (reset) loading = true else loadingMore = true
-        error = false
+        if (!background) error = false
         try {
             val payload = withContext(Dispatchers.IO) {
                 api.readQueueLogs(currentQueueId, 50, if (reset) null else nextCursor)
@@ -85,11 +85,20 @@ class LogsState {
             val page = payload.optJSONArray("logs")?.let { array ->
                 (0 until array.length()).mapNotNull { array.optJSONObject(it) }.map(QueueSnapshot::normalizeLogEvent)
             }.orEmpty()
-            logs = if (reset || queueId != currentQueueId) page else logs + page.filter { event -> logs.none { it.eventId == event.eventId } }
+            val cursor = QueueSnapshot.toNonNegativeInteger(payload.opt("next_cursor"))
+            when {
+                queueId != currentQueueId || (reset && !background) -> { logs = page; nextCursor = cursor }
+                reset -> refreshedLogPages(logs, nextCursor, page, cursor).let { (all, next) -> logs = all; nextCursor = next }
+                else -> { logs = logs + page.filter { event -> logs.none { it.eventId == event.eventId } }; nextCursor = cursor }
+            }
             queueId = currentQueueId
-            nextCursor = QueueSnapshot.toNonNegativeInteger(payload.opt("next_cursor"))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            error = true
+            if (!background) {
+                error = true
+                olderFailed = !reset
+            }
         } finally {
             loading = false
             loadingMore = false
@@ -119,29 +128,35 @@ class LogsState {
     }
 }
 
+/**
+ * The newest page read again, over the pages already on screen (refreshLogPages of the website):
+ * the older ones stay with their cursor while the two still meet; otherwise the new page alone.
+ */
+internal fun refreshedLogPages(logs: List<LogEvent>, nextCursor: Long?, page: List<LogEvent>, pageCursor: Long?): Pair<List<LogEvent>, Long?> {
+    if (pageCursor == null || logs.size <= page.size) return page to pageCursor
+    val boundary = page.lastOrNull()?.eventId?.let { last -> logs.indexOfFirst { it.eventId == last } } ?: -1
+    if (boundary < 0) return page to pageCursor
+    val seen = page.map { it.eventId }.toSet()
+    return page + logs.drop(boundary + 1).filter { it.eventId !in seen } to nextCursor
+}
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun LogsTab(state: LogsState, machines: List<QueueMachine>, ownRegistrationIds: Set<String>, onRetry: () -> Unit, onMore: () -> Unit) {
     TestNoticeBox()
-    TipCard(
-        "操作日志记录加入排队、转至其他机台和结束本轮等操作。",
-        Modifier.padding(horizontal = 4.dp).padding(top = 12.dp),
-    )
     // A machine the venue no longer has takes its filter back to 全部 (not an empty list under a
     // choice that is no longer offered).
     val machineValues = machines.map { it.stableId ?: it.id }
     LaunchedEffect(machineValues) {
-        if (machineValues.isNotEmpty()) {
-            val kept = state.machineFilter.filter { it in machineValues }.toSet()
-            if (kept.size != state.machineFilter.size) state.machineFilter = kept
-        }
+        val kept = state.machineFilter.intersect(machineValues.toSet())
+        if (kept != state.machineFilter) state.machineFilter = kept
     }
     // One row of three filters; a tap opens its choices, each with what it holds (U54, log categories 一).
     // A long choice (类别：延后游玩和未到场) moves the next filter to a second row.
     androidx.compose.foundation.layout.FlowRow(
-        Modifier.padding(top = 12.dp).padding(horizontal = 4.dp).fillMaxWidth(),
+        Modifier.padding(top = 12.dp).fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         LogFilterChip(
             "机台",
@@ -156,21 +171,24 @@ fun LogsTab(state: LogsState, machines: List<QueueMachine>, ownRegistrationIds: 
         LogFilterChip("来源", LOG_SOURCE_FILTER_OPTIONS, state.sourceFilter) { state.sourceFilter = it }
     }
     val shown = state.filtered(machines)
+    // A day's heading keeps the list off the filters; a card that stands in its place has none.
+    if (shown.isEmpty()) Spacer(Modifier.height(8.dp))
     when {
-        state.loading && state.logs.isEmpty() -> EmptyLog(null, "正在读取操作日志")
-        state.error && state.logs.isEmpty() -> {
-            EmptyLog("暂时无法读取操作日志", "队列状态仍可正常查看。请稍后重新读取操作日志。")
-            TextLink("重新读取", onClick = onRetry)
-        }
+        state.loading && state.logs.isEmpty() -> StateCard("正在读取操作日志")
+        state.error && state.logs.isEmpty() -> StateCard("暂时无法读取操作日志，请稍后重试。", failed = true, onRetry = onRetry)
         shown.isEmpty() -> {
             // Older pages may still hold entries of this filter: the link to them stays.
-            val more = state.nextCursor != null && !state.error
-            EmptyLog(
+            val more = state.nextCursor != null
+            StateCard(
                 if (state.logs.isNotEmpty()) "这个筛选范围内没有操作日志" else "还没有可显示的操作日志",
-                if (more && state.logs.isNotEmpty()) "已读取的操作日志中没有符合筛选的记录，可以继续查看更早的操作日志。"
-                else "现场终端同步后发生的队列变动会显示在这里。"
+                when {
+                    state.logs.isEmpty() -> "现场终端同步后发生的队列变动会显示在这里。"
+                    more -> "已读取的操作日志中没有符合筛选的记录，可以继续查看更早的操作日志。"
+                    // Everything has been read: the title says it all.
+                    else -> null
+                }
             )
-            if (more) TextLink(if (state.loadingMore) "正在读取" else "查看更早的操作日志", onClick = onMore)
+            LogListEnd(state, onRetry, onMore)
         }
         else -> {
             val now = remember(state.logs) { System.currentTimeMillis() }
@@ -182,16 +200,48 @@ fun LogsTab(state: LogsState, machines: List<QueueMachine>, ownRegistrationIds: 
                     }
                 }
             }
-            if (state.nextCursor != null && !state.error) {
-                TextLink(if (state.loadingMore) "正在读取" else "查看更早的操作日志", onClick = onMore)
-            }
+            LogListEnd(state, onRetry, onMore)
         }
     }
     Spacer(Modifier.height(16.dp))
     state.opened?.let { entry ->
-        AppSheet(onDismiss = { state.opened = null }) {
-            LogEntryContent(entry)
+        val scope = rememberCoroutineScope()
+        val log = remember(entry) { RegistrationLogState() }
+        var target by remember(entry) { mutableStateOf<LogTarget?>(null) }
+        val current = target
+        val back: (() -> Unit)? = if (current == null) null else ({
+            if (log.opened != null) log.opened = null else target = null
+        })
+        AppSheet(
+            onDismiss = { state.opened = null },
+            onBack = back,
+            pageKey = log.opened ?: current ?: entry,
+            backKey = if (log.opened != null) current else if (current != null) entry else null,
+        ) {
+            if (current == null) {
+                LogEntryContent(entry, machines) {
+                    target = it
+                    scope.launch { entry.readRegistration(log, it.id, reset = true) }
+                }
+            } else {
+                RegistrationLogContent(
+                    log, current.name, machines, ownRegistrationIds,
+                    onRetry = { scope.launch { entry.readRegistration(log, current.id, reset = true) } },
+                    onMore = { scope.launch { entry.readRegistration(log, current.id, reset = false) } },
+                )
+            }
         }
+    }
+}
+
+/** Under the list: the way to older entries or, after a reading that failed, that it did and the way to try it again. */
+@Composable
+private fun LogListEnd(state: LogsState, onRetry: () -> Unit, onMore: () -> Unit) {
+    if (state.error) {
+        FormHelp("暂时无法读取操作日志，请稍后重试。", error = true)
+        TextLink("重新读取", onClick = if (state.olderFailed) onMore else onRetry)
+    } else if (state.nextCursor != null) {
+        TextLink(if (state.loadingMore) "正在读取" else "查看更早的操作日志", onClick = onMore)
     }
 }
 
@@ -279,7 +329,12 @@ class OpenedLogEntry(val event: LogEvent, private val api: PlayerApi?, private v
     var error by mutableStateOf(false)
         private set
 
+    suspend fun readRegistration(log: RegistrationLogState, id: String, reset: Boolean) {
+        if (api != null) log.load(api, queueId, id, reset)
+    }
+
     suspend fun load() {
+        if (layout != null) return
         val id = event.eventId
         if (kind != "LAYOUT" || api == null || id == null) {
             loading = false
@@ -314,69 +369,32 @@ internal fun LogLayout.diagram(): List<LogDiagramMachine> = machines.map { machi
     )
 }
 
-private val LOG_QUOTED_NAME = Regex("“([^”]+)”")
+internal data class LogTarget(val id: String, val name: String)
 
-/**
- * The operation's sentence, with each quoted player name drawn as the same tint badge as the
- * name tiles outside (the quotes are replaced by the badge; the surrounding text is untouched).
- */
+// The sentence has no annotated ranges. Link structured names separately, never guess from quotes.
+internal fun registrationLinks(subjects: List<LogSubject>, ids: List<String>, layout: LogLayout?): List<LogTarget> {
+    if (layout == null) return emptyList()
+    val tiles = layout.machines.flatMap { it.positions }.flatMap { it.tiles }
+    val byName = tiles.groupBy { it.name }
+    val names = subjects.flatMap { it.names }
+    return names.distinct().mapNotNull { name ->
+        if (name.isBlank()) return@mapNotNull null
+        val tile = byName[name]?.singleOrNull() ?: return@mapNotNull null
+        val id = tile.registrationId
+        val subject = subjects.singleOrNull { name in it.names } ?: return@mapNotNull null
+        if (tile.involved && id.isNotBlank() && id in ids && id in subject.registrationIds &&
+            tiles.count { it.registrationId == id } == 1
+        ) LogTarget(id, name) else null
+    }
+}
+
 @Composable
-private fun LogDetailSentence(event: LogEvent, modifier: Modifier = Modifier) {
-    val detail = event.detail
-    val matches = remember(detail) { LOG_QUOTED_NAME.findAll(detail).toList() }
-    if (matches.isEmpty()) {
-        Text(detail, style = MiuixTheme.textStyles.body1, color = PrimaryText, modifier = modifier.fillMaxWidth())
-        return
+private fun RegistrationLinks(targets: List<LogTarget>, onOpen: (LogTarget) -> Unit) {
+    if (targets.isEmpty()) return
+    FormTitle("登记日志")
+    FormCard {
+        targets.forEach { target -> ListRow(title = target.name, arrow = true, onClick = { onOpen(target) }) }
     }
-    val kinds = remember(event.subjects) {
-        buildMap<String, LogTileKind> {
-            event.subjects.forEach { subject ->
-                val kind = LogTileKind.of(subject.outcome)
-                subject.names.forEach { name -> putIfAbsent(name, kind) }
-            }
-        }
-    }
-    val textMeasurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val badgeStyle = remember { TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = (17f / 0.86f).sp) }
-    val inlineContent = mutableMapOf<String, InlineTextContent>()
-    val sentence = buildAnnotatedString {
-        var cursor = 0
-        matches.forEachIndexed { index, match ->
-            if (match.range.first > cursor) append(detail.substring(cursor, match.range.first))
-            val name = match.groupValues[1]
-            val id = "log-name-$index"
-            appendInlineContent(id, alternateText = name)
-            val measured = textMeasurer.measure(AnnotatedString(name), style = badgeStyle, maxLines = 1, softWrap = false)
-            val hPad = with(density) { 8.dp.roundToPx() }
-            val vPad = with(density) { 5.dp.roundToPx() }
-            val sideGap = with(density) { 4.dp.roundToPx() }
-            val w = measured.size.width + hPad * 2 + sideGap * 2
-            val h = measured.size.height + vPad * 2
-            inlineContent[id] = InlineTextContent(
-                Placeholder(
-                    width = with(density) { w.toSp() },
-                    height = with(density) { h.toSp() },
-                    placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
-                )
-            ) { _ ->
-                // A tall CJK line box sits its glyphs a little lower than the line's centre, so
-                // nudge the badge down to line its text up with the sentence's text mid-line.
-                Box(Modifier.offset(y = 4.dp).padding(horizontal = 4.dp)) {
-                    LogNameTile(LogTile(listOf(name), kinds[name] ?: LogTileKind.UNCHANGED))
-                }
-            }
-            cursor = match.range.last + 1
-        }
-        if (cursor < detail.length) append(detail.substring(cursor))
-    }
-    top.yukonga.miuix.kmp.basic.Text(
-        text = sentence,
-        modifier = modifier.fillMaxWidth(),
-        color = PrimaryText,
-        inlineContent = inlineContent,
-        style = MiuixTheme.textStyles.body1,
-    )
 }
 
 /**
@@ -384,68 +402,52 @@ private fun LogDetailSentence(event: LogEvent, modifier: Modifier = Modifier) {
  * then 这项操作刚完成时 (or, for an entry of an older terminal, why there is none).
  */
 @Composable
-fun LogEntryContent(entry: OpenedLogEntry) {
+internal fun LogEntryContent(
+    entry: OpenedLogEntry,
+    machines: List<QueueMachine>,
+    onRegistration: ((LogTarget) -> Unit)? = null,
+) {
     val event = entry.event
     LaunchedEffect(entry) { entry.load() }
     val now = remember(entry) { System.currentTimeMillis() }
     SheetTitle(event.title, logEntryIcon(event))
-    SheetTopLine()
-    // 时间 · 来源： above the sentence. The machine is shown by the queue diagram below it, so it
-    // is not repeated here. Both lines share the same size; the facts stay grey as before.
-    val timeSource = listOfNotNull(
-        QueueSnapshot.logEntryTimeText(event.occurredAt, now).takeIf { it.isNotEmpty() },
-        QueueSnapshot.operationSourceLabel(event.operationSource).takeIf { it.isNotEmpty() },
+    LogEntryFacts(
+        time = QueueSnapshot.logEntryTimeText(event.occurredAt, now),
+        machine = event.machineName?.takeIf { it.isNotBlank() } ?: logRowMachine(machines, event),
+        source = QueueSnapshot.operationSourceLabel(event.operationSource),
+        modifier = Modifier.padding(horizontal = TitleInset).padding(top = 12.dp),
     )
-    if (timeSource.isNotEmpty()) {
-        Text(
-            "${timeSource.joinToString(" · ")}：",
-            style = MiuixTheme.textStyles.body1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
     if (event.detail.isNotEmpty()) {
-        LogDetailSentence(event, Modifier.padding(top = 2.dp))
+        Text(event.detail, style = playerTextStyles.body1, color = PrimaryText, modifier = Modifier.padding(horizontal = TitleInset).padding(top = 8.dp))
+    }
+    if (onRegistration != null) {
+        val targets = remember(event, entry.layout) { registrationLinks(event.subjects, event.registrationIds, entry.layout) }
+        RegistrationLinks(targets, onRegistration)
     }
     when (entry.kind) {
         "LAYOUT" -> {
             val layout = entry.layout
             when {
                 entry.loading -> {
-                    LogSectionTitle("这项操作刚完成时")
-                    LogDiagramMessage("正在读取")
+                    FormTitle("这项操作刚完成时")
+                    StateCard("正在读取")
                 }
                 entry.error -> {
-                    LogSectionTitle("这项操作刚完成时")
-                    LogDiagramMessage("暂时无法读取这项操作刚完成时的排队情况。请稍后重新打开这一项。")
+                    FormTitle("这项操作刚完成时")
+                    StateCard("暂时无法读取这项操作刚完成时的排队情况。请稍后重新打开这一项。", failed = true)
                 }
                 layout != null -> {
-                    LogSectionTitle("这项操作刚完成时")
-                    layout.diagram().forEach { LogDiagramMachineView(it) }
+                    FormTitle("这项操作刚完成时")
+                    // A machine is a card here as on 排队状态, its positions on it.
+                    layout.diagram().forEach { machine ->
+                        FormCard(Modifier.padding(bottom = 4.dp)) {
+                            LogDiagramMachineView(machine, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp))
+                        }
+                    }
                 }
             }
         }
-        "OLD" -> LogOldEntryNote()
+        "OLD" -> PageNote("这项操作由更早版本的现场终端记录，没有保存当时的位置。")
     }
     Spacer(Modifier.height(6.dp))
-    // Closing/going back is the sheet's top-right X; no bottom button here.
-}
-
-/** The native section heading of a log's detail, flush with the content below it. */
-@Composable
-private fun LogSectionTitle(text: String) {
-    Text(
-        text,
-        style = MiuixTheme.textStyles.subtitle,
-        color = MiuixTheme.colorScheme.onBackgroundVariant,
-        modifier = Modifier.padding(top = 16.dp, bottom = 2.dp),
-    )
-}
-
-@Composable
-private fun EmptyLog(title: String?, text: String) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 60.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (title != null) Text(title, color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        Text(text, color = SecondaryText, fontSize = 11.sp, lineHeight = 16.5.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
-    }
 }

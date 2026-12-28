@@ -16,8 +16,18 @@ val PrimaryText
     get() = playerColors.onSurface
 val SecondaryText
     get() = playerColors.onSurfaceVariantSummary
+/**
+ * The shared parts know a third grey; on the phone there is one grey for words ([SecondaryText]).
+ * It used to be darker than the second, so what matters less stood out more.
+ */
 val TertiaryText
-    get() = lerp(CardBackground, PrimaryText, .62f)
+    get() = SecondaryText
+/**
+ * The name of a row or a choice that cannot be used now: clearly lighter than a name that can
+ * (the reason under it keeps [SecondaryText], so it stays easy to read).
+ */
+val DisabledText
+    get() = lerp(CardBackground, PrimaryText, .42f)
 val SystemBlue
     get() = playerColors.primary
 
@@ -31,6 +41,12 @@ val PlayingRegistrationBackground
     get() = tone(SystemBlue, .08f)
 val Destructive
     get() = if (night) Color(0xFFFF9996) else Color(0xFFC12D34)
+/** The ground of a filled button that removes or leaves: one red in both themes, white words on it. */
+val DestructiveFill
+    get() = Color(0xFFC12D34)
+/** The soft ground of a button inside a card, by the colour of its words. */
+val SoftRed
+    get() = tone(Destructive)
 val AbsenceStatusColor
     get() = WarningText
 val WarningText
@@ -65,6 +81,15 @@ val OnlineRegistrationStatusBackground
     get() = tone(OnlineRegistrationStatusColor)
 val DisabledBackground
     get() = tone(PrimaryText, .09f)
+/**
+ * The ground of the 情形控件: grey as in the other clients, a step below the sheet it lies on (a
+ * sheet's own ground is grey already), darker than it in both themes.
+ */
+val SituationBackground
+    get() = if (night) lerp(PageBackground, CardBackground, .48f) else lerp(PageBackground, PrimaryText, .035f)
+/** Its line above and below when open, and between its items. */
+val SituationLine
+    get() = lerp(SituationBackground, PrimaryText, .1f)
 val PositionBackground
     get() = tone(PrimaryText, .04f)
 val PlayingPositionBorderColor
@@ -80,6 +105,6 @@ val SelectedRowBackground
 val SelectedRowDivider
     get() = tone(SystemBlue, .24f)
 val PlaceholderText
-    get() = TertiaryText
+    get() = DisabledText
 val FaintMarkColor
     get() = tone(PrimaryText, .45f)

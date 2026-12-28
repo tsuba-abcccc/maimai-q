@@ -29,8 +29,8 @@ const MESSAGES = {
   OTHER_VENUE: '这张二维码来自另一机厅。请使用手机自带的相机扫描，在浏览器中打开另一机厅的网页端。'
 }
 const STATES = {
-  DENIED: { title: '需要使用相机扫码', text: '请在浏览器设置中允许网页端使用相机，然后点按“重试”。', retry: true },
-  UNAVAILABLE: { title: '无法打开相机', text: '请确认这台设备带有相机，且相机没有被其他应用占用，然后点按“重试”。', retry: true },
+  DENIED: { title: '需要使用相机扫码', text: '请在浏览器设置中允许网页端使用相机，然后重试。', retry: true },
+  UNAVAILABLE: { title: '无法打开相机', text: '请确认这台设备带有相机，且相机没有被其他应用占用，然后重试。', retry: true },
   UNSUPPORTED: { title: '当前浏览器无法使用相机', text: '请使用手机自带的相机扫描现场终端上的二维码。', retry: false },
   // jsQR could not be loaded (no network).
   OFFLINE: { title: '无法连接服务端', text: '当前没有网络连接，或服务端暂时无法访问。', retry: true }

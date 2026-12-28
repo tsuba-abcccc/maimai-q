@@ -368,11 +368,11 @@ export function batchCountAllowed(machine, count) {
   return machine.operational && count >= 1 && count <= batchRemaining(machine)
 }
 
-/** 当前空闲, or 当前 N 份登记，还可以创建 M 份; why it cannot take any where it cannot. */
+/** 当前没有登记，可以直接开始。 or 当前 N 份登记，还可以创建 M 份; why it cannot take any where it cannot. */
 export function batchMachineLine(machine) {
   const reason = createMachineReason(machine)
   if (reason) return reason
   return machine.registrationCount === 0
-    ? '当前空闲'
+    ? '当前没有登记，可以直接开始。'
     : `当前 ${machine.registrationCount} 份登记，还可以创建 ${batchRemaining(machine)} 份`
 }

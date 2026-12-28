@@ -516,7 +516,8 @@ internal fun JoinConfirmScreen(
                 Spacer(Modifier.height(10.dp))
                 when {
                     singlePlayerMachine -> JoinNote(
-                        "${selected?.name ?: "所选机台"} 仅能容纳一人游玩，本次将使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。"
+                        "本次将使用“单人游玩”。",
+                        "${selected?.name ?: "所选机台"} 仅能容纳一人游玩。玩家资料中的默认游玩偏好不会改变。"
                     )
                     asksEveryTime -> {
                         PlayPreferenceChoiceGroup(
@@ -803,7 +804,7 @@ internal fun ClaimConfirmScreen(
     /** The registration's play preference now, such as 允许他人加入. */
     preferenceLabel: String,
     lastJoined: String,
-    note: String,
+    note: String?,
     noteWarns: Boolean,
     blockedReason: String?,
     onEditProfile: () -> Unit,
@@ -814,7 +815,7 @@ internal fun ClaimConfirmScreen(
         onBack = onBack,
         title = "认领临时登记",
         icon = null,
-        subtitle = "认领后，登记昵称会更新为“${profile.nickname}”；当前位置和等待顺序不会改变。"
+        subtitle = "认领后，当前位置和等待顺序不会改变。"
     ) {
         Column(Modifier.width(JoinPanelWidth).fillMaxHeight().verticalScroll(rememberScrollState())) {
             JoinPlayerCard(
@@ -837,14 +838,12 @@ internal fun ClaimConfirmScreen(
         Spacer(Modifier.width(JoinColumnGap))
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                FlowSectionLabel("认领的登记", top = 0.dp)
-                Spacer(Modifier.height(10.dp))
                 FlowListGroup {
-                    FlowDetailRow("当前登记", registrationName, first = true)
+                    FlowDetailRow("认领的登记", registrationName, first = true)
                     FlowDetailRow("认领后昵称", profile.nickname)
                     FlowDetailRow("本次游玩偏好", preferenceLabel)
                 }
-                FlowNote(note, if (noteWarns) WarningText else SecondaryText)
+                if (note != null) FlowNote(note, if (noteWarns) WarningText else SecondaryText)
             }
             JoinFooter(summary = null, blockedReason = blockedReason, button = "使用这份资料认领登记", onComplete = onComplete)
         }
@@ -963,7 +962,7 @@ internal fun JoinTemporaryScreen(
                 FlowSectionLabel("本次游玩偏好", top = 22.dp)
                 Spacer(Modifier.height(10.dp))
                 if (singlePlayerMachine) {
-                    JoinNote("${selected?.name ?: "所选机台"} 仅能容纳一人游玩，本次将使用“单人游玩”。")
+                    JoinNote("本次将使用“单人游玩”。", "${selected?.name ?: "所选机台"} 仅能容纳一人游玩。")
                 } else {
                     PlayPreferenceChoiceGroup(
                         selected = selectedPreference,

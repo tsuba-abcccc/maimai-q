@@ -257,8 +257,7 @@ internal fun ManagementSettingsTab(state: ManagementState) {
                     }
                 }
                 // Without data only the connection can be looked at.
-                SectionLabel("管理端")
-                RowGroup {
+                RowGroup(top = 14.dp) {
                     DetailRow("连接", "未连接") { state.open(ManagementPage.Connect) }
                 }
                 return@Column
@@ -355,7 +354,7 @@ internal fun ManagementSettingsTab(state: ManagementState) {
                 DetailRow("连接", "已连接") { state.open(ManagementPage.Connect) }
             }
 
-            SectionLabel("关于")
+            SectionLabel("版本信息")
             RowGroup {
                 DetailRow("各端版本", versionsSummary(versions?.getOrNull())) { state.open(ManagementPage.Settings("versions")) }
             }
@@ -593,7 +592,6 @@ private fun BusinessHoursPage(state: ManagementState, overview: ManagementOvervi
     }
     FullPage(
         title = "营业时间",
-        subtitle = "修改后点按“保存”，由现场终端执行。",
         onBack = { state.back() },
         bottom = {
             BarButton("保存", enabled = editable && !pending && hours.normalized() != saved.normalized(), onClick = {
@@ -611,9 +609,9 @@ private fun BusinessHoursPage(state: ManagementState, overview: ManagementOvervi
             SwitchRow(
                 "设置营业时间",
                 if (hours.enabled) {
-                    "营业时间属于当前机厅，并与服务端同步。闭店后停止接收新登记。所有机台均无登记时，登记排队会自动关闭。如果闭店 20 分钟后仍有登记，剩余的登记会自动移除，登记排队随之关闭。开店时不会自动开启登记排队。"
+                    "闭店后停止接收新登记。所有机台均无登记时，登记排队会自动关闭。如果闭店 20 分钟后仍有登记，剩余的登记会自动移除，登记排队随之关闭。开店时不会自动开启登记排队。"
                 } else {
-                    "营业时间属于当前机厅，并与服务端同步。不开启时，登记排队不会受到营业时间影响。"
+                    "不开启时，登记排队不会受到营业时间影响。"
                 },
                 hours.enabled,
                 enabled = editable
@@ -632,7 +630,7 @@ private fun BusinessHoursPage(state: ManagementState, overview: ManagementOvervi
         }
         FieldHelp("闭店时间早于开店时间时，按次日闭店计算；两者相同时按全天营业计算。")
         RowGroup(top = 14.dp) {
-            SwitchRow("按星期分别设置", "为周一至周日分别指定开店和闭店时间。", hours.useWeeklySchedule, enabled = editable) {
+            SwitchRow("按星期分别设置", null, hours.useWeeklySchedule, enabled = editable) {
                 hours = hours.copy(useWeeklySchedule = it)
             }
         }
@@ -825,7 +823,7 @@ private fun CapabilitiesPage(state: ManagementState, overview: ManagementOvervie
             )
         )
         CapabilityGroup(
-            "管理端",
+            "设置与操作日志",
             listOf(
                 "修改由管理端接管的设置" to capabilities.terminalPolicyEdit,
                 "查看操作日志" to capabilities.auditRead

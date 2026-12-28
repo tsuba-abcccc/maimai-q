@@ -6,7 +6,7 @@ export const TEST_NOTICE_TEXT = '当前显示的是测试数据，测试结束�
 export const TEST_NOTICE_LINE = `${TEST_NOTICE_TITLE}。`
 /** A registration made in a test, once the test is over. */
 export const TEST_ENDED_TITLE = '测试已结束'
-export const TEST_ENDED_JOIN_TEXT = '现场的测试已结束，这份线上登记没有保留。'
+export const TEST_ENDED_JOIN_TEXT = '这份线上登记没有保留。'
 /** A registration of the venue's queue, while a test hides it. */
 export const TEST_BEGUN_TITLE = '现场正在测试'
-export const TEST_BEGUN_JOIN_TEXT = '现场正在测试，这份线上登记不受影响，测试结束后会重新显示。'
+export const TEST_BEGUN_JOIN_TEXT = '这份线上登记不受影响，测试结束后会重新显示。'

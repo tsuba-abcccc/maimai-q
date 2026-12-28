@@ -39,7 +39,9 @@ data class OnlineJoinProfile(
     val pairedQueueExplanationShown: Boolean,
     val passingExplanationShown: Boolean,
     val lastAllowsPassing: Boolean,
-    val setupComplete: Boolean
+    val setupComplete: Boolean,
+    /** The machine the profile joined last, by its letter (last_joined_machine_id); selected again. */
+    val lastJoinedMachineId: String? = null
 )
 
 /** What POST /api/queue-online/profile answers. */
@@ -136,7 +138,8 @@ object OnlineJoinRules {
             pairedQueueExplanationShown = s.flag("paired_machine_queueing_introduced"),
             passingExplanationShown = s.flag("passing_introduced"),
             lastAllowsPassing = s.flag("last_allows_passing"),
-            setupComplete = jsNumber(s.either("setup_version", "setupVersion") ?: 0) >= 1
+            setupComplete = jsNumber(s.either("setup_version", "setupVersion") ?: 0) >= 1,
+            lastJoinedMachineId = (s.either("last_joined_machine_id", "lastJoinedMachineId") as? String)?.takeIf(String::isNotEmpty)
         )
     }
 
@@ -207,6 +210,38 @@ object OnlineJoinRules {
 
     fun firstAvailableMachineId(options: List<OnlineJoinMachine>, context: OnlineJoinContext): String =
         options.firstOrNull { it.available }?.id ?: options.firstOrNull()?.id ?: context.machines.firstOrNull()?.id ?: "A"
+
+    /**
+     * The machine the confirm page starts with, and why, as the scan join ([ScanRegistrationRules.preselectedMachine]),
+     * the terminal and the website: the one the profile joined last, else the shortest new wait;
+     * never one that cannot be joined or may end after closing time. Null: the player chooses.
+     * [presetMachineId]: the machine whose details the player came from, where it can be joined.
+     */
+    fun preselectedMachine(
+        options: List<OnlineJoinMachine>,
+        profile: OnlineJoinProfile?,
+        context: OnlineJoinContext,
+        nowMillis: Long,
+        presetMachineId: String? = null
+    ): Pair<OnlineJoinMachine, String>? {
+        options.firstOrNull { it.id == presetMachineId && it.available }?.let { return it to MACHINE_DETAIL_CAPTION }
+        val candidates = options.filter { it.available && !likelyAfterClosing(it, context, nowMillis) }
+        candidates.firstOrNull { it.id == profile?.lastJoinedMachineId }?.let { return it to ScanRegistrationRules.LAST_JOINED_CAPTION }
+        val shortest = candidates.minByOrNull { it.estimatedWaitMinutes ?: Int.MAX_VALUE } ?: return null
+        val neverJoined = profile != null && profile.lastJoinedMachineId == null
+        return shortest to if (neverJoined) ScanRegistrationRules.NO_RECORD_CAPTION else ScanRegistrationRules.SHORTEST_CAPTION
+    }
+
+    const val MACHINE_DETAIL_CAPTION = "已选择从机台详情进入的机台"
+
+    /** Why [machine] of the public queue cannot be joined online now, or null; the words of the machine's row. */
+    fun machineJoinReason(machine: QueueMachine, state: QueuePageState): String? = when {
+        !QueueSnapshot.onlineRegistrationAvailable(state) -> QueueSnapshot.onlineRegistrationSummary(state) + "。"
+        !machine.operational -> "机台已停止使用：${QueueSnapshot.stopReasonLabel(machine.stopReason, machine.stopReasonDetail)}。"
+        machine.registrationCount >= 20 -> "机台已有 20 份登记，暂不能创建新的登记。"
+        !machine.synced -> "当前不可加入"
+        else -> null
+    }
 
     /** The machine groups of the list, each with its machines; groups without machines are left out. */
     fun machineGroups(lookup: OnlineJoinLookup?, context: OnlineJoinContext): List<OnlineJoinGroup> {
@@ -317,6 +352,10 @@ object OnlineJoinRules {
     fun likelyAfterClosing(machine: OnlineJoinMachine?, context: OnlineJoinContext, nowMillis: Long): Boolean =
         WaitEstimateCopy.waitExtendsPastClosing(machine?.estimatedWaitMinutes, closesAt(context), nowMillis)
 
+    /** 可能晚于 HH:mm 闭店 on [machine]'s row, or null. */
+    fun lateForClosing(machine: OnlineJoinMachine, context: OnlineJoinContext, nowMillis: Long): String? =
+        WaitEstimateCopy.lateForClosing(machine.estimatedWaitMinutes, closesAt(context), nowMillis)
+
     fun needsClosingWarning(machine: OnlineJoinMachine?, choices: OnlineJoinChoices, context: OnlineJoinContext, nowMillis: Long): Boolean =
         machine != null && machine.id !in choices.closingAcknowledgedMachineIds && likelyAfterClosing(machine, context, nowMillis)
 
@@ -355,11 +394,18 @@ object OnlineJoinRules {
         return "位置 $machineId${if (jsTruthy(positionIndex)) jsString(positionIndex) else ""}"
     }
 
+    /** Under 本次将使用“……”。, where the profile does not ask every time (the website's sentences). */
+    const val DEFAULT_PREFERENCE_NOTE = "这是玩家资料中的默认游玩偏好；加入排队以后，可以在“我的排队”中更改游玩偏好。"
+    /** Said to the one who joins for somebody else, who cannot change it in their own 我的排队. */
+    const val OTHER_PREFERENCE_NOTE = "这是玩家资料中的默认游玩偏好。"
+    const val KEPT_PREFERENCE_NOTE = "这是玩家资料中的默认游玩偏好；加入排队以后，可以在现场终端点按这份登记更改游玩偏好。"
+
     const val INVALIDATED = "登记确认信息已经失效，请重新查询玩家资料后再提交。"
     const val CONTEXT_CHANGED = "现场队列或机台配置已更新，请重新查询玩家资料后再提交。"
     const val MACHINE_CHANGED = "所选机台已经变化，请重新查询玩家资料后再提交。"
     const val MACHINE_UNAVAILABLE = "所选机台当前不能接收新的登记，请重新查询。"
-    const val QQ_INVALID = "请输入 5 至 12 位数字的 QQ 号。"
+    const val QQ_INVALID = "QQ 号应为 5 至 12 位数字。"
+    const val QQ_MISSING = "请输入 QQ 号。"
     const val CHOOSE_AVAILABLE_MACHINE = "请选择当前可以接收新登记的机台。"
     const val PROFILE_INCOMPLETE = "服务端返回的玩家资料不完整，请在现场终端检查资料。"
     const val LOOKUP_FAILED = "暂时无法查询玩家资料，请稍后重试。"
@@ -412,19 +458,10 @@ class OnlineJoinFlow(
 
     /** Looks up the profile of [qqText] (the own QQ number for SELF). [machineId] is the machine chosen so far. */
     fun lookUp(qqText: String, context: OnlineJoinContext): OnlineJoinState {
-        if (!QueueSnapshot.onlineRegistrationAvailable(context.state)) {
-            state = state.copy(error = OnlineJoinRules.notAvailableMessage(context))
-            return state
-        }
-        val qqNumber = QueueSnapshot.normalizeQqNumber(qqText) ?: run {
-            state = state.copy(error = OnlineJoinRules.QQ_INVALID)
-            return state
-        }
+        if (!QueueSnapshot.onlineRegistrationAvailable(context.state)) return cannotLookUp(OnlineJoinRules.notAvailableMessage(context))
+        val qqNumber = QueueSnapshot.normalizeQqNumber(qqText) ?: return cannotLookUp(if (qqText.isBlank()) OnlineJoinRules.QQ_MISSING else OnlineJoinRules.QQ_INVALID)
         val options = OnlineJoinRules.machineOptions(null, context)
-        if (options.none { it.available }) {
-            state = state.copy(error = OnlineJoinRules.CHOOSE_AVAILABLE_MACHINE)
-            return state
-        }
+        if (options.none { it.available }) return cannotLookUp(OnlineJoinRules.CHOOSE_AVAILABLE_MACHINE)
         state = state.copy(error = "")
         state = try {
             val lookup = OnlineJoinRules.readLookup(transport.lookupOnlineProfile(qqNumber), context)
@@ -442,6 +479,15 @@ class OnlineJoinFlow(
             }
             state.copy(step = step, error = messageOf(error) ?: OnlineJoinRules.LOOKUP_FAILED)
         }
+        return state
+    }
+
+    /**
+     * The profile was not asked for, with the reason. The reading of the own profile ends with it:
+     * its page has no field to show the reason under and would otherwise wait for ever.
+     */
+    fun cannotLookUp(reason: String = OnlineJoinRules.LOOKUP_FAILED): OnlineJoinState {
+        state = state.copy(step = if (state.step == OnlineJoinStep.SELF_LOADING) OnlineJoinStep.SELF_ERROR else state.step, error = reason)
         return state
     }
 

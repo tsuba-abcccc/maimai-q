@@ -23,6 +23,11 @@ data class SavedVenue(
     }
 }
 
+/** saveVenue puts the most recently visited venue last. A removal never switches away
+ * from a venue the user is keeping, even if several venues have the same name. */
+internal fun venueAfterRemoval(venues: List<SavedVenue>, current: SavedVenue?, removed: SavedVenue): SavedVenue? =
+    current?.takeUnless { it.origin == removed.origin } ?: venues.lastOrNull { it.origin != removed.origin }
+
 /** What the app keeps on the phone besides the tokens: venues, reminder state, the switch of 排队提醒. */
 class AppPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("player_app", Context.MODE_PRIVATE)
@@ -51,6 +56,21 @@ class AppPreferences(context: Context) {
             putString(VENUES, JSONArray(venues.map(SavedVenue::toJson)).toString())
             if (makeCurrent) putString(CURRENT, venue.origin)
         }
+    }
+
+    /** Keep the saved list and the current venue in the same preference edit. */
+    @Synchronized
+    fun removeVenue(removed: SavedVenue): SavedVenue? {
+        val saved = venues()
+        val next = venueAfterRemoval(saved, currentVenue(), removed)
+        val remaining = saved.filterNot { it.origin == removed.origin }
+        prefs.edit {
+            putString(VENUES, JSONArray(remaining.map(SavedVenue::toJson)).toString())
+            if (next == null) remove(CURRENT) else putString(CURRENT, next.origin)
+            remove(memoryKey(removed.origin))
+            remove(offlineNoticeKey(removed.origin))
+        }
+        return next
     }
 
     /** 排队期间在这台手机上提醒 (P5). On until the player switches it off. */

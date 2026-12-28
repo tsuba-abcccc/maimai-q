@@ -193,6 +193,22 @@ fun DialogBody(
 }
 
 /**
+ * How far a heading or a note starts inside the edge of the lists: nothing in the terminal's
+ * dialogs; a phone's sheet starts its text 4 inside the edge of its cards, whose round corners
+ * would otherwise leave the text looking outside them (docs/mobile-ui-guide.md).
+ */
+val LocalDialogTextInset = compositionLocalOf { 0.dp }
+
+/**
+ * Whether the lists are outlined: the terminal's are; a phone's sheet tells its cards from the
+ * ground by their colour alone, as its pages do.
+ */
+val LocalDialogListOutline = compositionLocalOf { true }
+
+/** The corner of the lists: the terminal's card radius; a phone's sheet gives its own cards'. */
+val LocalDialogListRadius = compositionLocalOf { CardRadius }
+
+/**
  * A small noun heading over a list (12, semibold, grey). [first]: the first thing under the top
  * area or in a column, so no space above it.
  */
@@ -204,7 +220,8 @@ fun DialogHeading(text: String, first: Boolean = false) {
         color = SecondaryText,
         fontSize = QueueTextSize.Caption,
         lineHeight = 16.sp,
-        fontWeight = FontWeight.SemiBold
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(horizontal = LocalDialogTextInset.current)
     )
     Spacer(Modifier.height(QueueSpacing.S))
 }
@@ -213,16 +230,19 @@ fun DialogHeading(text: String, first: Boolean = false) {
 @Composable
 fun DialogNote(text: String, color: Color = SecondaryText, top: Dp = 6.dp) {
     Spacer(Modifier.height(top))
-    Text(text, color = color, fontSize = QueueTextSize.Caption, lineHeight = 17.sp)
+    Text(
+        text, color = color, fontSize = QueueTextSize.Caption, lineHeight = 17.sp,
+        modifier = Modifier.padding(horizontal = LocalDialogTextInset.current)
+    )
 }
 
 /** The rounded list every list of these dialogs sits in. */
 @Composable
 fun DialogListBox(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(CardRadius)
+    val shape = RoundedCornerShape(LocalDialogListRadius.current)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(CardBackground)
-            .border(1.dp, Separator.copy(alpha = .8f), shape),
+            .then(if (LocalDialogListOutline.current) Modifier.border(1.dp, Separator.copy(alpha = .8f), shape) else Modifier),
         content = content
     )
 }

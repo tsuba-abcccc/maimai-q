@@ -47,8 +47,8 @@ import kotlinx.coroutines.delay
 import java.time.ZoneId
 
 // 排队登记 of the management app (docs/plans/management-redesign-2026-12.md, 二 排队状态; mockup
-// m_queue): the venue and its terminal, the result banner, the notices, the machine cards drawn as
-// the player app draws them, and the footer. A registration, a position or a machine opens its
+// m_queue): the venue and its terminal, the result banner, the notices, and the machine cards drawn
+// as the player app draws them. A registration, a position or a machine opens its
 // own sheet (ManagementQueueSheets.kt); 创建登记 and 调整等待顺序 are full pages.
 
 /** The plus of 添加 (blocked players, player profiles); 加入排队 has OperationIcon.JOIN_QUEUE. */
@@ -80,7 +80,7 @@ internal fun ManagementQueueTab(state: ManagementState) {
     var refreshing by remember { mutableStateOf(false) }
     var selectedGroupId by remember { mutableStateOf<String?>(null) }
     val nowMillis = rememberManagementQueueClock()
-    // The 30-second refresh the footer promises runs in ManagementApp, for every tab.
+    // The 30-second refresh runs in ManagementApp, for every tab.
     Box(Modifier.fillMaxSize().background(PageBackground).statusBarsPadding()) {
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -138,14 +138,6 @@ internal fun ManagementQueueTab(state: ManagementState) {
                     machines.forEach { machine ->
                         QueueMachineCard(state, overview, machine, nowMillis, onSheet = { sheet = it })
                     }
-                    Text(
-                        "数据每 30 秒自动刷新，下拉可立即刷新",
-                        color = TertiaryText,
-                        fontSize = QueueTextSize.Caption,
-                        lineHeight = 16.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
-                    )
                 }
             }
         }

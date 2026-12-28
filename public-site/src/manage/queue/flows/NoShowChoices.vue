@@ -50,13 +50,13 @@ const lead = computed(() => {
       text += `组内有已完成签到、尚未游玩的线上登记。${ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY}`
       text += fixedPair ? '需要保留另一份登记时，请先解除固定组合，再分别对两份登记记录未到场。' : '需要保留另一份登记时，请分别对两份登记记录未到场。'
     } else {
-      text += '请根据这组玩家是否仍会回来，选择处理方式。'
+      text += '请选择处理方式。'
     }
     return text
   }
   const registration = registrations[0]
   return `“${registration.displayId}”轮到时不在现场，这是第 ${registration.noShowCount + 1} 次未到场。` +
-    (removalOnly.value ? ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY : '请根据玩家是否仍会回来，选择处理方式。')
+    (removalOnly.value ? ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY : '请选择处理方式。')
 })
 
 const choices = computed(() => {
@@ -95,7 +95,7 @@ const result = computed(() => {
     }]
   } else {
     const firstWaiting = props.machine.waitingPositions[0]
-    const front = firstWaiting ? namePosition(props.scope.overview, props.machine, firstWaiting.index) : '等待顺序最前'
+    const front = firstWaiting ? namePosition(props.scope.overview, props.machine, firstWaiting.index) : '队首'
     let moved
     if (choice === deferKey.value && props.playing) moved = `暂缓一次，离开${label.value}，回到${front}`
     else if (choice === deferKey.value) moved = '暂缓一次，等待顺序不变'
@@ -120,7 +120,7 @@ const result = computed(() => {
   }
   let note
   if (choice === deferKey.value) note = `跳过一次后自动解除，游玩一轮之前不能再次暂缓。${NO_SHOW_CLEARS_NOTE}`
-  else if (choice === NO_SHOW_MOVE_TO_TAIL) note = `之后按正常轮换再次轮到，不需要再操作。${NO_SHOW_CLEARS_NOTE}`
+  else if (choice === NO_SHOW_MOVE_TO_TAIL) note = NO_SHOW_CLEARS_NOTE
   else note = '玩家如需继续游玩，须重新加入排队。'
   return { rows, note }
 })
@@ -151,7 +151,8 @@ function confirm() {
     <SheetText :text="lead" />
     <SheetText v-if="registrations.some((registration) => registration.alsoQueuesAtPairedMachine)" :text="PAIRED_MACHINE_ARRIVAL_NO_SHOW_GENERAL_NOTICE" />
   </MenuTop>
-  <ChoiceList class="q-choices" :choices="choices" :selected="selected" @select="select"
+  <p class="m-dialog-heading">处理方式</p>
+  <ChoiceList :choices="choices" :selected="selected" @select="select"
     @disabled="(choice) => scope.explain(choice.title, choice.reason, 'no-show')" />
   <template v-if="result">
     <p class="m-dialog-heading">确认后的变化</p>
@@ -162,7 +163,3 @@ function confirm() {
   <SheetActions :danger="selected === NO_SHOW_REMOVE" :icon="selected === NO_SHOW_REMOVE ? 'remove-registration' : null"
     :enabled="Boolean(selected)" @cancel="emit('cancel')" @confirm="confirm" @disabled="refused = true" />
 </template>
-
-<style scoped>
-.q-choices { margin-top: 15.48px; }
-</style>

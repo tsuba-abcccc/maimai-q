@@ -20,7 +20,7 @@ const canAdd = computed(() => editable.value && !overview.value.registrationOpen
 </script>
 
 <template>
-  <FullPage title="机台" subtitle="按现场实际情况添加或删除机台。机台编号始终从 A 开始连续排列，最多支持到 J。">
+  <FullPage title="机台" subtitle="机台编号始终从 A 开始连续排列，最多支持到 J。">
     <SettingsLockNotice :access="access" :capability="access.capabilities.machineConfigurationEdit" />
     <NoticeBox v-if="overview.registrationOpen" :text="CLOSE_REGISTRATION_FIRST" tone="warning" />
     <RowGroup :top="14">

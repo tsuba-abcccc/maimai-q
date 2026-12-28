@@ -74,18 +74,18 @@ test('only a stale snapshot suspends estimates, even if the connection drops', (
 test('offline status only refers to a position when the last snapshot has one', () => {
   const offline = { terminalOnline: false, accountSessionActive: true }
   assert.equal(queueSelfStatusTitle(offline), '队列状态待更新')
-  assert.equal(queueSelfStatusDetail(offline), '现场终端已离线，暂时无法确认本人的排队状态。恢复同步后，请重新确认队列状态。')
+  assert.equal(queueSelfStatusDetail(offline), '现场终端已离线，暂时无法确认你的排队状态。恢复同步后，请重新确认队列状态。')
   assert.equal(queueSelfStatusDetail({ ...offline, snapshotStale: true }),
-    '队列状态已长时间未更新，暂时无法确认本人的排队状态。恢复同步后，请重新确认队列状态。')
+    '队列状态已长时间未更新，暂时无法确认你的排队状态。恢复同步后，请重新确认队列状态。')
   assert.equal(queueSelfStatusDetail({ ...offline, location: { label: '位置 A2' } }),
-    '上次同步时，本人的登记在位置 A2。现场终端恢复同步后，请重新确认排队位置。')
+    '上次同步时，你的登记在位置 A2。现场终端恢复同步后，请重新确认排队位置。')
 })
 
 test('setting temporary absence is distinct from being absent from the queue', () => {
   const state = { terminalOnline: true, queueId: 'q', identity: { queueId: 'q' } }
   const location = { machine: { operational: true }, registration: { temporarilyAway: true } }
   assert.equal(queueSelfStatusTitle({ ...state, location }), '已设置“暂时离开”')
-  assert.equal(queueSelfStatusTitle(state), '本人的登记当前不在队列中')
+  assert.equal(queueSelfStatusTitle(state), '你的登记当前不在队列中')
 })
 
 test('a no-show reports the terminal result even when the requested action was removal', async (t) => {

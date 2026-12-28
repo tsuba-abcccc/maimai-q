@@ -130,7 +130,7 @@ object QueueActions {
     const val STOPPED_MACHINE_ACTION_NOTICE = "当前机台已停止使用，恢复正常使用前只能退出排队或转至其他机台。"
     const val SKIP_ONE_TURN_EXPLANATION = "下一次轮到时移至队尾，计一次轮空，随后自动解除。"
     const val TERMINAL_OFFLINE_REFUSAL = "现场终端暂时离线，无法执行这项操作。终端恢复同步后即可重试。"
-    const val REMOTE_ACTIONS_OFF_REFUSAL = "现场未开启网页端远程操作，当前只能查看状态。"
+    const val REMOTE_ACTIONS_OFF_REFUSAL = "现场终端未开启远程操作，当前只能查看状态。"
     const val TRANSFER_CHOOSER_TITLE = "选择要转至的机台"
     const val TRANSFER_WAIT_LABEL = "转入后预计等待"
     const val TRANSFER_FIXED_PAIR_NOTE =
@@ -145,7 +145,7 @@ object QueueActions {
     const val FRIEND_PAIR_NOTE =
         "组成固定组合后，两名玩家将在同一轮游玩。其他允许他人加入的登记可能重新组合，这些登记的游玩轮次不会推迟。"
     const val FRIEND_PAIR_CONSENT = "双方已经明确同意组成固定组合。"
-    const val FRIEND_PAIR_CONSENT_MISSING = "请先确认两位玩家都同意组成固定组合。"
+    const val FRIEND_PAIR_CONSENT_MISSING = "请先确认双方都同意组成固定组合。"
     const val FRIEND_PAIR_CONFIRM = "确认组成固定组合"
     const val FRIEND_PAIR_CHANGED = "等待顺序或登记状态已经发生变化，请返回后重新选择朋友。"
     const val RENAME_ENTRY_LABEL = "编辑登记昵称"
@@ -167,7 +167,8 @@ object QueueActions {
     private const val FRIEND_PAIR_ENTRY_DESCRIPTION = "与朋友组成固定组合，其他玩家不会因此延后。"
     private const val FRIEND_PAIR_PLAYING_POSITION_REASON =
         "这份登记处于游玩位置。请在本轮结束、这份登记回到等待顺序后，再组成固定组合。"
-    private const val FRIEND_PAIR_NO_CANDIDATE_REASON = "当前没有可用于组成固定组合的其他等待登记。"
+    const val FRIEND_PAIR_NO_CANDIDATE_REASON =
+        "当前没有可用于组成固定组合的其他等待登记。朋友尚未排队时，请在现场终端使用“为朋友加入排队”。"
     private const val FRIEND_PAIR_PENDING_CHECK_IN_REASON = "这份线上登记尚未完成现场签到，签到后才能组成固定组合。"
 
     // Nobody is held at a machine that cannot be played on.
@@ -464,9 +465,9 @@ object QueueActions {
     fun preferenceChooserText(registration: AccountRegistration?): PreferenceChooserText = PreferenceChooserText(
         title = "更改游玩偏好",
         intro = if (registration?.position == RegistrationPlace.PLAYING) {
-            "新的选择只用于本次排队，本轮游玩结束后生效；玩家资料中的默认游玩偏好不会改变。"
+            "新的选择只用于本次排队，本轮游玩结束后生效。"
         } else {
-            "新的选择只用于本次排队，并会立即用于重新划分等待位置；玩家资料中的默认游玩偏好不会改变。"
+            "新的选择只用于本次排队。"
         },
         fixedPairNote = if (registration?.fixedPair == true) {
             "当前属于固定组合。改为单人游玩或允许他人加入时，双方的固定组合会同时解除。${fixedPairAbsenceRetention(registration)}"
@@ -549,6 +550,27 @@ object QueueActions {
             )
         }
         return commands
+    }
+
+    /**
+     * Whether the choices made on 更改游玩偏好 differ from what the registration has now. The
+     * preference that is shown as chosen when the panel opens is not a change, although
+     * [preferenceChangeCommands] has a command for it: until something differs, 确认 cannot be
+     * used and closing the panel asks nothing (“改过就询问”, maintainer 2026-12-27).
+     */
+    fun preferenceChangeMade(
+        registration: AccountRegistration?,
+        preference: PlayPreference?,
+        pairedTick: Boolean? = null,
+        passing: Boolean? = null,
+        pairPassing: Boolean? = null
+    ): Boolean {
+        if (registration == null) return false
+        val preferenceChanged = preference != null && registration.machineCapacity > 1 &&
+            (preference != registration.preference || registration.fixedPair)
+        return preferenceChanged ||
+            preferenceChangeCommands(registration, preference, pairedTick, passing, pairPassing)
+                .any { it.operation != QueueOperation.CHANGE_PLAY_PREFERENCE }
     }
 
     /** [pairedNotice] is what a transfer by hand means for a ticked registration, or empty. */

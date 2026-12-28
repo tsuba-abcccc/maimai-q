@@ -1,5 +1,7 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
+import com.abcccc.maimaiqueue.OperationIcon
+import com.abcccc.maimaiqueue.QueueTextSize
 import com.abcccc.maimaiqueue.phone.*
 
 import androidx.compose.foundation.layout.Arrangement
@@ -8,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,9 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SecondaryText
 import com.abcccc.maimaiqueue.SystemBlue
@@ -56,19 +55,21 @@ fun ExplanationSheet(explanation: Explanation, onClose: () -> Unit) {
     }
     AppSheet(onDismiss = { if (remaining == 0) onClose() }, dismissible = remaining == 0) {
         SheetTitle(explanation.title)
-        SheetTopLine()
-        explanation.blocks.forEach { block ->
-            SheetText(block.text)
+        explanation.blocks.forEachIndexed { index, block ->
+            SheetText(block.text, follows = index > 0)
             block.items.forEach { item ->
-                Row(Modifier.padding(start = 6.dp, top = 4.dp)) {
-                    Text("·", color = SecondaryText, fontSize = 14.sp, lineHeight = 20.sp)
+                Row(Modifier.padding(start = TitleInset, end = TitleInset, top = 4.dp)) {
+                    Text("·", color = SecondaryText, style = playerTextStyles.body1)
                     Spacer(Modifier.width(6.dp))
-                    Text(item, color = SecondaryText, fontSize = 14.sp, lineHeight = 20.sp)
+                    Text(item, color = SecondaryText, style = playerTextStyles.body1)
                 }
             }
         }
-        // Closing is the sheet's top-right X, enabled once the countdown is over.
-        if (remaining > 0) PageNote(com.abcccc.maimaiqueue.player.PairedQueueCopy.detailsCountdown(remaining), centred = true, top = 8.dp)
+        if (explanation.countdownSeconds > 0) {
+            val label = if (remaining > 0) com.abcccc.maimaiqueue.player.PairedQueueCopy.detailsCountdown(remaining)
+                else "我知道了"
+            SheetPrimary(label, onClick = onClose, enabled = remaining == 0)
+        }
     }
 }
 
@@ -89,8 +90,9 @@ fun WaitingContent(onBackground: () -> Unit, confirming: Boolean = false) {
         },
         centred = true
     )
-    Spacer(Modifier.height(14.dp))
-    BarButton("在后台等待", onClick = onBackground, secondary = true)
+    SheetFooter {
+        SheetButton("在后台等待", SheetButtonKind.SECONDARY, Modifier.fillMaxWidth().padding(top = SheetFooterGap), onClick = onBackground)
+    }
 }
 
 /** A5's steps (plan 第八章): the ⋮ of the first is drawn as the terminal's button itself. */
@@ -103,19 +105,18 @@ fun KeptBindingSteps(nickname: String) {
         "点按“绑定玩家账户”。",
         "用此设备扫描现场终端上显示的二维码，并设置密码。"
     )
-    Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.padding(start = TitleInset, end = TitleInset, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         steps.forEachIndexed { index, step ->
             Row {
                 Text(
                     "${index + 1}",
-                    color = SystemBlue,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 20.sp,
+                    color = SecondaryText,
+                    fontSize = QueueTextSize.Control,
+                    lineHeight = playerTextStyles.body1.lineHeight,
                     modifier = Modifier.width(12.dp)
                 )
                 Spacer(Modifier.width(10.dp))
-                com.abcccc.maimaiqueue.MoreIconText(step, color = PrimaryText, fontSize = 15.sp, lineHeight = 20.sp)
+                com.abcccc.maimaiqueue.MoreIconText(step, color = PrimaryText, fontSize = QueueTextSize.Control, lineHeight = playerTextStyles.body1.lineHeight)
             }
         }
     }
@@ -128,11 +129,9 @@ const val KEPT_BINDING_FOOT = "完成后，此设备将改为登录这份资料�
 fun KeptBindingSheet(nickname: String, onScan: () -> Unit, onClose: () -> Unit) {
     AppSheet(onDismiss = onClose) {
         SheetTitle(BIND_ACCOUNT)
-        SheetTopLine()
         KeptBindingSteps(nickname)
-        Text(KEPT_BINDING_FOOT, color = com.abcccc.maimaiqueue.SecondaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 14.dp))
-        Spacer(Modifier.height(14.dp))
-        SheetPrimary("扫描二维码", onClick = onScan)
+        PageNote(KEPT_BINDING_FOOT)
+        SheetPrimary("扫描二维码", onClick = onScan, icon = OperationIcon.SCAN)
     }
 }
 

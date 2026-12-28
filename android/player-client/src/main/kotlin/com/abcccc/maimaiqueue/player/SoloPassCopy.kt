@@ -37,6 +37,10 @@ object SoloPassCopy {
         "前方的登记允许他人加入，却因这组固定组合排在其后而独自占用一个等待位置时，允许后方的登记越过这组固定组合与前方的登记共同游玩。"
     const val FIXED_PAIR_TICK_BOX_NOTE =
         "后方的登记也允许他人加入时，可以越过这组固定组合，与前方的登记共同游玩。越过不会推迟这组固定组合及其他登记的游玩轮次，但这组固定组合可能因前方一轮改为两人游玩而稍晚进入游玩位置。"
+
+    /** The same choice while the fixed pair is only being formed (the website's SoloPassTickBox, short). */
+    const val NEW_PAIR_TICK_BOX_LABEL = "允许后方的登记越过这组固定组合，与前方的登记共同游玩。"
+    const val NEW_PAIR_TICK_BOX_NOTE = "越过不会推迟这组固定组合的游玩轮次。"
     const val DETAILS_TITLE = "允许后方的登记越过"
 
     /** The four paragraphs of the explanation, for one registration or for a fixed pair. */

@@ -227,10 +227,10 @@ class WebsiteParityRulesTest {
         )
         assertEquals(AlreadyQueuedStatus("很快可以游玩", "机台 A 的位置 A1"), alreadyQueuedStatus(registration("position_index" to 1, "estimated_wait_minutes" to 0)))
         assertEquals(AlreadyQueuedStatus("正在排队", "机台 A 的位置 A3"), alreadyQueuedStatus(registration("position_index" to 3)))
-        assertEquals(AlreadyQueuedStatus("现在轮到本人游玩", "机台 A 的游玩位置 A"), alreadyQueuedStatus(registration("position" to "PLAYING")))
+        assertEquals(AlreadyQueuedStatus("现在轮到你游玩", "机台 A 的游玩位置 A"), alreadyQueuedStatus(registration("position" to "PLAYING")))
         // The others of the same position, from partner_display_ids (review 2026-12-16).
         assertEquals(
-            AlreadyQueuedStatus("现在轮到本人游玩", "机台 A 的游玩位置 A\n正在与“小雨”共同游玩"),
+            AlreadyQueuedStatus("现在轮到你游玩", "机台 A 的游玩位置 A\n正在与“小雨”共同游玩"),
             alreadyQueuedStatus(registration("position" to "PLAYING", "partner_display_ids" to org.json.JSONArray(listOf("小雨"))))
         )
         assertEquals(

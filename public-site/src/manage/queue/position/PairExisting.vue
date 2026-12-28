@@ -1,5 +1,5 @@
 <script setup>
-// 选择现有登记, as the terminal's (PairExistingContent): the friend's registration chosen from a
+// 选择朋友的登记, as the terminal's (PairExistingContent): the friend's registration chosen from a
 // radio list, what changes, the consent of both, then 取消 and 确认 with the icon. From 组成固定
 // 组合 of a position of two the other registration is chosen already ([preselected]).
 import DotText from '../../../queue/DotText.vue'
@@ -62,7 +62,7 @@ function refused() {
 </script>
 
 <template>
-  <SheetTitle title="选择现有登记" icon="form-pair" />
+  <SheetTitle title="选择朋友的登记" icon="form-pair" />
   <SheetText :text="`选择朋友在 ${machine.name} 的登记，与“${single.displayId}”组成固定组合。`" />
   <div class="m-sheet-line"></div>
   <p class="m-dialog-heading is-first">朋友的登记</p>
@@ -70,6 +70,7 @@ function refused() {
   <template v-if="friend">
     <p class="m-dialog-heading">确认后的变化</p>
     <p class="m-dialog-note" style="margin-top: 0"><DotText :text="change" /></p>
+    <p class="m-dialog-heading">双方同意</p>
     <div class="m-consent">
       <TickRow :checked="consent" title="双方已经明确同意组成固定组合。" @toggle="consent = !consent" />
     </div>

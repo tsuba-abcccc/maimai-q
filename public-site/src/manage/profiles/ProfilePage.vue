@@ -1,7 +1,7 @@
 <script setup>
 // The page of one profile (ManagementProfilePage; mockups m_profile_page and C5), laid out as the
 // player app's 玩家资料: every row opens its own page; the two switches save when tapped; the
-// 玩家账户 group (修改密码, 在所有设备上退出登录, 解除玩家账户绑定) only for a bound profile.
+// 账户与登录 group (修改密码, 在所有设备上退出登录, 解除玩家账户绑定) only for a bound profile.
 import DotText from '../../queue/DotText.vue'
 import { computed, ref, watch } from 'vue'
 import AppSheet from '../components/AppSheet.vue'
@@ -161,7 +161,7 @@ function unbind() {
       <div class="m-profile-head-detail"><DotText :text="joinDetail(profile.publicPlayerId ? `玩家编号 ${profile.publicPlayerId}` : '', `资料第 ${profile.profileRevision} 版`)" /></div>
     </div>
 
-    <SectionLabel text="资料" />
+    <SectionLabel text="资料与偏好" />
     <RowGroup>
       <ProfileDetailRow label="昵称和性别" :value="`${profile.nickname}·${genderWord(profile.gender)}`" :enabled="editable" @click="openField(PROFILE_FIELD_NICKNAME)" />
       <ProfileDetailRow label="QQ 号" :value="qqValue" :enabled="editable" @click="openField(PROFILE_FIELD_QQ)" />
@@ -172,7 +172,7 @@ function unbind() {
          be edited on the terminal, and the server keeps its visited venues public. Each switch
          sends only its own field. -->
     <template v-if="profile.webAccountBound">
-      <SectionLabel text="隐私与终端权限" />
+      <SectionLabel text="隐私与权限" />
       <RowGroup>
         <SwitchRow title="公开到访的机厅" description="允许网页端展示这名玩家的机厅记录。" :checked="visitedShown" :enabled="editable" @change="setVisited" />
         <SwitchRow title="允许现场终端编辑资料" description="关闭后，在现场终端编辑这份资料前，须由玩家本人扫码认证；玩家本人和管理端可以直接修改。"
@@ -180,7 +180,7 @@ function unbind() {
       </RowGroup>
 
       <!-- C5: 修改密码, then the two new rows. -->
-      <SectionLabel text="玩家账户" />
+      <SectionLabel text="账户与登录" />
       <RowGroup>
         <ProfileDetailRow label="修改密码" :enabled="accountEditable" @click="openField(PROFILE_FIELD_PASSWORD)" />
         <ProfileDetailRow label="在所有设备上退出登录" :value="profile.accountSessionCount > 0 ? `${profile.accountSessionCount} 台设备` : ''" :enabled="accountEditable && signOutUpdated"

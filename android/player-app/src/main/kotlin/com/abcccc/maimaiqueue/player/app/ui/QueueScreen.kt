@@ -1,5 +1,11 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+import com.abcccc.maimaiqueue.QueueTextSize
 import com.abcccc.maimaiqueue.phone.*
 
 import androidx.compose.foundation.background
@@ -9,10 +15,11 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,39 +31,33 @@ import androidx.compose.foundation.shape.CircleShape
 import com.abcccc.maimaiqueue.SoftBlue
 import com.abcccc.maimaiqueue.MenuAction
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import top.yukonga.miuix.kmp.basic.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
-import top.yukonga.miuix.kmp.window.WindowDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.unit.sp
 import com.abcccc.maimaiqueue.AbsenceStatusBackground
 import com.abcccc.maimaiqueue.AbsenceStatusColor
 import com.abcccc.maimaiqueue.CardBackground
 import com.abcccc.maimaiqueue.Destructive
 import com.abcccc.maimaiqueue.DisabledBackground
-import com.abcccc.maimaiqueue.FaintMarkColor
 import com.abcccc.maimaiqueue.NoShowStatusColor
 import com.abcccc.maimaiqueue.OnlineRegistrationStatusBackground
 import com.abcccc.maimaiqueue.OnlineRegistrationStatusColor
 import com.abcccc.maimaiqueue.OperationIcon
-import com.abcccc.maimaiqueue.PlayingPositionBorderColor
 import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SecondaryText
-import com.abcccc.maimaiqueue.Separator
 import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.TertiaryText
 import com.abcccc.maimaiqueue.Text
@@ -75,21 +76,11 @@ import com.abcccc.maimaiqueue.player.RegistrationPlace
 import com.abcccc.maimaiqueue.player.SelfState
 import com.abcccc.maimaiqueue.player.WaitEstimateCopy
 import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.TabRow
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 // 排队状态 (design 2.2 and 4.1–4.2, mockup Q1–Q1-g). Every word comes from the website's queue page
 // through QueueSnapshot (queueSnapshot.js) or QueueActions (queueActionAvailability.js).
-
-private val MineAbsenceBorder = Color(0xFFF2C98F)
-private val MinePlayingBackground get() = com.abcccc.maimaiqueue.PlayingRegistrationBackground
 
 /** What the tab shows, worked out from one reading (off the main thread in the caller). */
 class QueueView(
@@ -162,6 +153,8 @@ fun QueueStatusTab(
     onOpenOwn: () -> Unit,
     onRegistration: (QueueMachine, QueueRegistration) -> Unit,
     onMachine: (QueueMachine) -> Unit,
+    /** 加入排队 in the venue's card: the ways of joining. */
+    onJoin: () -> Unit = {},
     /** Q3: a position of [QueueMachine]; null is its playing position. */
     onPosition: (QueueMachine, Int?) -> Unit = { _, _ -> },
     selectedGroupId: String?,
@@ -173,7 +166,6 @@ fun QueueStatusTab(
     /** 登录 of A7 and of a kept profile that ended otherwise. */
     onKeptEnded: () -> Unit = {},
     /** 结束本轮 on 我的排队 while the player's registration plays (P1); null where not offered. */
-    ownEndRound: OwnEndRound? = null,
     /** 结束本轮 in place of a machine's 新登记预计等待 (1.4.1); null shows the estimate. */
     machineRound: (QueueMachine) -> MachineRound? = { null },
     /**
@@ -184,23 +176,17 @@ fun QueueStatusTab(
 ) {
     val state = view.state
     val snapshot = view.snapshot
-    // The venue and its counts as one native Miuix row (the chevron opens 当前机厅).
-    FormCard(Modifier.padding(top = 8.dp)) {
-        ArrowPreference(
-            title = view.headingVenueName.ifEmpty { "当前机厅" },
-            summary = if (snapshot == null) null else
-                "${view.machines.size} 台机台·当前共 ${QueueSnapshot.totalRegistrationCount(view.machines)} 份登记",
-            onClick = onVenue,
-        )
-    }
+    VenueCard(view, onVenue, onJoin)
     if (snapshot == null) {
-        FormCard {
-            BasicComponent(title = if (view.data.loading) "正在连接现场终端" else "现场终端暂未接入")
+        when {
+            // The phone's own connection failed: not the terminal's absence.
+            view.data.loadError -> StatusNoticeCard(staleNoticeTitle(true), staleNoticeText("", stale = false, loadError = true), WarningText)
+            else -> FormCard { ListRow(title = if (view.data.loading) "正在连接现场终端" else "现场终端暂未接入") }
         }
         return
     }
     if (LocalTesting.current) {
-        Box(Modifier.padding(horizontal = 4.dp)) { TestNoticeBox() }
+        TestNoticeBox()
     }
     if (state != null && (state.snapshotStale || view.data.loadError)) {
         StatusNoticeCard(
@@ -210,7 +196,7 @@ fun QueueStatusTab(
                 state.snapshotStale,
                 view.data.loadError
             ),
-            titleColor = Destructive,
+            titleColor = WarningText,
         )
     }
     if (state != null && (state.outsideBusinessHours || !state.registrationOpen)) {
@@ -224,10 +210,13 @@ fun QueueStatusTab(
         StatusNoticeCard(
             closedQueueTitle(state),
             closedQueueText(state),
-            titleColor = if (state.outsideBusinessHours) WarningText else SystemBlue,
+            titleColor = WarningText,
         )
     }
-    MyQueueCard(view, onSignIn, onOwnAction, onExplain, onOpenOwn, onScanCheckIn, onKeptBinding, onKeptEnded, ownEndRound, ownRunNotice)
+    MyQueueCard(view, onSignIn, onOwnAction, onExplain, onOpenOwn, onScanCheckIn, onKeptBinding, onKeptEnded, ownRunNotice)
+    // 我的排队 has a heading, so what is under it has one too (maintainer 2026-12-27: “注意层级！！我的
+    // 排队既然作为层级标题了，那下方的排队状态也应该有标题”).
+    FormTitle("机台排队")
     val groups = snapshot.layout.groups
     val activeGroup = groups.firstOrNull { it.id == selectedGroupId } ?: groups.firstOrNull { group ->
         view.resolution.location?.machine?.groupId == group.id
@@ -236,15 +225,116 @@ fun QueueStatusTab(
     view.machines.filter { groups.size <= 1 || it.groupId == activeGroup?.id }.forEach { machine ->
         MachineCard(view, machine, onRegistration, onMachine, onPosition, machineRound(machine))
     }
-    if (!view.data.loadError) {
-        Text(
-            "现场数据每 10 秒自动刷新",
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 16.dp),
-        )
+    Spacer(Modifier.height(16.dp))
+}
+
+/**
+ * The first thing on 排队状态: the venue (its name opens 当前机厅) and, in the same card, 加入排队, the
+ * page's own operation. The button is 40 high and 12 from the card's three edges; it is a soft
+ * button, since the one filled button of the page is 扫码 on the bar. Greyed where nobody can join
+ * now, it still opens the ways of joining, which say why.
+ */
+@Composable
+private fun VenueCard(view: QueueView, onVenue: () -> Unit, onJoin: () -> Unit) {
+    val queue = view.state
+    val joinable = queue != null && queue.terminalOnline && queue.registrationOpen
+    FormCard(Modifier.padding(top = 8.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Large text on a narrow phone: the button goes under the venue, across the card.
+            val stacked = maxWidth < 300.dp * LocalDensity.current.fontScale
+            val venue: @Composable (Modifier) -> Unit = { modifier ->
+                Column(
+                    modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "当前机厅", onClick = onVenue)
+                        .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
+                ) {
+                    VenueName(view.headingVenueName.ifEmpty { "当前机厅" })
+                    if (view.snapshot != null) {
+                        Text(
+                            "${view.machines.size} 台机台·当前共 ${QueueSnapshot.totalRegistrationCount(view.machines)} 份登记",
+                            color = SecondaryText, style = playerTextStyles.body2, modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+            }
+            if (stacked) {
+                Column {
+                    venue(Modifier.fillMaxWidth())
+                    JoinButton(joinable, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), minHeight = 48.dp, onClick = onJoin)
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    venue(Modifier.weight(1f))
+                    JoinButton(joinable, Modifier.padding(end = 12.dp), onClick = onJoin)
+                }
+            }
+        }
     }
 }
+
+/** The venue's name in full, however long, with the › right after its last character. */
+@Composable
+private fun VenueName(name: String) {
+    var tail by remember { mutableStateOf(IntOffset.Zero) }
+    Box {
+        Text(
+            name, color = PrimaryText, style = playerTextStyles.headline1, modifier = Modifier.padding(end = 12.dp),
+            onTextLayout = { layout ->
+                val last = layout.lineCount - 1
+                tail = IntOffset(layout.getLineRight(last).roundToInt(), ((layout.getLineTop(last) + layout.getLineBottom(last)) / 2f).roundToInt())
+            },
+        )
+        Chevron(Modifier.offset { IntOffset(tail.x + 6.dp.roundToPx(), tail.y - 10.dp.roundToPx()) })
+    }
+}
+
+@Composable
+private fun JoinButton(enabled: Boolean, modifier: Modifier, minHeight: Dp = 40.dp, onClick: () -> Unit) {
+    SoftButton("加入排队", OperationIcon.JOIN_QUEUE, if (enabled) SystemBlue else com.abcccc.maimaiqueue.DisabledText, modifier, minHeight, onClick = onClick)
+}
+
+/**
+ * The button inside a card: 40 high, a soft ground in the colour of its words, corner 12
+ * (docs/mobile-ui-guide.md, 按钮). Compose widens what can be pressed to 48 by itself.
+ */
+@Composable
+internal fun SoftButton(
+    text: String,
+    icon: OperationIcon?,
+    color: Color,
+    modifier: Modifier = Modifier,
+    minHeight: Dp = 40.dp,
+    /** What it lies on is not a card's white: the ground to draw instead of the soft one. */
+    ground: Color? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier.heightIn(min = minHeight).clip(RoundedCornerShape(ControlCorner))
+            .background(
+                ground ?: when (color) {
+                    com.abcccc.maimaiqueue.DisabledText -> DisabledBackground
+                    Destructive -> com.abcccc.maimaiqueue.SoftRed
+                    else -> SoftBlue
+                }
+            )
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        IconLabel(text, icon, color, playerTextStyles.button)
+    }
+}
+
+/** 扫码签到 on the bar: signed in, with an online registration waiting for check-in at a machine in use (the website's rule). */
+internal fun scanIsForCheckIn(view: QueueView): Boolean {
+    val location = view.resolution.location ?: return false
+    return view.signedIn && !view.profileKept && !view.data.sessionExpired &&
+        location.registration.onlineRegistrationPendingCheckIn &&
+        view.selfState?.terminalOnline == true && location.machine.operational
+}
+
+/** The time under 游玩位置 on a phone: “6 分钟”, without 已游玩, which the position's name says (maintainer 2026-12-27). */
+internal fun playingTimeShort(status: String): String = status.removePrefix("已游玩").trim()
 
 /** The title of the notice over an out-of-date queue (QueueStatusPanel.vue): the phone's connection first. */
 fun staleNoticeTitle(loadError: Boolean): String = if (loadError) "连接已中断" else "队列数据已过期"
@@ -338,73 +428,74 @@ private fun closedQueueText(state: QueuePageState): String = when {
 @Composable
 private fun ClosedQueueNotice(state: QueuePageState) {
     FormCard(Modifier.padding(top = 16.dp)) {
-        BasicComponent(title = closedQueueTitle(state), summary = closedQueueText(state))
+        ListRow(title = closedQueueTitle(state), summary = closedQueueText(state), titleColor = WarningText)
     }
 }
 
 /** A native card with a title and its sentence, used for the queue's notices. */
 @Composable
-private fun StatusNoticeCard(title: String, text: String, titleColor: Color) {
+internal fun StatusNoticeCard(title: String, text: String, titleColor: Color) {
     FormCard {
-        BasicComponent(
-            title = title,
-            summary = text.ifEmpty { null },
-            titleColor = BasicComponentDefaults.titleColor(color = titleColor),
-        )
+        ListRow(title = title, summary = text.ifEmpty { null }, titleColor = titleColor)
     }
 }
 
+/**
+ * One's own online registration waiting for check-in: the same card as any state of one's own
+ * registration (nickname, state in its colour, position), then what happens when the turn comes,
+ * 签到规则 and 退出排队. 扫码签到 is the button of the bottom bar, not repeated here: a page has one
+ * filled button. A kept profile has 绑定玩家账户 instead, which checks in as well.
+ */
 @Composable
 internal fun PendingCheckInCard(
     name: String,
     position: String,
-    deadline: String?,
-    notice: String,
-    rules: String,
+    facts: CheckInPresentation,
     onOpen: () -> Unit,
     onCheckIn: () -> Unit,
     onLeave: (() -> Unit)?,
     leaveEnabled: Boolean,
 ) {
     val showRules = remember { mutableStateOf(false) }
-    CardShell(SystemBlue, 1.dp, CardBackground) {
-        BasicComponent(
-            title = name,
-            onClick = onOpen,
-            endActions = {
-                Text(position, color = PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = FaintMarkColor, modifier = Modifier.size(20.dp))
-            },
+    CardShell {
+        OwnCardHead(name, facts.heading, OnlineRegistrationStatusColor, position, onOpen)
+        Text(facts.notice, color = PrimaryText, style = playerTextStyles.body1, modifier = Modifier.padding(horizontal = 16.dp))
+        // A link of little weight: blue words, pressed over 48.
+        Text(
+            "签到规则", color = SystemBlue, style = playerTextStyles.body1, fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(8.dp))
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { showRules.value = true }
+                .padding(horizontal = 8.dp, vertical = 12.dp),
         )
-        RowDivider(16.dp)
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                deadline?.let { "$it 前签到" } ?: "待现场签到",
-                color = SystemBlue, fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
+        if (onLeave == null) {
+            BarButton(BIND_ACCOUNT, onCheckIn, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
+        } else {
+            QueueQuietButton(
+                "退出排队", OperationIcon.LEAVE_QUEUE, if (leaveEnabled) Destructive else com.abcccc.maimaiqueue.DisabledText,
+                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), onClick = onLeave,
             )
-            Text("签到规则", color = SystemBlue, fontSize = 14.sp,
-                modifier = Modifier.clickable { showRules.value = true }.padding(vertical = 14.dp))
         }
-        Text(notice, color = SecondaryText, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
-        Row(
-            Modifier.fillMaxWidth().padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onLeave != null) {
-                QueueQuietButton("退出排队", OperationIcon.LEAVE_QUEUE.imageVector,
-                    if (leaveEnabled) Destructive else TertiaryText, Modifier.weight(1f), onLeave)
-                BarButton("扫码签到", onCheckIn, Modifier.weight(1.15f), icon = OperationIcon.CHECK_IN.imageVector)
-            } else {
-                BarButton(BIND_ACCOUNT, onCheckIn)
-            }
-        }
-        WindowDialog(show = showRules.value, title = "签到规则", onDismissRequest = { showRules.value = false }) {
-            Text(rules, color = PrimaryText, fontSize = 15.sp, lineHeight = 23.sp)
+        if (showRules.value) ReadOnlySheet("签到规则", facts.rules) { showRules.value = false }
+    }
+}
+
+/**
+ * The top of one's own card: the nickname (15, as the venue's and a machine's name), the state in
+ * its colour (15) and where the registration is (12); the › where the card opens the registration.
+ */
+@Composable
+private fun OwnCardHead(name: String, status: String, statusColor: Color, facts: String?, onOpen: (() -> Unit)?) {
+    ListRow(
+        onClick = onOpen,
+        insideMargin = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+        arrow = onOpen != null,
+        // What follows are the registration's own operations, not another row.
+        divider = false,
+    ) {
+        Text(name, color = PrimaryText, fontSize = QueueTextSize.Control, fontWeight = FontWeight.SemiBold, lineHeight = playerTextStyles.body1.lineHeight)
+        Text(status, color = statusColor, fontSize = QueueTextSize.Control, fontWeight = FontWeight.SemiBold, lineHeight = playerTextStyles.body1.lineHeight, modifier = Modifier.padding(top = 2.dp))
+        if (!facts.isNullOrEmpty()) {
+            Text(facts, color = SecondaryText, fontSize = QueueTextSize.Caption, lineHeight = playerTextStyles.body1.lineHeight, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -420,7 +511,6 @@ private fun MyQueueCard(
     onScanCheckIn: () -> Unit,
     onKeptBinding: () -> Unit,
     onKeptEnded: () -> Unit,
-    ownEndRound: OwnEndRound?,
     ownRunNotice: String
 ) {
     val keptEnded = view.data.keptEnded
@@ -431,9 +521,10 @@ private fun MyQueueCard(
     }
     if (!view.signedIn || view.data.sessionExpired) {
         FormCard {
-            ArrowPreference(
+            ListRow(
                 title = "登录玩家账户",
-                summary = if (view.data.sessionExpired) "登录已失效，请重新登录。" else "登录后显示本人的登记。",
+                summary = if (view.data.sessionExpired) "登录已失效，请重新登录。" else "登录后显示你的登记。",
+                arrow = true,
                 onClick = onSignIn,
             )
         }
@@ -448,14 +539,9 @@ private fun MyQueueCard(
         PendingCheckInCard(
             name = registration.displayId,
             position = location.label,
-            deadline = deadline?.let { com.abcccc.maimaiqueue.player.PairedQueueCopy.clockTime(it) },
-            notice = when {
-                view.profileKept -> com.abcccc.maimaiqueue.player.OnlineCheckInCopy.KEPT_PROFILE_CHECK_IN_TITLE
-                registration.temporaryAwaySkippedTurns > 0 -> "已轮空一次，再次轮到仍未签到将自动移除。"
-                self.onlineCheckIn.skippedTurns > 0 -> "轮到时未签到将移至队尾，再次错过将自动移除。"
-                else -> "轮到时仍未签到，登记将自动移除。"
-            },
-            rules = QueueSnapshot.selfStatusDetail(self).orEmpty(),
+            facts = checkInPresentation(
+                self.onlineCheckIn, registration, operational = true, kept = view.profileKept, deadline = deadline,
+            ),
             onOpen = onOpenOwn,
             onCheckIn = if (view.profileKept) onKeptBinding else onScanCheckIn,
             onLeave = if (view.profileKept) null else ({
@@ -467,16 +553,11 @@ private fun MyQueueCard(
     }
     val title = QueueSnapshot.selfStatusTitle(self)
     val tone = QueueSnapshot.selfTone(self)
-    val (border, borderWidth, background) = when {
-        location == null -> Triple(Separator, 1.dp, CardBackground)
-        registration?.onlineRegistrationPendingCheckIn == true -> Triple(SystemBlue, 1.5.dp, CardBackground)
-        location.kind == RegistrationPlace.PLAYING && self.terminalOnline -> Triple(PlayingPositionBorderColor, 1.5.dp, MinePlayingBackground)
-        tone == "warning" && self.terminalOnline && location.machine.operational -> Triple(MineAbsenceBorder, 1.5.dp, CardBackground)
-        else -> Triple(Separator, 1.dp, CardBackground)
-    }
+    // The card is the same white card in every state; the state is said by its words, in their
+    // colour, and not by a tinted or outlined card.
     val statusColor = when {
         location == null || !self.terminalOnline -> PrimaryText
-        registration?.onlineRegistrationPendingCheckIn == true -> SystemBlue
+        registration?.onlineRegistrationPendingCheckIn == true -> OnlineRegistrationStatusColor
         tone == "warning" || tone == "danger" -> AbsenceStatusColor
         else -> SystemBlue
     }
@@ -486,33 +567,17 @@ private fun MyQueueCard(
         registration?.onlineRegistrationPendingCheckIn == true -> location.label
         else -> "${location.label}·${QueueSnapshot.preferenceLabel(location.registration)}"
     }
-    CardShell(border = border, borderWidth = borderWidth, background = background) {
-        BasicComponent(
-            onClick = if (location != null) onOpenOwn else null,
-            insideMargin = PaddingValues(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
-            endActions = {
-                if (location != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = FaintMarkColor, modifier = Modifier.size(22.dp))
-            },
-        ) {
-            Text(
-                registration?.displayId ?: view.data.account?.profile?.nickname ?: view.data.keptProfile?.profile?.nickname.orEmpty(),
-                color = PrimaryText,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                lineHeight = 22.sp,
-            )
-            Text(title, color = statusColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp, modifier = Modifier.padding(top = 2.dp))
-            if (!facts.isNullOrEmpty()) {
-                Text(facts, color = SecondaryText, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 2.dp))
-            }
-        }
+    CardShell {
+        OwnCardHead(
+            registration?.displayId ?: view.data.account?.profile?.nickname ?: view.data.keptProfile?.profile?.nickname.orEmpty(),
+            title, statusColor, facts, if (location != null) onOpenOwn else null,
+        )
         if (registration?.onlineRegistrationPendingCheckIn == true && self.terminalOnline) {
             Text(
                 emphasize(QueueSnapshot.selfStatusDetail(self).orEmpty(), QueueSnapshot.selfStatusHighlight(self)),
-                color = SecondaryText,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-                modifier = Modifier.padding(horizontal = 16.dp)
+                color = PrimaryText,
+                style = playerTextStyles.body1,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
             // A3 (1.4.0): a kept profile binds on the terminal first, and the binding checks in;
             // nothing else can be done here without an account.
@@ -520,28 +585,24 @@ private fun MyQueueCard(
                 BarButton(
                     BIND_ACCOUNT,
                     onClick = onKeptBinding,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                 )
             } else {
                 val why = ownRunNotice.ifEmpty { ownActionUnavailableReason(view, QueueActionMode.LEAVE) }
                 QueueQuietButton(
                     "退出排队",
-                    OperationIcon.LEAVE_QUEUE.imageVector,
-                    if (why.isEmpty()) Destructive else TertiaryText,
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                    OperationIcon.LEAVE_QUEUE,
+                    if (why.isEmpty()) Destructive else com.abcccc.maimaiqueue.DisabledText,
+                    Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                 ) {
                     if (why.isEmpty()) onOwnAction(QueueActionMode.LEAVE) else onExplain("退出排队", why, OperationIcon.LEAVE_QUEUE)
                 }
             }
         } else if (location != null && view.profileKept) {
             // A2 (1.4.0): instead of the actions, what binding gives and the way to it.
-            ArrowPreference(
-                title = BIND_ACCOUNT,
-                summary = KEPT_CARD_FOOT,
-                onClick = onKeptBinding,
-            )
+            ListRow(title = BIND_ACCOUNT, summary = KEPT_CARD_FOOT, arrow = true, onClick = onKeptBinding)
         } else if (location != null) {
-            OwnQueueActions(view, onOwnAction, onExplain, ownEndRound, ownRunNotice)
+            OwnQueueActions(view, onOwnAction, onExplain, ownRunNotice)
         }
     }
 }
@@ -554,11 +615,7 @@ private fun MyQueueCard(
 private fun KeptProfileEndedCard(ended: com.abcccc.maimaiqueue.player.app.data.KeptProfileEnd, onSignIn: () -> Unit) {
     val (title, text) = keptEndedCard(ended)
     FormCard {
-        ArrowPreference(
-            title = title,
-            summary = text.takeIf { it.isNotEmpty() },
-            onClick = onSignIn,
-        )
+        ListRow(title = title, summary = text.takeIf { it.isNotEmpty() }, arrow = true, onClick = onSignIn)
     }
 }
 
@@ -586,7 +643,7 @@ fun ownActionUnavailableReason(view: QueueView, mode: QueueActionMode): String {
     val context = view.data.accountQueue?.queue
     val terminalOnline = state.terminalOnline && (context?.terminalOnline ?: true)
     return if (view.resolution.ambiguous) {
-        "此玩家账户关联了多份登记，请在现场终端核对本人的登记。"
+        "此玩家账户关联了多份登记，请在现场终端核对你的登记。"
     } else {
         QueueActions.unavailableReason(
             terminalOnline,
@@ -598,26 +655,18 @@ fun ownActionUnavailableReason(view: QueueView, mode: QueueActionMode): String {
     }
 }
 
-/**
- * 结束本轮 among the actions of 我的排队 (P1): [reason] non-empty greys it and says why;
- * [onGate], under 在现场扫码后可以操作, opens its dialog with 扫码 in place of the reason (1.4.1).
- */
-class OwnEndRound(val reason: String, val onGate: (() -> Unit)? = null, val onClick: () -> Unit)
-
 /** The actions of 我的排队 (design 2.3), as the registration menu's. */
 @Composable
 private fun OwnQueueActions(
     view: QueueView,
     onOwnAction: (QueueActionMode) -> Unit,
     onExplain: (String, String, OperationIcon) -> Unit,
-    ownEndRound: OwnEndRound?,
     runNotice: String
 ) {
     val registration = view.ownRegistration
     val location = view.resolution.location ?: return
     view.state ?: return
     val context = view.data.accountQueue?.queue
-    fun reason(mode: QueueActionMode) = ownActionUnavailableReason(view, mode)
     // 更改游玩偏好 only where there is something to change: two players, or a paired machine (the website's ownOperations).
     val preferenceOffered = registration == null || preferenceEntryOffered(registration, context?.machines)
     val playing = location.kind == RegistrationPlace.PLAYING
@@ -629,19 +678,16 @@ private fun OwnQueueActions(
         location.registration.skipsOneTurn,
         location.registration.temporarilyAway
     ).let { (mode, label) -> Triple(mode, label, OperationIcon.POSTPONE) }
-    // A null mode is 结束本轮 (P1): between 更改游玩偏好 and 退出排队 while the registration plays.
-    val actions = buildList<Triple<QueueActionMode?, String, OperationIcon>> {
+    val actions = buildList<Triple<QueueActionMode, String, OperationIcon>> {
         if (!pending && preferenceOffered) add(Triple(QueueActionMode.PREFERENCE, "更改游玩偏好", OperationIcon.CHANGE_PREFERENCE))
-        if (!pending && !playing) add(Triple(QueueActionMode.TRANSFER, QueueActions.transferEntryLabel(otherMachines), OperationIcon.TRANSFER))
+        // A venue of one machine has nowhere to transfer to, now or later: not offered, as in the management app.
+        if (!pending && !playing && view.machines.size > 1) add(Triple(QueueActionMode.TRANSFER, OWN_TRANSFER_LABEL, OperationIcon.TRANSFER))
         if (!pending && !playing) add(third)
-        if (playing && ownEndRound != null) add(Triple(null, "结束本轮", OperationIcon.END_ROUND))
         add(Triple(QueueActionMode.LEAVE, "退出排队", OperationIcon.LEAVE_QUEUE))
     }
     val items = actions.map { (mode, label, icon) ->
-        val why = when {
-            runNotice.isNotEmpty() -> runNotice
-            mode == null -> ownEndRound?.reason.orEmpty()
-            else -> reason(mode).ifEmpty {
+        val why = runNotice.ifEmpty {
+            ownActionUnavailableReason(view, mode).ifEmpty {
                 if (mode == QueueActionMode.TRANSFER) QueueActions.transferEntryUnavailableReason(registration, otherMachines) else ""
             }
         }
@@ -652,118 +698,138 @@ private fun OwnQueueActions(
             destructive = mode == QueueActionMode.LEAVE,
             enabled = why.isEmpty(),
             onClick = {
-                val gate = ownEndRound?.onGate
-                when {
-                    runNotice.isEmpty() && why.isNotEmpty() && mode == null && gate != null -> gate()
-                    why.isNotEmpty() -> onExplain(label, why, icon)
-                    mode == null -> ownEndRound?.onClick?.invoke()
-                    else -> onOwnAction(mode)
-                }
+                if (why.isNotEmpty()) onExplain(label, why, icon) else onOwnAction(mode)
             },
         )
     }
-    if (items.size == 1) {
-        SingleQueueAction(items.single(), Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp))
+    if (items.size <= 2) {
+        QueueOperations(items, showLabels = false, Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp))
     } else {
-        androidx.compose.foundation.layout.BoxWithConstraints(
-            Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 12.dp)
-        ) {
-            val buttonWidth = maxWidth / 4
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                items.forEach { item ->
-                    CardCircle(item.title, requireNotNull(item.icon), item.enabled, item.destructive,
-                        Modifier.width(buttonWidth), item.onClick)
-                }
-            }
-        }
+        QueueOperations(items, showLabels = false, Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 12.dp))
     }
     // The website's progress line under the buttons while the command runs.
     if (runNotice.isNotEmpty()) {
         Text(
             runNotice,
             color = SecondaryText,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
+            fontSize = QueueTextSize.Caption,
+            lineHeight = playerTextStyles.body1.lineHeight,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
         )
     }
 }
 
-private val RedSoftBackground = Color(0x13FF3B30)
-
-/** A round button of the card: a 48 circle with a 22 icon and its name (design 4.1). */
+/**
+ * The operations of a registration, by how many there are: one is a button across; two are two
+ * buttons side by side, each with its name (there is room for it, and a name says more than an
+ * icon); three and more are round buttons in one row.
+ */
 @Composable
-private fun CardCircle(label: String, icon: OperationIcon, enabled: Boolean, red: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val contentColor = when {
-        !enabled -> TertiaryText
-        red -> Destructive
+internal fun QueueOperations(items: List<MenuAction>, showLabels: Boolean, modifier: Modifier = Modifier) {
+    when (items.size) {
+        0 -> Unit
+        1 -> SingleQueueAction(items.single(), modifier)
+        2 -> BoxWithConstraints(modifier.fillMaxWidth()) {
+            // Too narrow for two names side by side (a small screen, large text): one under the other.
+            if (maxWidth < 300.dp * LocalDensity.current.fontScale) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { items.forEach { SingleQueueAction(it) } }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items.forEach { SingleQueueAction(it, Modifier.weight(1f)) } }
+            }
+        }
+        else -> QueueActionCircles(items, showLabels, modifier)
+    }
+}
+
+/**
+ * The operations of one's own registration as round buttons, in one row that they share equally
+ * (three in thirds, four in quarters), so the row always reaches from one side of the card to the
+ * other. The queue's card shows the icons alone; the registration's sheet writes each operation's
+ * name under its button (maintainer 2026-12-27: “按钮仍然改成横排”).
+ */
+@Composable
+internal fun QueueActionCircles(items: List<MenuAction>, showLabels: Boolean, modifier: Modifier = Modifier) {
+    if (items.isEmpty()) return
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val width = maxWidth / items.size.coerceIn(3, 4)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items.chunked(4).forEach { actions ->
+                // The names are of different lengths: the buttons stay on one line, the names start under them.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Top) {
+                    actions.forEach { action -> ActionCircle(action, showLabels, Modifier.width(width)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionCircle(action: MenuAction, showLabel: Boolean, modifier: Modifier) {
+    val ink = when {
+        !action.enabled -> com.abcccc.maimaiqueue.DisabledText
+        action.destructive -> Destructive
         else -> SystemBlue
     }
-    val circleColor = when {
-        !enabled -> DisabledBackground
-        red -> RedSoftBackground
+    val background = when {
+        !action.enabled -> DisabledBackground
+        action.destructive -> com.abcccc.maimaiqueue.SoftRed
         else -> SoftBlue
     }
-    // Without a name under the circle (maintainer, 2026-11-29: “我的登记的四个操作按钮……下方可以去掉
-    // 文字”): the icons are the chosen ones of each operation; a long press says the name, and the
-    // screen reader reads it (design 1.6).
     val context = LocalContext.current
-    Box(
-        modifier.height(48.dp).clip(RoundedCornerShape(12.dp))
+    // An unavailable action still explains why when tapped.
+    Column(
+        modifier.clip(RoundedCornerShape(12.dp))
             .combinedClickable(
-                onClickLabel = label,
-                onClick = onClick,
-                onLongClick = { android.widget.Toast.makeText(context, label, android.widget.Toast.LENGTH_SHORT).show() }
-            ),
-        contentAlignment = Alignment.Center
+                onClickLabel = action.title,
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClick = action.onClick,
+                onLongClick = if (showLabel) action.onLongClick else ({
+                    android.widget.Toast.makeText(context, action.title, android.widget.Toast.LENGTH_SHORT).show()
+                }),
+            )
+            .then(if (showLabel) Modifier.padding(vertical = 4.dp) else Modifier),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(48.dp).clip(CircleShape).background(circleColor), contentAlignment = Alignment.Center) {
-            Icon(icon.imageVector, contentDescription = label, tint = if (enabled) contentColor else FaintMarkColor, modifier = Modifier.size(22.dp))
+        Box(Modifier.size(48.dp).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {
+            Icon(requireNotNull(action.icon).imageVector, contentDescription = if (showLabel) null else action.title,
+                tint = ink, modifier = Modifier.size(22.dp))
         }
+        // A name too long for its quarter of the row goes on two lines; it is never made smaller.
+        if (showLabel) Text(action.title, color = ink, maxLines = 2,
+            // Two lines of about the same length, not one character left alone on the second.
+            style = playerTextStyles.subtitle.copy(lineBreak = androidx.compose.ui.text.style.LineBreak.Heading),
+            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp))
     }
 }
 
 @Composable
 internal fun SingleQueueAction(action: MenuAction, modifier: Modifier = Modifier) {
     val color = when {
-        !action.enabled -> TertiaryText
+        !action.enabled -> com.abcccc.maimaiqueue.DisabledText
         action.destructive -> Destructive
         else -> SystemBlue
     }
-    QueueQuietButton(action.title, requireNotNull(action.icon).imageVector, color, modifier, action.onClick)
+    QueueQuietButton(action.title, requireNotNull(action.icon), color, modifier, onClick = action.onClick)
 }
 
-/** A quiet action on a card, in the same native button shape as [BarButton]. */
+/** The one operation of a card, across it: [SoftButton], 12 from the card's three edges. */
 @Composable
-private fun QueueQuietButton(
+internal fun QueueQuietButton(
     text: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: OperationIcon?,
     color: Color,
     modifier: Modifier = Modifier,
+    ground: Color? = null,
     onClick: () -> Unit,
 ) {
-    Button(
-        onClick,
-        modifier.fillMaxWidth().heightIn(min = 52.dp),
-        colors = ButtonDefaults.buttonColors(color = color.copy(alpha = 0.12f), contentColor = color),
-    ) {
-        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(text, color = color, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-    }
+    SoftButton(text, icon, color, modifier.fillMaxWidth(), ground = ground, onClick = onClick)
 }
 
-/** The Miuix card of 我的排队, in the same shape and colours as the other cards of the app. */
+/** The card of 我的排队: white, without an outline, in every state. */
 @Composable
-private fun CardShell(border: Color, borderWidth: androidx.compose.ui.unit.Dp, background: Color, content: @Composable () -> Unit) {
-    Card(
-        Modifier.padding(horizontal = 4.dp, vertical = 4.dp).fillMaxWidth()
-            .then(if (border != Separator) Modifier.border(borderWidth, border, RoundedCornerShape(14.dp)) else Modifier),
-        cornerRadius = 14.dp,
-        insideMargin = PaddingValues(0.dp),
-        colors = CardDefaults.defaultColors(color = background),
-    ) { content() }
+private fun CardShell(content: @Composable ColumnScope.() -> Unit) {
+    FormCard(content = content)
 }
 
 /** The machine groups (design 4.2), as a native Miuix [TabRow]. */
@@ -784,51 +850,55 @@ private fun GroupSwitcher(groups: List<MachineGroup>, selectedId: String?, view:
     }
 }
 
-/**
- * The one container of a machine's notices (stopped, 闭店收尾, closing soon), now the native
- * footnote beside the positions (2026-12-23), as on the other pages.
- */
+/** A machine's notices (stopped, 闭店收尾, closing soon): amber words over their explanation, on the card's own text line. */
 @Composable
 private fun MachineNotice(title: String, text: String) {
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-        Text(title, color = WarningText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
-        Text(text, color = WarningText, fontSize = 13.sp, lineHeight = 18.sp)
-    }
+    ListRow(
+        title = title, summary = text, titleColor = WarningText, divider = false,
+        insideMargin = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
+    )
 }
 
-/** A machine's top card: rounded above, square below so its position cards join it without a seam. */
+/** A joined position and the queue show the same heading. Only the queue opens machine details. */
 @Composable
-private fun QueueTopCard(top: Dp = 4.dp, content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = top)
-            .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)),
-        cornerRadius = 0.dp,
-        insideMargin = PaddingValues(0.dp),
-    ) { content() }
-}
-
-/** The shape of one card in a connected machine → positions stack: only the last is round below. */
-private fun queuePositionShape(index: Int, count: Int): Shape = RoundedCornerShape(
-    topStart = 0.dp,
-    topEnd = 0.dp,
-    bottomStart = if (index == count - 1) 14.dp else 0.dp,
-    bottomEnd = if (index == count - 1) 14.dp else 0.dp,
-)
-
-/** The awaiting estimate / round button on the end of a machine's native row. */
-@Composable
-private fun RowScope.MachineWaitOrRound(wait: String, round: MachineRound?) {
-    if (round != null) {
-        MachineRoundButtonView(round.enabled, round.onClick)
-    } else if (wait.isNotEmpty()) {
-        Column(horizontalAlignment = Alignment.End) {
-            Text(WaitEstimateCopy.NEW_REGISTRATION_WAIT_LABEL, color = SecondaryText, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
-            Text(wait, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
+private fun MachineHeading(machine: QueueMachine, wait: String, round: MachineRound?, onClick: (() -> Unit)?) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 280.dp * LocalDensity.current.fontScale
+        val summary = QueueSnapshot.machineSummary(machine)
+        val estimate = wait.takeIf { it.isNotBlank() }
+        // Beside 结束本轮 or 进入游玩位置 the wait goes under the name: the button does not take its place.
+        val stacked = estimate != null && (compact || round != null)
+        val info = if (stacked) "$summary\n${WaitEstimateCopy.NEW_REGISTRATION_WAIT_LABEL}\u2002$estimate" else summary
+        val action: @Composable RowScope.() -> Unit = {
+            if (round != null) MachineRoundButtonView(round)
+            else if (estimate != null && !stacked) WaitEstimate(estimate)
+        }
+        // Large text on a narrow phone: the button goes under the machine, across the card, as
+        // 加入排队 under the venue.
+        val under = round != null && maxWidth < 300.dp * LocalDensity.current.fontScale
+        val beside = !under && (round != null || (estimate != null && !stacked))
+        // The machine's name is the first line of its card (15, as the venue's and one's own
+        // nickname), what it holds under it; the card opens the machine's details.
+        Column {
+            ListRow(
+                title = machine.name, summary = info, endActions = if (beside) action else null,
+                arrow = onClick != null, divider = false, onClick = onClick,
+            )
+            if (under) {
+                MachineRoundButtonView(round, Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
+            }
         }
     }
 }
 
-/** A machine's row: a plain native ArrowPreference, connected to the position cards below it. */
+@Composable
+internal fun WaitEstimate(wait: String) {
+    Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 6.dp)) {
+        Text(WaitEstimateCopy.NEW_REGISTRATION_WAIT_LABEL, color = SecondaryText, fontSize = QueueTextSize.Caption)
+        Text(wait, color = PrimaryText, fontSize = QueueTextSize.Control, fontWeight = FontWeight.SemiBold)
+    }
+}
+
 @Composable
 private fun MachineCard(
     view: QueueView,
@@ -842,7 +912,12 @@ private fun MachineCard(
     val online = state?.terminalOnline == true
     val wait = machineNewWaitText(state, machine, view.newRegistrationWaits[machine.id])
     val notice = when {
-        !machine.operational -> "机台已停止使用" to "玩家仍可退出排队或将登记转至其他机台。未签到的线上登记暂不能转至其他机台。"
+        !machine.operational -> "机台已停止使用" to buildString {
+            append(QueueSnapshot.stopReasonLabel(machine.stopReason, machine.stopReasonDetail)).append("。")
+            append("玩家仍可退出排队或将登记转至其他机台。未签到的线上登记暂不能转至其他机台。")
+            append("待签到计时暂停，恢复正常使用后会从头开始。")
+            if (state?.closingGrace == true) append("\n${CLOSING_GRACE_MACHINE_TITLE}。$CLOSING_GRACE_MACHINE_TEXT")
+        }
         state != null -> when {
             state.closingGrace -> CLOSING_GRACE_MACHINE_TITLE to CLOSING_GRACE_MACHINE_TEXT
             QueueSnapshot.closingSoon(state.businessHours, state.terminalOnline) -> CLOSING_SOON_MACHINE_TITLE to CLOSING_SOON_MACHINE_TEXT
@@ -850,58 +925,55 @@ private fun MachineCard(
         }
         else -> null
     }
-    QueueTopCard {
-        ArrowPreference(
-            title = machine.name,
-            summary = QueueSnapshot.machineSummary(machine),
-            endActions = { MachineWaitOrRound(wait, round) },
-            onClick = { onMachine(machine) },
-        )
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(CardCorner)).background(CardBackground)
+    ) {
+        MachineHeading(machine, wait, round) { onMachine(machine) }
         if (notice != null) MachineNotice(notice.first, notice.second)
-    }
-    val count = 1 + machine.waitingPositions.size
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 4.dp)) {
-        PlayerPositionRow(
-            label = "游玩位置 ${machine.id}",
-            sub = playingStatus(machine, online, view.nowMillis).ifEmpty { null },
-            playing = true,
-            overtime = QueueSnapshot.playingOvertime(machine, online, view.nowMillis),
-            onClick = { onPosition(machine, null) },
-            top = 0.dp,
-            shape = queuePositionShape(0, count),
-            bottomBorder = count == 1,
-        ) {
-            if (machine.playing.isEmpty()) {
-                Text("暂无登记", color = TertiaryText, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
-            } else {
-                val alone = machine.playing.size == 1
-                machine.playing.forEach { registration ->
-                    RegistrationBlock(view, machine, registration, preview = false, alone = alone, modifier = Modifier.weight(1f, fill = alone)) {
-                        onRegistration(machine, registration)
+        // One distance inside the card: 8 from its edge to a position, between positions, from a
+        // position's edge to a registration and between registrations (maintainer 2026-12-27:
+        // “登记和位置也应该保持一样的间距”). Every position is a box of its own.
+        Column(Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
+            PlayerPositionRow(
+                label = "游玩位置 ${machine.id}",
+                sub = playingTimeShort(playingStatus(machine, online, view.nowMillis)).ifEmpty { null },
+                playing = true,
+                overtime = QueueSnapshot.playingOvertime(machine, online, view.nowMillis),
+                onClick = { onPosition(machine, null) },
+                top = 0.dp,
+                shape = RoundedCornerShape(12.dp),
+            ) { tileModifier ->
+                if (machine.playing.isEmpty()) {
+                    Text("暂无登记", color = TertiaryText, fontSize = QueueTextSize.Caption, modifier = Modifier.padding(8.dp))
+                } else {
+                                        machine.playing.forEach { registration ->
+                        RegistrationBlock(view, machine, registration, preview = false, modifier = tileModifier) {
+                            onRegistration(machine, registration)
+                        }
                     }
                 }
             }
-        }
-        machine.waitingPositions.forEachIndexed { index, position ->
-            PlayerPositionRow(
-                label = QueueSnapshot.positionLabel(machine, position, index),
-                sub = null,
-                playing = false,
-                overtime = false,
-                onClick = { onPosition(machine, index) },
-                top = 0.dp,
-                shape = queuePositionShape(index + 1, count),
-                bottomBorder = index + 1 == count - 1,
-            ) {
-                val alone = position.registrations.size + position.pairedPreviews.orEmpty().size == 1
-                position.registrations.forEach { registration ->
-                    RegistrationBlock(view, machine, registration, preview = false, alone = alone, modifier = Modifier.weight(1f, fill = alone)) {
-                        onRegistration(machine, registration)
+            machine.waitingPositions.forEachIndexed { index, position ->
+                PlayerPositionRow(
+                    // The name alone: that the two are a fixed pair is under each of their names.
+                    label = QueueSnapshot.positionLabel(machine, position, index).substringBefore("·"),
+                    sub = null,
+                    playing = false,
+                    overtime = false,
+                    onClick = { onPosition(machine, index) },
+                    top = 8.dp,
+                    shape = RoundedCornerShape(12.dp),
+                ) { tileModifier ->
+                                        position.registrations.forEach { registration ->
+                        RegistrationBlock(view, machine, registration, preview = false, modifier = tileModifier) {
+                            onRegistration(machine, registration)
+                        }
                     }
-                }
-                position.pairedPreviews.orEmpty().forEach { preview ->
-                    RegistrationBlock(view, machine, preview, preview = true, alone = alone, modifier = Modifier.weight(1f, fill = alone)) {
-                        onRegistration(machine, preview)
+                    position.pairedPreviews.orEmpty().forEach { preview ->
+                        RegistrationBlock(view, machine, preview, preview = true, modifier = tileModifier) {
+                            onRegistration(machine, preview)
+                        }
                     }
                 }
             }
@@ -919,14 +991,11 @@ fun JoinedPositionCard(view: QueueView) {
     val machine = location.machine
     val online = view.state?.terminalOnline == true
     val wait = machineNewWaitText(view.state, machine, view.newRegistrationWaits[machine.id])
-    QueueTopCard(top = 16.dp) {
-        BasicComponent(
-            title = machine.name,
-            summary = QueueSnapshot.machineSummary(machine),
-            endActions = { MachineWaitOrRound(wait, null) },
-        )
-    }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 4.dp)) {
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 16.dp)
+            .clip(RoundedCornerShape(CardCorner)).background(CardBackground)
+    ) {
+        MachineHeading(machine, wait, null, null)
         val playing = location.kind == com.abcccc.maimaiqueue.player.RegistrationPlace.PLAYING
         val index = machine.waitingPositions.indexOfFirst { position ->
             position.registrations.any { it.registrationId == location.registration.registrationId }
@@ -937,25 +1006,23 @@ fun JoinedPositionCard(view: QueueView) {
             playing = playing,
             overtime = false,
             top = 0.dp,
-            shape = queuePositionShape(0, 1),
-        ) {
-            val alone = location.registrations.size == 1
-            location.registrations.forEach { registration ->
-                RegistrationBlock(view, machine, registration, preview = false, alone = alone, modifier = Modifier.weight(1f, fill = alone)) { }
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp),
+        ) { tileModifier ->
+                        location.registrations.forEach { registration ->
+                RegistrationBlock(view, machine, registration, preview = false, modifier = tileModifier) { }
             }
         }
     }
 }
 
-/** A registration's block (design 4.2): nickname 17 and its small line 12, coloured by its state. */
+/** Mobile labels can wrap without cutting off long nicknames or registration states. */
 @Composable
 internal fun RegistrationBlock(
     view: QueueView,
     machine: QueueMachine,
     registration: QueueRegistration,
     preview: Boolean,
-    /** The only block of its position: it takes the whole row (U55). */
-    alone: Boolean,
     modifier: Modifier,
     onClick: () -> Unit
 ) {
@@ -981,5 +1048,18 @@ internal fun RegistrationBlock(
         announced -> SystemBlue
         else -> SecondaryText
     }
-    RegistrationTile(registration.displayId, smallLine, background, smallColor, own, preview, alone, modifier, onClick = onClick)
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier.clip(shape).background(background)
+            .then(if (own) Modifier.border(2.dp, SystemBlue, shape) else Modifier)
+            .then(if (preview) Modifier.alpha(.85f) else Modifier)
+            // The characters, not their lines, are equally far from the left, top and bottom edge.
+            .clickable(onClick = onClick).padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 5.dp)
+    ) {
+        Text(registration.displayId, color = PrimaryText, fontSize = QueueTextSize.Body, fontWeight = FontWeight.Medium, lineHeight = 19.sp,
+            modifier = Modifier.evenLines(QueueTextSize.Body))
+        Text(smallLine, color = smallColor, fontSize = QueueTextSize.Caption, lineHeight = 16.sp,
+            fontWeight = if (smallColor == SecondaryText) FontWeight.Normal else FontWeight.Medium,
+            modifier = Modifier.padding(top = 1.dp).evenLines(QueueTextSize.Caption))
+    }
 }

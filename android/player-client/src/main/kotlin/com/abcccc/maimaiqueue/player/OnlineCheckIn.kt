@@ -41,10 +41,10 @@ object OnlineCheckInCopy {
      * player in their own account, which the scan needs; otherwise to anybody.
      */
     fun how(rule: OnlineCheckInRule, signedIn: Boolean = true, profileKept: Boolean = false): String = when {
-        !rule.scan -> "请到现场扫描现场终端首页的二维码，或在现场终端点按本人的登记并选择“已到场”。"
+        !rule.scan -> "请到现场扫描现场终端首页的二维码，或在现场终端点按你的登记并选择“已到场”。"
         profileKept -> KEPT_PROFILE_CHECK_IN
         signedIn -> "请到现场扫描现场终端首页的二维码完成签到。"
-        else -> "请到现场扫描现场终端首页的二维码，登录玩家账户后完成签到；还没有玩家账户时，请在现场终端点按本人的登记，先绑定玩家账户。"
+        else -> "请到现场扫描现场终端首页的二维码，登录玩家账户后完成签到；还没有玩家账户时，请在现场终端点按你的登记，先绑定玩家账户。"
     }
 
     /**
@@ -56,11 +56,14 @@ object OnlineCheckInCopy {
     const val KEPT_PROFILE_CHECK_IN = "$KEPT_PROFILE_CHECK_IN_TITLE。$KEPT_PROFILE_CHECK_IN_STEPS"
 
     /** 为他人线上加入排队: who checks the registration in. */
-    fun forOther(rule: OnlineCheckInRule): String = if (rule.scan) {
-        "请先取得这名玩家的同意。登记创建后，须由这名玩家本人到现场登录其玩家账户完成签到；创建登记的人不能代为签到，也不能代替这名玩家操作这份登记。"
-    } else {
-        "请先取得这名玩家的同意。登记创建后，须由这名玩家本人到现场完成签到；创建登记的人不能代为签到，也不能代替这名玩家操作这份登记。"
-    }
+    fun forOther(rule: OnlineCheckInRule): String = "请先取得这名玩家的同意。登记创建后，" + byThePlayer(rule)
+
+    /** [how] of a registration made for somebody else, said to the one who made it (not “你的登记”). */
+    fun howForOther(rule: OnlineCheckInRule): String =
+        byThePlayer(rule) + if (rule.scan) "还没有玩家账户时，请在现场终端点按这份登记，先绑定玩家账户。" else ""
+
+    private fun byThePlayer(rule: OnlineCheckInRule): String =
+        "须由这名玩家本人到现场${if (rule.scan) "登录其玩家账户" else ""}完成签到；创建登记的人不能代为签到，也不能代替这名玩家操作这份登记。"
 
     /** The title of the notice in the online join. */
     fun noticeTitle(rule: OnlineCheckInRule): String = "须在 ${rule.minutes} 分钟内、轮到游玩之前完成签到"

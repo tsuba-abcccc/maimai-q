@@ -15,12 +15,13 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.SnackbarDuration
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -29,15 +30,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.Density
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -77,12 +77,12 @@ import com.abcccc.maimaiqueue.player.app.reminders.ReminderService
 import com.abcccc.maimaiqueue.player.app.ui.AppState
 import com.abcccc.maimaiqueue.player.app.ui.AppTab
 import com.abcccc.maimaiqueue.player.app.ui.AppSheet
-import com.abcccc.maimaiqueue.player.app.ui.AppTabBar
 import com.abcccc.maimaiqueue.player.app.ui.ProfileCallbacks
 import com.abcccc.maimaiqueue.player.app.ui.ProfileTab
 import com.abcccc.maimaiqueue.player.app.ui.SheetText
 import com.abcccc.maimaiqueue.player.app.ui.SheetTitle
 import com.abcccc.maimaiqueue.phone.BannerKind
+import com.abcccc.maimaiqueue.phone.ResultBanner
 import com.abcccc.maimaiqueue.player.app.ui.OwnActionSheets
 import com.abcccc.maimaiqueue.player.app.ui.OwnSheet
 import com.abcccc.maimaiqueue.player.app.ui.LoginScreen
@@ -90,7 +90,6 @@ import com.abcccc.maimaiqueue.player.app.ui.LogsTab
 import com.abcccc.maimaiqueue.player.app.ui.QueueStatusTab
 import com.abcccc.maimaiqueue.player.app.ui.QueueView
 import com.abcccc.maimaiqueue.player.app.ui.QueueOperationSheets
-import com.abcccc.maimaiqueue.player.app.ui.ownEndRound
 import com.abcccc.maimaiqueue.player.app.ui.positionOperations
 import com.abcccc.maimaiqueue.player.app.ui.registrationOperations
 import com.abcccc.maimaiqueue.player.app.ui.machineRound
@@ -103,12 +102,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-
-/**
- * The phone's text is shown at 100 % of the sizes written in the app (maintainer 2026-12-23:
- * “这个app貌似默认是90%大小，请你还原到100%”). It had been 86 % since 2026-11-30.
- */
-const val PHONE_TEXT_SCALE = 1f
 
 /** How long a notification button's sheet waits for the queue to show the player's registration. */
 private const val NOTIFICATION_ACTION_WAIT_MS = 15_000L
@@ -138,39 +131,30 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             PlayerTheme(this@MainActivity) {
-                // Text a little smaller than the terminal's sizes, for looks on a phone (maintainer,
-                // 2026-11-29: “手机端的字体可以稍微小一点点，以美观为主”). The player's own font
-                // size setting still applies on top.
-                val density = LocalDensity.current
-                CompositionLocalProvider(
-                    LocalChromeDensity provides density,
-                    LocalDensity provides Density(density.density, density.fontScale * PHONE_TEXT_SCALE)
-                ) {
-                    val context = LocalContext.current
-                    val state = remember { AppState(context) }
-                    val scanned = debugScannedText.value
-                    LaunchedEffect(scanned) {
-                        if (scanned != null) {
-                            debugScannedText.value = null
-                            if (state.screen !is Screen.Scan) state.screen = Screen.Scan(state.screen)
-                            state.handleScannedText(scanned)
-                        }
+                val context = LocalContext.current
+                val state = remember { AppState(context) }
+                val scanned = debugScannedText.value
+                LaunchedEffect(scanned) {
+                    if (scanned != null) {
+                        debugScannedText.value = null
+                        if (state.screen !is Screen.Scan) state.screen = Screen.Scan(state.screen)
+                        state.handleScannedText(scanned)
                     }
-                    val tap = notificationTap.value
-                    LaunchedEffect(tap) {
-                        if (tap != null) {
-                            notificationTap.value = null
-                            state.openFromNotification(tap.action, tap.scan)
-                        }
+                }
+                val tap = notificationTap.value
+                LaunchedEffect(tap) {
+                    if (tap != null) {
+                        notificationTap.value = null
+                        state.openFromNotification(tap.action, tap.scan)
                     }
-                    val testing by remember(state.repository) {
-                        (state.repository?.state ?: MutableStateFlow(VenueScreenData()))
-                            .map { it.snapshot?.fields?.testData == true }
-                            .distinctUntilChanged()
-                    }.collectAsState(false)
-                    CompositionLocalProvider(LocalTesting provides testing, LocalTestLine provides com.abcccc.maimaiqueue.player.TestNotice.LINE) {
-                        PlayerApp(state)
-                    }
+                }
+                val testing by remember(state.repository) {
+                    (state.repository?.state ?: MutableStateFlow(VenueScreenData()))
+                        .map { it.snapshot?.fields?.testData == true }
+                        .distinctUntilChanged()
+                }.collectAsState(false)
+                CompositionLocalProvider(LocalTesting provides testing, LocalTestLine provides com.abcccc.maimaiqueue.player.TestNotice.LINE) {
+                    PlayerApp(state)
                 }
             }
         }
@@ -224,11 +208,6 @@ private fun PlayerDestination(state: AppState, screen: Screen) {
                 onBack = leave,
                 onText = { text -> state.screen == screen && state.handleScannedText(text) },
                 // Not before a venue and the app itself are there (S1, S3).
-                tabBar = if (screen.returnTo == Screen.Main) {
-                    { AppTabBar(AppTab.SCAN) { tab -> if (tab != AppTab.SCAN) state.leaveScan(Screen.Main, tab) } }
-                } else {
-                    null
-                },
             )
         }
         Screen.ScanJoin -> ScanJoinRoute(state)
@@ -259,10 +238,12 @@ private fun PlayerDestination(state: AppState, screen: Screen) {
             VenueSystemScreen(
                 state.venueSystem,
                 data,
-                state.savedVenues(),
+                state.savedVenues,
                 state.venue,
                 onBack = leave,
                 onSwitch = state::switchToVenue,
+                loginKind = state::venueLoginKind,
+                onRemove = state::removeVenue,
                 onAdd = {
                     state.address = ""
                     state.addressError = ""
@@ -295,8 +276,6 @@ private fun ScanRoute(
     state: AppState,
     onBack: (() -> Unit)?,
     onText: (String) -> Boolean,
-    tabBar: (@Composable () -> Unit)? = null,
-    inTabs: Boolean = false,
 ) {
     val context = LocalContext.current
     ScanScreen(
@@ -304,8 +283,6 @@ private fun ScanRoute(
         onText = onText,
         rescanKey = state.scanRescan,
         reading = state.scanReading,
-        tabBar = tabBar,
-        inTabs = inTabs,
         sheet = {
             state.scanSheet?.let { sheet ->
                 ScanSheetView(
@@ -353,7 +330,6 @@ private fun ProfileRoute(state: AppState) {
             .isIgnoringBatteryOptimizations(context.packageName)
     }
     state.venue?.origin?.let(AppUpdater::bind)
-    PlayerBack(onBack = state::leaveProfilePage)
     ProfilePageScreen(
         page,
         data.account?.profile ?: data.keptProfile?.profile,
@@ -440,7 +416,11 @@ private fun OnlineJoinRoute(state: AppState, route: Screen) {
             onOther = { state.openOnlineJoin(OnlineJoinAudience.OTHER) },
             onRetry = state::retryOnlineJoin,
             onBackground = state::onlineJoinInBackground,
-            onLeave = leave
+            onLeave = leave,
+            onSignIn = if (state.signedIn || state.profileKept) null else ({
+                state.backFromOnlineJoin()
+                state.screen = Screen.Login
+            })
         )
     )
 }
@@ -500,7 +480,11 @@ private fun ScanJoinRoute(state: AppState) {
             onRetryResult = state::retryScanResult,
             onConfirmClosing = state::confirmScanClosing,
             onLeave = leave,
-            onChooseMachine = state::chooseScanMachine
+            onChooseMachine = state::chooseScanMachine,
+            onRescan = {
+                leave()
+                state.openScanTab()
+            }
         )
     )
 }
@@ -616,12 +600,16 @@ private fun MainTabs(state: AppState) {
         val bytes = runCatching {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         }.getOrNull()
-        if (bytes != null && bytes.size <= 8 * 1024 * 1024) state.uploadAvatar(bytes, type)
+        when {
+            bytes == null -> state.avatarError = "暂时无法读取这张图片，请重新选择。"
+            bytes.size > 8 * 1024 * 1024 -> state.avatarError = "头像文件不能超过 8 MB。"
+            else -> state.uploadAvatar(bytes, type)
+        }
     }
     if (state.signOutVisible) {
         AppSheet(onDismiss = { state.signOutVisible = false }) {
             SheetTitle("退出登录？")
-            SheetText("退出后，此设备不再显示本人的登记，也不再接收排队通知。玩家资料和登记不受影响。")
+            SheetText("退出后，此设备不再显示你的登记，也不再接收排队通知。玩家资料和登记不受影响。")
             SheetActions(
                 confirmText = "退出登录",
                 onConfirm = state::signOut,
@@ -657,21 +645,29 @@ private fun MainTabs(state: AppState) {
             onLater = { state.declineUpdate(foundUpdate) }
         )
     }
+    val view = remember(data, nowMillis, state.signedIn, state.profileKept) {
+        QueueView(data, nowMillis, state.signedIn || state.profileKept, state.venue?.name.orEmpty(), data.newRegistrationWaits, state.profileKept)
+    }
+    // 扫码 is a full page over the three pages of the bar: 返回 leads to the page it was opened from.
+    var scanOpenedFrom by rememberSaveable { mutableStateOf(AppTab.QUEUE) }
+    val leaveScanPage = { state.leaveScan(Screen.Main, scanOpenedFrom) }
+    if (state.tab == AppTab.SCAN) PlayerBack(onBack = leaveScanPage)
+    val host = remember { SnackbarHostState() }
     PlayerFrame(state.tab, { tab ->
         if (tab != state.tab) {
-            // Leaving the 扫码 tab drops what the code read last; switching to it is a root tab change.
+            if (tab == AppTab.SCAN) scanOpenedFrom = state.tab
+            // Leaving the scan page drops what the code read last.
             if (state.tab == AppTab.SCAN) state.leaveScan(Screen.Main, tab) else state.tab = tab
         }
-    }) {
+    }, checkIn = scanIsForCheckIn(view), notice = { com.abcccc.maimaiqueue.player.app.ui.ResultSnackbarHost(host) }) {
         Box(Modifier.fillMaxSize()) {
-            val view = remember(data, nowMillis, state.signedIn, state.profileKept) {
-                QueueView(data, nowMillis, state.signedIn || state.profileKept, state.venue?.name.orEmpty(), data.newRegistrationWaits, state.profileKept)
-            }
             PlayerTabContent(
                 state.tab,
                 view,
                 onJoin = { joinChooserVisible = true },
                 onQueueRefresh = { repository?.refresh() },
+                onLogsRefresh = { state.api()?.let { state.logs.load(it, data.snapshot?.fields?.queueId, reset = true) } },
+                onLogsAtTop = { state.logs.atTop = it },
             ) { visibleTab ->
                 when (visibleTab) {
                     AppTab.QUEUE -> {
@@ -716,6 +712,7 @@ private fun MainTabs(state: AppState) {
                             onOwnAction = { mode -> own.open(mode, view) },
                             onExplain = { title, reason, icon -> own.explain(title, reason, icon) },
                             onOpenOwn = openOwn,
+                            onJoin = { joinChooserVisible = true },
                             onRegistration = { _, registration ->
                                 if (registration.registrationId == view.resolution.location?.registration?.registrationId) {
                                     openOwn()
@@ -731,7 +728,6 @@ private fun MainTabs(state: AppState) {
                             onScanCheckIn = { state.openScanTab() },
                             onKeptBinding = { state.keptBindingVisible = true },
                             onKeptEnded = state::signInAfterKeptProfileEnded,
-                            ownEndRound = ownEndRound(view, operations),
                             machineRound = { machine ->
                                 machineRound(view, operations, machine) { title, reason, icon -> own.explain(title, reason, icon) }
                             },
@@ -742,6 +738,17 @@ private fun MainTabs(state: AppState) {
                             own,
                             view,
                             onLog = { own.openLog(view) },
+                            onProfile = {
+                                own.sheet = null
+                                state.tab = AppTab.PROFILE
+                            },
+                            onScanCheckIn = { state.openScanTab() },
+                            onParent = own.parentPosition?.let { position ->
+                                {
+                                    own.sheet = null
+                                    detailSheet = position
+                                }
+                            },
                             operations = operations
                         )
                         // A confirmation of 玩家操作现场队列 stands in place of the position's sheet,
@@ -750,6 +757,7 @@ private fun MainTabs(state: AppState) {
                             QueueOperationSheets(
                                 operations,
                                 view,
+                                overSheet = detailSheet != null || own.sheet == OwnSheet.Menu,
                                 closeDetail = {
                                     detailSheet = null
                                     if (own.sheet == OwnSheet.Menu) own.sheet = null
@@ -776,8 +784,9 @@ private fun MainTabs(state: AppState) {
                                 },
                                 onOwn = {
                                     if (view.profileKept) {
-                                        view.resolution.location?.registration?.registrationId?.let { detailSheet = DetailSheet.Registration(it) }
+                                        view.resolution.location?.registration?.registrationId?.let { detailSheet = DetailSheet.Registration(it, detailSheet as? DetailSheet.Position) }
                                     } else {
+                                        own.parentPosition = detailSheet as? DetailSheet.Position
                                         detailSheet = null
                                         own.sheet = OwnSheet.Menu
                                     }
@@ -802,7 +811,12 @@ private fun MainTabs(state: AppState) {
                                     }
                                 },
                                 onSiteConfirmResult = state.onSiteConfirmResult
-                                    ?.takeIf { sheet == state.onSiteConfirmSheet }
+                                    ?.takeIf { sheet == state.onSiteConfirmSheet },
+                                onJoinMachine = { machineId ->
+                                    detailSheet = null
+                                    // Already in the queue: 已在排队, as the button of the venue's card answers.
+                                    if (view.ownRegistration != null) joinChooserVisible = true else state.openOnlineJoin(machineId = machineId)
+                                }
                             )
                         }
                         if (joinChooserVisible) {
@@ -816,6 +830,10 @@ private fun MainTabs(state: AppState) {
                                     joinChooserVisible = false
                                     state.openOnlineJoin()
                                 },
+                                onOther = {
+                                    joinChooserVisible = false
+                                    state.openOnlineJoin(OnlineJoinAudience.OTHER)
+                                },
                                 onClose = { joinChooserVisible = false }
                             )
                         }
@@ -824,6 +842,11 @@ private fun MainTabs(state: AppState) {
                         val queueId = data.snapshot?.fields?.queueId
                         val api = state.api()
                         LaunchedEffect(queueId) { if (api != null) state.logs.load(api, queueId, reset = true) }
+                        // With each new reading of the queue, while the list stands at its top and no entry is open.
+                        val follows = state.logs.atTop && state.logs.opened == null
+                        LaunchedEffect(data.snapshot, follows) {
+                            if (follows && api != null && state.logs.queueId == queueId) state.logs.load(api, queueId, reset = true, background = true)
+                        }
                         LogsTab(
                             state = state.logs,
                             machines = data.snapshot?.machines.orEmpty(),
@@ -839,6 +862,7 @@ private fun MainTabs(state: AppState) {
                             remindersEnabled = state.remindersShown(notificationsAllowed),
                             remindersError = state.remindersErrorShown(notificationsAllowed),
                             privacyError = state.privacyError,
+                            avatarError = state.avatarError,
                             updateAvailable = AppUpdater.update != null && AppUpdater.apk == null,
                             callbacks = ProfileCallbacks(
                                 onSignIn = { state.screen = Screen.Login },
@@ -877,56 +901,52 @@ private fun MainTabs(state: AppState) {
                     }
                     AppTab.SCAN -> ScanRoute(
                         state = state,
-                        onBack = null,
+                        onBack = leaveScanPage,
                         onText = { text ->
                             state.screen == Screen.Main && state.tab == AppTab.SCAN && state.handleScannedText(text)
                         },
-                        inTabs = true,
                     )
                 }
             }
-            val host = remember { SnackbarHostState() }
-            SnackbarHost(
-                state = host,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBarSpace.current),
-            )
             when (state.tab) {
                 AppTab.QUEUE -> {
                     val running = playerQueueRunBanner(state.queueOperations.running, state.queueOperations.confirming)
-                    val result = running ?: state.ownActions.banner
-                    // Confirmation changes the message while keeping the same operation ID.
-                    LaunchedEffect(result) {
-                        if (result == null) return@LaunchedEffect
-                        val message = when {
-                            result.detail.isBlank() -> result.title
-                            result.detail.startsWith(result.title) -> result.detail
-                            else -> "${result.title}\n${result.detail}"
-                        }
-                        host.showSnackbar(
-                            message,
-                            duration = if (running != null) SnackbarDuration.Indefinite else SnackbarDuration.Long,
-                        )
-                        if (running == null && state.ownActions.banner?.id == result.id) {
-                            state.ownActions.banner = null
-                        }
+                    ResultNotice(running ?: state.ownActions.banner, running != null, host) { shown ->
+                        if (state.ownActions.banner?.id == shown.id) state.ownActions.banner = null
                     }
                 }
-                AppTab.PROFILE -> {
-                    val message = state.profileSaveMessage
-                    LaunchedEffect(message) {
-                        if (message != null) {
-                            try {
-                                host.showSnackbar(message, duration = SnackbarDuration.Long)
-                            } finally {
-                                state.profileSaveMessage = null
-                            }
-                        }
-                    }
+                AppTab.PROFILE -> ResultNotice(state.profileBanner, false, host) { shown ->
+                    if (state.profileBanner?.id == shown.id) state.profileBanner = null
                 }
                 else -> Unit
             }
         }
 
+    }
+}
+
+/**
+ * What an operation came to, one rule for the whole app (maintainer 2026-12-27): done is said at the
+ * bottom and goes by itself; not done, not known or still running stands at the top until it is closed.
+ */
+@Composable
+private fun BoxScope.ResultNotice(result: ResultBanner?, running: Boolean, host: SnackbarHostState, onDone: (ResultBanner) -> Unit) {
+    if (result == null) return
+    if (result.kind == BannerKind.SUCCESS) {
+        LaunchedEffect(result.id) {
+            val message = when {
+                result.detail.isBlank() -> result.title
+                result.detail.startsWith(result.title) -> result.detail
+                else -> "${result.title}\n${result.detail}"
+            }
+            // Long enough to read: 4 s and what the words need, at most 10.
+            host.showSnackbar(message, duration = SnackbarDuration.Custom((4_000L + message.length * 80L).coerceAtMost(10_000L)))
+            onDone(result)
+        }
+    } else {
+        Box(Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
+            PersistentResult(result, running) { onDone(result) }
+        }
     }
 }
 

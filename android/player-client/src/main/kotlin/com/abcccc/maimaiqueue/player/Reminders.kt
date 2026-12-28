@@ -6,7 +6,7 @@ import java.time.ZoneId
 
 // 排队通知 (docs/plans/notifications-plan-2026-11.md) and the ongoing notification (design 4.4): what
 // the app posts while its player has a registration, worked out from the account's status
-// (GET /api/player-account/status). 即将轮到, 现在轮到本人游玩 and the end of the time to check in the
+// (GET /api/player-account/status). 即将轮到, 现在轮到你游玩 and the end of the time to check in the
 // app sees by itself; everything else the terminal says, in words for this player (AccountNotice).
 
 /** What a button of a reminder opens. */
@@ -55,7 +55,7 @@ data class ReminderMemory(
     val playingReminded: Set<String> = emptySet(),
     /** Online registrations reminded that their time to check in runs out. */
     val checkInReminded: Set<String> = emptySet(),
-    /** Registrations whose 即将轮到 or 现在轮到本人游玩 stands in the notification shade. */
+    /** Registrations whose 即将轮到 or 现在轮到你游玩 stands in the notification shade. */
     val turnShown: Set<String> = emptySet(),
     /** Online registrations whose reminder to check in stands there. */
     val checkInShown: Set<String> = emptySet(),
@@ -210,7 +210,7 @@ object Reminders {
                             "playing:$id:${registration.playingStartedAt ?: 0}",
                             NotificationKind.TURN,
                             tag(id, TOPIC_TURN),
-                            "现在轮到本人游玩",
+                            "现在轮到你游玩",
                             arrived?.text ?: playingText(registration),
                             id
                         )

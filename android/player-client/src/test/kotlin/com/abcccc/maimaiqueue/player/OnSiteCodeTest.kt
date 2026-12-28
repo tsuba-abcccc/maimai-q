@@ -88,7 +88,7 @@ class OnSiteCodeTest {
             Commands({ JSONObject().put("status", "PENDING") }, { JSONObject().put("status", "APPLIED").put("result_detail", "现场签到已完成。") }),
             noWait
         ).follow("cmd-1")
-        assertEquals(OnSiteCheckInResult(QueueCommandOutcome.Kind.SUCCESS, "现场签到已完成", "这份线上登记已完成现场签到。"), done)
+        assertEquals(OnSiteCheckInResult(QueueCommandOutcome.Kind.SUCCESS, "现场签到已完成", ""), done)
 
         val refused = OnSiteCheckInFollower(
             Commands({ JSONObject().put("status", "REJECTED").put("result_detail", "这份登记已经完成签到。") }),

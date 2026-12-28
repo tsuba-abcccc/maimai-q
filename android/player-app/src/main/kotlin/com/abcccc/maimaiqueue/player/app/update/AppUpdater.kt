@@ -41,6 +41,8 @@ object AppUpdater {
         private set
     var status by mutableStateOf("")
         private set
+    var feedback by mutableStateOf("")
+        private set
     /** The percent downloaded while a download runs. */
     var progress by mutableStateOf<Int?>(null)
         private set
@@ -62,6 +64,7 @@ object AppUpdater {
         update = null
         apk = null
         status = ""
+        feedback = ""
         progress = null
         quietCheckedAt = 0L
     }
@@ -113,13 +116,14 @@ object AppUpdater {
             else -> "安装更新"
         }
 
-    fun dismissStatus(message: String) {
-        if (status == message) status = ""
+    fun dismissFeedback(message: String) {
+        if (feedback == message) feedback = ""
     }
 
     fun act(context: Context, api: PlayerApi) {
         if (origin == null || busy) return
         status = ""
+        feedback = ""
         val appContext = context.applicationContext
         val candidate = update
         val ready = apk
@@ -134,16 +138,15 @@ object AppUpdater {
                     status = "正在检查更新。"
                     val result = withContext(Dispatchers.IO) { api.checkMobileUpdate(BuildConfig.VERSION_CODE.toLong()) }
                     update = result
-                    status = if (result == null) "当前已是最新版本。" else "发现新版本 ${result.versionName}。"
+                    status = ""
+                    if (result == null) feedback = "当前已是最新版本。"
                 } else {
                     progress = 0
-                    status = "正在下载安装包。"
                     val file = withContext(Dispatchers.IO) {
                         download(appContext, candidate) { percent -> scope.launch { if (busy) progress = percent } }
                     }
                     progress = null
                     apk = file
-                    status = "安装包已校验。确认安装后，应用将关闭。"
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
