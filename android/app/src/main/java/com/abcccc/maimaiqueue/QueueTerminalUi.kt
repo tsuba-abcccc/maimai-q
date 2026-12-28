@@ -24717,6 +24717,8 @@ private fun VersionHistoryDialog(onDismiss: () -> Unit) {
     // 1.2.0–1.4.3 written 2026-12-22 from docs/update.md (they had been left out since 1.2.0), only
     // what changes use on site. Every release adds its entry here (docs/deploy.md, 二).
     val releases = listOfNotNull(
+        Triple("1.7.1", "移动端兼容性与返回操作",
+            "修复部分手机输入机厅地址后闪退的问题。首页增加“排队状态”图标和标题。从扫码页返回原页面，底部面板不再重复打开。登记菜单中不相邻的日志用虚线分隔。"),
         if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.7.0", "移动端界面重构与排队提醒",
             "移动端界面改用 Miuix 重新设计。开启网页端推送后，“即将轮到”和签到时限提醒也会推送到网页端。")
         else Triple("1.7.0", "移动端界面重构",
