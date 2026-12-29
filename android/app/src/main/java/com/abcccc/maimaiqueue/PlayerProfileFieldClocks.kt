@@ -44,6 +44,45 @@ internal fun PlayerProfile.withFieldClock(
     clock: PlayerProfileFieldClock
 ): PlayerProfile = copy(fieldClocks = fieldClocks + (field to clock))
 
+/** The fields that ordinary terminal and web edits may change in the shared profile. */
+internal fun playerProfileFieldValues(profile: PlayerProfile): Map<String, Any?> = mapOf(
+    PlayerProfileSyncField.NICKNAME to profile.nickname,
+    PlayerProfileSyncField.GENDER to profile.gender,
+    PlayerProfileSyncField.DEFAULT_PREFERENCE to profile.defaultPreference,
+    PlayerProfileSyncField.QQ_NUMBER to profile.normalizedQqNumber(),
+    PlayerProfileSyncField.QQ_VISIBILITY to profile.qqVisibility,
+    PlayerProfileSyncField.NOTIFICATION_PREFERENCES to profile.notificationPreferences,
+    PlayerProfileSyncField.TERMINAL_EDITING_ALLOWED to profile.terminalEditingAllowed,
+    PlayerProfileSyncField.TERMINAL_OPERATION_ALLOWED to profile.terminalOperationAllowed,
+    PlayerProfileSyncField.VISITED_VENUES_PUBLIC to profile.visitedVenuesPublic,
+    PlayerProfileSyncField.LAST_JOINED_MACHINE to profile.lastJoinedMachineStableId
+)
+
+/**
+ * Stamps local edits without overwriting a clock that arrived from another
+ * writer. [nextClock] is called once for each changed field that needs a local
+ * winner.
+ */
+internal fun stampChangedPlayerProfileFields(
+    previous: PlayerProfile?,
+    updated: PlayerProfile,
+    nextClock: () -> PlayerProfileFieldClock
+): PlayerProfile {
+    val before = previous?.let(::playerProfileFieldValues).orEmpty()
+    val after = playerProfileFieldValues(updated)
+    val clocks = updated.fieldClocks.toMutableMap()
+    after.forEach { (field, value) ->
+        if (previous == null || before[field] != value) {
+            val incomingClock = updated.fieldClocks[field]
+            val previousClock = previous?.fieldClocks?.get(field)
+            if (incomingClock == null || incomingClock == previousClock) {
+                clocks[field] = nextClock()
+            }
+        }
+    }
+    return updated.copy(fieldClocks = clocks)
+}
+
 internal object PlayerProfileSyncField {
     const val NICKNAME = "nickname"
     const val GENDER = "gender"

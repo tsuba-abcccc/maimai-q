@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 interface PlayerProfileRepository {
     suspend fun getProfiles(): List<PlayerProfile>
@@ -21,6 +22,7 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
         "player_profiles",
         Context.MODE_PRIVATE
     )
+    private val fieldClockWriterId = LocalTerminalIdentity(context).getOrCreateRuntimeIdentity().terminalId
 
     override suspend fun getProfiles(): List<PlayerProfile> = withContext(Dispatchers.IO) {
         writeMutex.withLock {
@@ -42,12 +44,18 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
                 profiles
             )
             val existingIndex = profiles.indexOfFirst { it.id == canonicalProfile.id }
+            val previousProfile = profiles.getOrNull(existingIndex)
+            val stampedProfile = stampChangedPlayerProfileFields(
+                previous = previousProfile,
+                updated = canonicalProfile,
+                nextClock = ::nextFieldClock
+            )
             if (existingIndex >= 0) {
-                profiles[existingIndex] = canonicalProfile
+                profiles[existingIndex] = stampedProfile
             } else {
-                profiles += canonicalProfile
+                profiles += stampedProfile
             }
-            canonicalProfile.takeIf { saveProfiles(profiles) }
+            stampedProfile.takeIf { saveProfiles(profiles) }
         }
     }
 
@@ -100,6 +108,18 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
             if (candidate !in occupied) return profile.copy(publicPlayerId = candidate)
         }
         return profile.copy(publicPlayerId = null)
+    }
+
+    private fun nextFieldClock(): PlayerProfileFieldClock {
+        val nextCounter = preferences.getLong(KEY_FIELD_CLOCK_COUNTER, 0L)
+            .coerceAtLeast(0L) + 1L
+        check(nextCounter > 0L) { "field clock counter overflow" }
+        preferences.edit().putLong(KEY_FIELD_CLOCK_COUNTER, nextCounter).commit()
+        return PlayerProfileFieldClock(
+            counter = nextCounter,
+            writerId = fieldClockWriterId,
+            changeId = UUID.randomUUID().toString()
+        )
     }
 
     private fun stablePublicPlayerIdStart(profileId: String): Int {
@@ -335,5 +355,6 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
         const val FNV_PRIME = 16_777_619L
         const val KEY_PROFILES = "profiles"
         const val KEY_BACKUP_PROFILES = "previous_valid_profiles"
+        const val KEY_FIELD_CLOCK_COUNTER = "field_clock_counter"
     }
 }

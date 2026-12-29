@@ -46,4 +46,38 @@ class PlayerProfileFieldClockTest {
             mergePlayerProfileFieldClocks(local, incoming)
         )
     }
+
+    @Test
+    fun localStampingAddsClocksOnlyToChangedFields() {
+        val oldClock = PlayerProfileFieldClock(2L, "writer-a", "old")
+        val previous = sampleProfile().copy(
+            fieldClocks = mapOf(PlayerProfileSyncField.NICKNAME to oldClock)
+        )
+        val updated = previous.copy(nickname = "新昵称")
+        var counter = 10L
+
+        val stamped = stampChangedPlayerProfileFields(
+            previous = previous,
+            updated = updated,
+            nextClock = {
+                counter += 1L
+                PlayerProfileFieldClock(counter, "writer-local", "change-$counter")
+            }
+        )
+
+        assertEquals(11L, stamped.fieldClocks.getValue(PlayerProfileSyncField.NICKNAME).counter)
+        assertEquals(oldClock, previous.fieldClocks.getValue(PlayerProfileSyncField.NICKNAME))
+        assertEquals(
+            oldClock,
+            stampChangedPlayerProfileFields(previous, previous, { oldClock })
+                .fieldClocks.getValue(PlayerProfileSyncField.NICKNAME)
+        )
+    }
+
+    private fun sampleProfile() = PlayerProfile(
+        id = "profile-1",
+        nickname = "旧昵称",
+        gender = PlayerGender.UNDISCLOSED,
+        defaultPreference = ProfilePlayPreference.OPEN_TO_JOIN
+    )
 }
