@@ -42,8 +42,8 @@ except ImportError:  # pragma: no cover - webpush.py or cryptography not deploye
     webpush = None
 
 
-PUBLIC_SCHEMA_VERSION = 8
-SUPPORTED_SCHEMA_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8}
+PUBLIC_SCHEMA_VERSION = 9
+SUPPORTED_SCHEMA_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9}
 MAX_PAYLOAD_BYTES = 1024 * 1024
 MAX_AVATAR_UPLOAD_BYTES = 8 * 1024 * 1024
 MAX_AVATAR_REQUEST_BYTES = MAX_AVATAR_UPLOAD_BYTES + 256 * 1024
@@ -57,6 +57,20 @@ MAX_ESTIMATED_WAIT_MINUTES = (
 )
 MAX_EVENT_REGISTRATION_IDS = MAX_REGISTRATIONS_PER_MACHINE * MAX_MACHINE_COUNT
 MAX_PLAYER_PROFILES = 500
+PLAYER_PROFILE_FIELD_CLOCKS = {
+    "nickname",
+    "gender",
+    "default_preference",
+    "qq_number",
+    "qq_visibility",
+    "notification_preferences",
+    "terminal_editing_allowed",
+    "terminal_operation_allowed",
+    "visited_venues_public",
+    "last_joined_machine",
+}
+MAX_FIELD_CLOCK_WRITER_ID_LENGTH = 128
+MAX_FIELD_CLOCK_CHANGE_ID_LENGTH = 36
 MAX_RECENT_PLAYER_USAGE_EVENTS = 16
 MAX_EVENTS_PER_SNAPSHOT = 200
 MAX_PRIVATE_CONTACTS = (
@@ -641,6 +655,16 @@ REQUIRED_DATABASE_COLUMNS = {
         "notify_check_in",
         "notify_registration",
         "notify_venue",
+    },
+    "player_profile_field_clock": {
+        "profile_scope_id",
+        "profile_id",
+        "field_name",
+        "counter",
+        "writer_id",
+        "change_id",
+        "created_at",
+        "updated_at",
     },
     "player_account": {
         "account_id",
@@ -2306,6 +2330,32 @@ def initialize_database(
                 connection.execute(
                     f"ALTER TABLE player_profile ADD COLUMN {column_name} {declaration}"
                 )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS player_profile_field_clock (
+                profile_scope_id TEXT NOT NULL,
+                profile_id TEXT NOT NULL,
+                field_name TEXT NOT NULL,
+                counter INTEGER NOT NULL,
+                writer_id TEXT NOT NULL,
+                change_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(profile_scope_id, profile_id, field_name),
+                FOREIGN KEY(profile_scope_id, profile_id)
+                    REFERENCES player_profile(device_id, profile_id)
+                    ON DELETE CASCADE
+            )
+            """
+        )
+        # Older connections do not enable SQLite foreign-key enforcement.
+        connection.execute(
+            """CREATE TRIGGER IF NOT EXISTS player_profile_remove_clocks AFTER DELETE ON player_profile
+               BEGIN
+                   DELETE FROM player_profile_field_clock
+                   WHERE profile_scope_id=OLD.device_id AND profile_id=OLD.profile_id;
+               END"""
+        )
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS player_profile_qq
@@ -6306,6 +6356,7 @@ def update_current_player_account_profile():
         )
         changed = any(update_values[field] != account[field] for field in update_values)
         if changed:
+            stamp_web_profile_fields(connection, account, update_values, now)
             updated_at = max(now * 1000, account["profile_updated_at"] + 1)
             connection.execute(
                 """
@@ -8858,7 +8909,7 @@ def publish_snapshot():
         requested_schema_version = int(schema_header) if schema_header else None
     except ValueError:
         # Do not silently treat a malformed declaration as a legacy client.
-        # That would let a broken/new client skip the schema-8 venue checks.
+        # That would let a broken/new client skip the schema-8-and-later venue checks.
         requested_schema_version = None
         invalid_schema_header = bool(schema_header)
     if invalid_schema_header:
@@ -8902,7 +8953,7 @@ def publish_snapshot():
         return jsonify(validation_error_payload(error)), 400
     # Legacy clients did not consistently send a header while migrating
     # between schema revisions. Keep that compatibility path intact, but do
-    # not allow either side to disguise a schema-8 request as legacy.
+    # not allow either side to disguise a schema-8-or-later request as legacy.
     modern_schema_declared = (
         payload_schema_version >= 8 or requested_schema_version is not None and requested_schema_version >= 8
     )
@@ -8929,7 +8980,7 @@ def publish_snapshot():
         if venue_error is not None:
             return venue_error
         # Check the raw venue envelope before normalizing the rest of the
-        # snapshot. A stale schema-8 client must receive the identity boundary
+        # snapshot. A stale schema-8-or-later client must receive the identity boundary
         # error even when it also omitted newer fields; otherwise a generic
         # payload error would hide the reason synchronization is paused.
         submitted_venue = payload.get("venue")
@@ -9418,6 +9469,7 @@ def publish_snapshot():
                 terminal_device_id=device_id,
                 profiles=private_profiles,
                 received_at=now,
+                clocked=payload_schema_version >= 9,
             )
         if not website_remote_enabled:
             connection.execute(
@@ -10058,6 +10110,183 @@ def check_snapshot_registrations(connection, venue, snapshot, contacts, now):
     )
 
 
+# Notification flags are one setting in schema 9. The older and newer encodings
+# must move together. Account policy, activity and counters keep their own rules.
+PROFILE_CLOCK_COLUMNS = {
+    "nickname": ("nickname",),
+    "gender": ("gender",),
+    "default_preference": ("default_preference",),
+    "qq_number": ("qq_number",),
+    "qq_visibility": ("qq_visibility",),
+    "notification_preferences": (*NOTIFICATION_FIELDS, *NOTICE_SETTING_FIELDS.values()),
+}
+# Existing unversioned values precede the first edit made by any writer. This
+# baseline is shared by all copies and is persisted on the first v9 exchange.
+PROFILE_BASELINE = {"counter": 1, "writer_id": "!baseline", "change_id": str(UUID(int=0))}
+
+
+def profile_clock_key(clock):
+    if not clock or clock == PROFILE_BASELINE:
+        return (0, "", "")
+    return (clock["counter"], clock["writer_id"], clock["change_id"])
+
+
+def stamp_web_profile_fields(connection, account, changes, now):
+    changed = [
+        field for field, columns in PROFILE_CLOCK_COLUMNS.items()
+        if any(c in changes and changes[c] != account[c] for c in columns)
+    ]
+    if not changed:
+        return
+    scope, player = account["profile_scope_id"], account["profile_id"]
+    clocks = read_player_profile_field_clocks(connection, profile_scope_id=scope, profile_id=player)
+    counter = max((c["counter"] for c in clocks.values()), default=1) + 1
+    upsert_player_profile_field_clocks(
+        connection, profile_scope_id=scope, profile_id=player, received_at=now,
+        field_clocks={field: {"counter": counter, "writer_id": "server", "change_id": str(uuid4())}
+                      for field in changed},
+    )
+
+
+def merge_terminal_profile_fields(connection, scope, profile, current, stored, clocked, protected):
+    """Choose the clock and its value together, under the snapshot write lock."""
+    incoming = profile.get("field_clocks", {})
+    writes = {}
+    changed = False
+    for field, columns in PROFILE_CLOCK_COLUMNS.items():
+        old = stored.get(field)
+        clock = incoming.get(field) if clocked else None
+        # A bound QQ can only be changed by the account owner. Refused changes
+        # never advance the field's clock, even when their counter is higher.
+        allowed = not protected and not (field == "qq_number" and current and current["web_account_bound"])
+        wins = allowed and profile_clock_key(clock) > profile_clock_key(old)
+        if current and wins and field in ("nickname", "qq_number") and profile[field] != current[field]:
+            # Different winners from two stale lists must not create a duplicate
+            # name or steal a QQ that was claimed by another profile in between.
+            if profile[field] and connection.execute(
+                f"SELECT 1 FROM player_profile WHERE device_id=? AND profile_id<>? AND lower({field})=lower(?)",
+                (scope, profile["profile_id"], profile[field]),
+            ).fetchone():
+                wins = False
+        if wins:
+            writes[field] = clock
+            changed = True
+        elif current and (clocked or old or profile["profile_revision"] <= current["profile_revision"]):
+            for column in columns:
+                profile[column] = current[column]
+        if clocked and not old and not wins:
+            writes[field] = PROFILE_BASELINE
+    return writes, changed
+
+
+def upsert_player_profile_field_clocks(
+    connection: sqlite3.Connection,
+    *,
+    profile_scope_id: str,
+    profile_id: str,
+    field_clocks: dict[str, dict[str, Any]],
+    received_at: int,
+) -> None:
+    if not field_clocks:
+        return
+    connection.executemany(
+        """
+        INSERT INTO player_profile_field_clock
+            (profile_scope_id, profile_id, field_name, counter, writer_id, change_id,
+             created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(profile_scope_id, profile_id, field_name) DO UPDATE SET
+            counter = excluded.counter,
+            writer_id = excluded.writer_id,
+            change_id = excluded.change_id,
+            updated_at = excluded.updated_at
+        WHERE excluded.counter > player_profile_field_clock.counter
+           OR (
+                excluded.counter = player_profile_field_clock.counter
+                AND excluded.writer_id > player_profile_field_clock.writer_id
+           )
+           OR (
+                excluded.counter = player_profile_field_clock.counter
+                AND excluded.writer_id = player_profile_field_clock.writer_id
+                AND excluded.change_id > player_profile_field_clock.change_id
+           )
+        """,
+        [
+            (
+                profile_scope_id,
+                profile_id,
+                field_name,
+                clock["counter"],
+                clock["writer_id"],
+                clock["change_id"],
+                received_at,
+                received_at,
+            )
+            for field_name, clock in field_clocks.items()
+        ],
+    )
+
+
+def read_player_profile_field_clocks(
+    connection: sqlite3.Connection, *, profile_scope_id: str, profile_id: str
+) -> dict[str, dict[str, Any]]:
+    return {
+        row["field_name"]: {
+            "counter": row["counter"],
+            "writer_id": row["writer_id"],
+            "change_id": row["change_id"],
+        }
+        for row in connection.execute(
+            """
+            SELECT field_name, counter, writer_id, change_id
+            FROM player_profile_field_clock
+            WHERE profile_scope_id = ? AND profile_id = ?
+            ORDER BY field_name
+            """,
+            (profile_scope_id, profile_id),
+        ).fetchall()
+    }
+
+
+def profile_clocks_by_id(connection, scope):
+    clocks = {}
+    for row in connection.execute(
+        """SELECT profile_id, field_name, counter, writer_id, change_id
+           FROM player_profile_field_clock WHERE profile_scope_id=?""", (scope,)
+    ):
+        clocks.setdefault(row["profile_id"], {})[row["field_name"]] = {
+            key: row[key] for key in ("counter", "writer_id", "change_id")
+        }
+    return clocks
+
+
+def ensure_profile_clock_baseline(connection, scope):
+    """Migrate existing profiles when an instance first serves a v9 terminal.
+
+    A legacy-only installation must remain writable. INSERT OR IGNORE keeps
+    edits committed between the probe and migration, including web updates.
+    """
+    fields = tuple(PROFILE_CLOCK_COLUMNS)
+    placeholders = ",".join("?" for _ in fields)
+    if not connection.execute(
+        f"""SELECT 1 FROM player_profile AS p WHERE device_id=? AND
+            (SELECT count(*) FROM player_profile_field_clock AS c
+             WHERE c.profile_scope_id=p.device_id AND c.profile_id=p.profile_id
+               AND field_name IN ({placeholders})) < ? LIMIT 1""",
+        (scope, *fields, len(fields)),
+    ).fetchone():
+        return
+    now = int(time.time())
+    connection.executemany(
+        """INSERT OR IGNORE INTO player_profile_field_clock
+           (profile_scope_id, profile_id, field_name, counter, writer_id, change_id, created_at, updated_at)
+           SELECT device_id, profile_id, ?, ?, ?, ?, ?, ? FROM player_profile WHERE device_id=?""",
+        [(field, PROFILE_BASELINE["counter"], PROFILE_BASELINE["writer_id"],
+          PROFILE_BASELINE["change_id"], now, now, scope) for field in fields],
+    )
+    connection.commit()
+
+
 def upsert_player_profiles(
     connection: sqlite3.Connection,
     *,
@@ -10065,9 +10294,11 @@ def upsert_player_profiles(
     terminal_device_id: str,
     profiles: list[dict[str, Any]],
     received_at: int,
+    clocked: bool = False,
 ) -> None:
     venue_id = read_active_venue(connection)["venue_id"]
     multiple = len(instance_venues(connection)) > 1
+    clocks_by_id = profile_clocks_by_id(connection, profile_scope_id) if profiles else {}
     for profile in profiles:
         deleted = connection.execute(
             """
@@ -10118,7 +10349,7 @@ def upsert_player_profiles(
         current = connection.execute(
             """
             SELECT profile_revision, profile_updated_at, public_player_id,
-                   avatar_reference,
+                   last_joined_at, last_allows_passing, created_at, avatar_reference,
                    nickname, gender, default_preference, qq_number,
                    usage_count, last_used_at, recent_usage_at, qq_visibility,
                    notification_enabled, notify_queue_changes,
@@ -10133,6 +10364,8 @@ def upsert_player_profiles(
             """,
             (profile_scope_id, profile["profile_id"]),
         ).fetchone()
+        stored_clocks = clocks_by_id.get(profile["profile_id"], {})
+        clock_writes = {}
         requested_public_player_id = profile.get("public_player_id")
         current_public_player_id = (
             current["public_player_id"] if current is not None else None
@@ -10178,6 +10411,7 @@ def upsert_player_profiles(
                     )
                 profile = {**profile, **stored}
             protected_values_changed = False
+            protect_profile_fields = False
             if current["web_account_bound"]:
                 incoming_web_revision = profile.get("web_profile_revision", 0)
                 authorized_bot_update = applied_bot_profile_update_matches(
@@ -10205,7 +10439,9 @@ def upsert_player_profiles(
                     else None
                 )
                 protect_profile_fields = (
-                    incoming_web_revision < current["web_profile_revision"]
+                    # v9 may carry an independent edit made before an account
+                    # update. The current permission still applies to all fields.
+                    (incoming_web_revision < current["web_profile_revision"] and not clocked)
                     or (
                         not bool(current["terminal_editing_allowed"])
                         and not authorized_bot_update
@@ -10325,7 +10561,28 @@ def upsert_player_profiles(
                     """,
                     (public_player_id, profile_scope_id, profile["profile_id"]),
                 )
-            if profile["legacy_revision"]:
+            clock_changed = False
+            if clocked or stored_clocks:
+                clock_writes, clock_changed = merge_terminal_profile_fields(
+                    connection, profile_scope_id, profile, current, stored_clocks, clocked, protect_profile_fields,
+                )
+                profile["created_at"] = current["created_at"]
+                profile["usage_count"] = max(current["usage_count"], profile["usage_count"])
+                profile["last_used_at"] = max(current["last_used_at"] or 0, profile["last_used_at"] or 0) or None
+                profile["setup_version"] = max(current["setup_version"], profile["setup_version"])
+                if profile["profile_revision"] <= current["profile_revision"]:
+                    profile["last_allows_passing"] = current["last_allows_passing"]
+                if not clock_changed and clock_writes:
+                    # A first v9 upload may be identical to its pre-v9 copy.
+                    upsert_player_profile_field_clocks(
+                        connection, profile_scope_id=profile_scope_id, profile_id=profile["profile_id"],
+                        field_clocks=clock_writes, received_at=received_at,
+                    )
+                    clock_writes = {}
+            if clock_changed:
+                profile["profile_revision"] = max(current["profile_revision"] + 1, profile["profile_revision"])
+                profile["updated_at"] = max(current["profile_updated_at"], profile["updated_at"])
+            elif profile["legacy_revision"]:
                 if profile["updated_at"] <= current["profile_updated_at"]:
                     continue
                 profile = {
@@ -10334,7 +10591,8 @@ def upsert_player_profiles(
                 }
             elif profile["profile_revision"] <= current["profile_revision"]:
                 operational_values_changed = (
-                    profile["usage_count"] > current["usage_count"]
+                    (clocked and (profile["last_joined_at"] or 0) > (current["last_joined_at"] or 0))
+                    or profile["usage_count"] > current["usage_count"]
                     or (
                         profile["last_used_at"] is not None
                         and (
@@ -10363,7 +10621,13 @@ def upsert_player_profiles(
                         profile["profile_revision"], current["profile_revision"]
                     ) + 1,
                 }
+            if clocked or stored_clocks:
+                profile["updated_at"] = max(current["profile_updated_at"], profile["updated_at"])
         else:
+            if clocked:
+                clock_writes, _ = merge_terminal_profile_fields(
+                    connection, profile_scope_id, profile, None, {}, True, False,
+                )
             detached_from_another_server = bool(
                 profile["web_account_bound"]
                 or not profile["terminal_editing_allowed"]
@@ -10606,6 +10870,13 @@ def upsert_player_profiles(
                 profile["last_joined_at"],
                 received_at,
             ),
+        )
+        upsert_player_profile_field_clocks(
+            connection,
+            profile_scope_id=profile_scope_id,
+            profile_id=profile["profile_id"],
+            field_clocks=clock_writes,
+            received_at=received_at,
         )
 
 
@@ -12915,6 +13186,10 @@ def read_synced_profiles(*, allow_qq_filter: bool):
         return jsonify({"ok": False, "error": "终端资料接口不支持 qq 参数。"}), 400
 
     with open_database() as connection:
+        if not allow_qq_filter and request.headers.get("X-Queue-Schema-Version", "").strip() == "9":
+            ensure_profile_clock_baseline(connection, current_app.config["PROFILE_SCOPE_ID"])
+        # Return clock and value from exactly the same snapshot.
+        connection.execute("BEGIN")
         snapshot_row = connection.execute(
             """
             SELECT device_id, queue_id, revision, payload, received_at
@@ -13000,6 +13275,7 @@ def read_synced_profiles(*, allow_qq_filter: bool):
             """,
             (current_app.config["PROFILE_SCOPE_ID"],),
         ).fetchone()
+        field_clocks_by_profile = profile_clocks_by_id(connection, profile_scope_id)
 
     return jsonify(
         {
@@ -13047,6 +13323,7 @@ def read_synced_profiles(*, allow_qq_filter: bool):
                     "passing_introduced": bool(row["passing_introduced"]),
                     "last_joined_machine": row["last_joined_machine"],
                     "last_joined_at": row["last_joined_at"],
+                    "field_clocks": field_clocks_by_profile.get(row["profile_id"], {}),
                     "setup_version": row["setup_version"],
                     "profile_revision": row["profile_revision"],
                     "created_at": row["created_at"],
@@ -20458,10 +20735,10 @@ def authorize_terminal():
 
 
 def authorize_terminal_venue():
-    """Bind schema 8 private terminal operations to the verified venue.
+    """Bind schema 8 and later private terminal operations to the verified venue.
 
     Schema 1-7 clients predate venue identity and remain supported by the
-    single-venue compatibility path. A schema 8 client must provide the active
+    single-venue compatibility path. A schema 8 or schema 9 client must provide the active
     venue ID so replacing a service behind the same URL cannot expose another
     venue's private profiles or commands during the next identity probe window.
     """
@@ -20840,6 +21117,9 @@ def normalize_private_profiles(
     for value in source:
         if not isinstance(value, dict):
             raise ValidationError("private_player_profiles 包含无效资料。")
+        field_clocks = normalize_player_profile_field_clocks(
+            value.get("field_clocks"), schema_version=schema_version
+        )
         qq_number = value.get("qq_number")
         if qq_number is not None and (
             not isinstance(qq_number, str)
@@ -20988,6 +21268,7 @@ def normalize_private_profiles(
                 "terminal_operation_allowed": terminal_operation_allowed,
                 "visited_venues_public": visited_venues_public,
                 "web_profile_revision": web_profile_revision,
+                "field_clocks": field_clocks,
                 "paired_machine_queueing_introduced": paired_machine_queueing_introduced,
                 "last_allows_passing": last_allows_passing,
                 "passing_introduced": passing_introduced,
@@ -21008,6 +21289,47 @@ def normalize_private_profiles(
     if len(qq_numbers) != len(set(qq_numbers)):
         raise ValidationError("玩家资料 QQ 号不能重复。")
     return profiles
+
+
+def normalize_player_profile_field_clocks(
+    source: Any, *, schema_version: int
+) -> dict[str, dict[str, Any]]:
+    """Validate schema-9 field clocks while keeping older payloads clock-free."""
+    if schema_version < 9:
+        return {}
+    if source is None:
+        return {}
+    if not isinstance(source, dict):
+        raise ValidationError("field_clocks 必须是对象。")
+    if len(source) > len(PLAYER_PROFILE_FIELD_CLOCKS):
+        raise ValidationError("field_clocks 包含过多字段。")
+    normalized: dict[str, dict[str, Any]] = {}
+    for field_name, clock in source.items():
+        if field_name not in PLAYER_PROFILE_FIELD_CLOCKS:
+            raise ValidationError("field_clocks 包含不支持的字段。")
+        if not isinstance(clock, dict):
+            raise ValidationError("玩家资料字段时钟无效。")
+        counter = read_integer(
+            clock, "counter", minimum=1, maximum=SQLITE_INTEGER_MAXIMUM - 1
+        )
+        writer_id = read_string(
+            clock, "writer_id", maximum_length=MAX_FIELD_CLOCK_WRITER_ID_LENGTH
+        )
+        if contains_control_characters(writer_id):
+            raise ValidationError("字段时钟 writer_id 无效。")
+        change_id = read_string(
+            clock, "change_id", maximum_length=MAX_FIELD_CLOCK_CHANGE_ID_LENGTH
+        )
+        try:
+            change_id = str(UUID(change_id))
+        except (TypeError, ValueError):
+            raise ValidationError("字段时钟 change_id 无效。")
+        normalized[field_name] = {
+            "counter": counter,
+            "writer_id": writer_id,
+            "change_id": change_id,
+        }
+    return normalized
 
 
 def first_usage_of_each_day(timestamps: Any) -> list[int]:

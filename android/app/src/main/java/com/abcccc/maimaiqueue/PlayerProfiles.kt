@@ -357,7 +357,8 @@ internal fun shouldApplyCloudPlayerProfile(
     nicknameConflictsWithQueue: (nickname: String, profileId: String) -> Boolean
 ): Boolean {
     val localSameId = localProfiles.firstOrNull { it.id == cloudProfile.id }
-    if (localSameId != null && cloudProfile.revision <= localSameId.revision) {
+    if (cloudProfile == localSameId) return false
+    if (localSameId != null && cloudProfile.fieldClocks.isEmpty() && cloudProfile.revision <= localSameId.revision) {
         return cloudProfile.revision == localSameId.revision &&
             cloudProfile.publicPlayerId != null &&
             (

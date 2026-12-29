@@ -4547,7 +4547,7 @@ class QueueStatusApiTest(unittest.TestCase):
         stored = self.client.get("/api/queue-status").get_json()
 
         self.assertEqual(204, publish.status_code)
-        self.assertEqual(8, stored["schema_version"])
+        self.assertEqual(9, stored["schema_version"])
         self.assertEqual("2" * 32, stored["default_machine_group_id"])
         self.assertEqual(["一楼", "二楼"], [group["name"] for group in stored["machine_groups"]])
         self.assertEqual("2" * 32, stored["machines"]["J"]["group_id"])
@@ -7978,7 +7978,7 @@ class QueueStatusApiTest(unittest.TestCase):
         )
 
         self.assertEqual(204, published.status_code)
-        self.assertEqual(8, public_response.get_json()["schema_version"])
+        self.assertEqual(9, public_response.get_json()["schema_version"])
         public_registration = public_response.get_json()["machines"]["A"]["playing"][0]
         public_companion = public_response.get_json()["machines"]["A"]["playing"][1]
         self.assertEqual("12345678", public_registration["qq_number"])
@@ -18604,6 +18604,205 @@ class QueueStatusApiTest(unittest.TestCase):
             "created_at": 800_000,
             "updated_at": 950_000,
         }
+
+    @staticmethod
+    def field_clock(n, writer="tablet-a"):
+        return {"counter": n, "writer_id": writer, "change_id": str(UUID(int=n))}
+
+    def clock_snapshot(self, headers, revision, clocks, version=9, **changes):
+        snapshot = self.remote_ready_snapshot(revision=revision)
+        self.upgrade_snapshot_to_schema_v7(snapshot)
+        snapshot.update(schema_version=version, venue={"id": headers["X-Queue-Venue-ID"]})
+        profile = snapshot["private_player_profiles"][0]
+        profile.update(changes)
+        if clocks is not None:
+            profile["field_clocks"] = clocks
+        return snapshot
+
+    def two_clocked_venues(self):
+        self.make_two_venues()
+        self.register_second()
+        self.ta = {**self.headers, "X-Queue-Schema-Version": "9", "X-Queue-Venue-ID": self.first["id"]}
+        self.tb = {**self.second_headers, "X-Queue-Schema-Version": "9", "X-Queue-Venue-ID": self.second["id"]}
+        for headers in (self.ta, self.tb):
+            self.publish_additions(self.clock_snapshot(headers, 5, {}), headers)
+
+    def clocked_profile(self, headers):
+        response = self.client.get("/api/queue-terminal/profiles", headers=headers)
+        self.assertEqual(200, response.status_code, response.get_json())
+        return response.get_json()["profiles"][0]
+
+    def apply_offline_edits(self, reverse=False, concurrent=False):
+        self.two_clocked_venues()
+        uploads = [
+            (self.clock_snapshot(self.ta, 6, {"nickname": self.field_clock(4)},
+                                 nickname="甲改昵称", profile_revision=4), self.ta),
+            (self.clock_snapshot(self.tb, 6, {"default_preference": self.field_clock(4, "tablet-b")},
+                                 default_preference="SOLO", profile_revision=4), self.tb),
+        ]
+        if concurrent:
+            gate = Barrier(2)
+
+            def submit(pair):
+                snapshot, headers = pair
+                gate.wait()
+                return self.app.test_client().post("/api/queue-status", headers=headers, json=snapshot)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                for result in pool.map(submit, uploads):
+                    self.assertEqual(204, result.status_code, result.get_json())
+        else:
+            for snapshot, headers in (reversed(uploads) if reverse else uploads):
+                self.publish_additions(snapshot, headers)
+        merged = self.clocked_profile(self.ta)
+        self.assertEqual("甲改昵称", merged["nickname"])
+        self.assertEqual("SOLO", merged["default_preference"])
+        self.assertEqual("tablet-b", merged["field_clocks"]["default_preference"]["writer_id"])
+        for snapshot, headers in uploads:
+            self.publish_additions({**snapshot, "revision": 7}, headers)
+        retried = self.clocked_profile(self.tb)
+        for field in ("nickname", "default_preference", "profile_revision", "field_clocks", "usage_count"):
+            self.assertEqual(merged[field], retried[field], field)
+
+    def test_schema_nine_offline_edits(self):
+        self.apply_offline_edits()
+
+    def test_schema_nine_offline_edits_reverse(self):
+        self.apply_offline_edits(reverse=True)
+
+    def test_schema_nine_offline_edits_concurrent(self):
+        self.apply_offline_edits(concurrent=True)
+
+    def test_schema_nine_same_field_stale_and_legacy(self):
+        self.two_clocked_venues()
+        winner = self.field_clock(6, "tablet-z")
+        for i, (clock, name) in enumerate((
+            (self.field_clock(6), "第一版"), (winner, "最终值"),
+            (self.field_clock(6, "tablet-b"), "平局落败"), (self.field_clock(3), "旧值"),
+            (winner, "同操作重放"), (None, "没带时钟"),
+        ), start=6):
+            self.publish_additions(self.clock_snapshot(
+                self.ta, i, {"nickname": clock} if clock else {}, nickname=name, profile_revision=i,
+            ), self.ta)
+        old = {**self.tb, "X-Queue-Schema-Version": "8"}
+        self.publish_additions(self.clock_snapshot(old, 6, None, version=8, nickname="旧版覆盖",
+                                                   usage_count=11, profile_revision=90), old)
+        read = self.clocked_profile(self.tb)
+        self.assertEqual("最终值", read["nickname"])
+        self.assertEqual(winner, read["field_clocks"]["nickname"])
+        self.assertEqual(11, read["usage_count"])
+
+    def test_schema_nine_web_edits_and_terminal_permissions(self):
+        headers = {**self.schema_eight_terminal_headers(), "X-Queue-Schema-Version": "9"}
+        initial = {"nickname": self.field_clock(55)}
+        self.publish_additions(self.clock_snapshot(headers, 5, initial), headers)
+        token = self.client.post("/api/queue-terminal/player-bindings", json={"profile_id": self.profile_id},
+                                 headers=headers).get_json()["binding_token"]
+        bound = self.client.post(f"/api/player-account/bindings/{token}/complete",
+                                 json={"password": "first-password"}).get_json()["account"]["profile"]
+        self.publish_additions(self.clock_snapshot(
+            headers, 6, {"nickname": self.field_clock(99)}, nickname="越权",
+            web_profile_revision=bound["web_profile_revision"], profile_revision=12,
+        ), headers)
+        current = self.clocked_profile(headers)
+        self.assertEqual("公开昵称", current["nickname"])
+        self.assertEqual(initial["nickname"], current["field_clocks"]["nickname"])
+        patch = self.client.patch(
+            "/api/player-account/profile",
+            headers={"X-CSRF-Token": self.client.get_cookie("maimai_q_session_csrf").value},
+            json={"expected_profile_revision": current["profile_revision"], "nickname": "网页昵称",
+                  "terminal_editing_allowed": True},
+        )
+        self.assertEqual(200, patch.status_code, patch.get_json())
+        after = self.clocked_profile(headers)
+        self.assertGreater(after["field_clocks"]["nickname"]["counter"], 55)
+        self.publish_additions(self.clock_snapshot(
+            headers, 7, {**initial, "default_preference": self.field_clock(56)}, default_preference="SOLO",
+            profile_revision=4, web_profile_revision=bound["web_profile_revision"],
+        ), headers)
+        merged = self.clocked_profile(headers)
+        self.assertEqual("网页昵称", merged["nickname"])
+        self.assertEqual("SOLO", merged["default_preference"])
+        self.assertEqual(after["field_clocks"]["nickname"], merged["field_clocks"]["nickname"])
+
+    def test_schema_nine_upgrade_baseline_and_cleanup(self):
+        headers = self.schema_eight_terminal_headers()
+        self.publish_additions(self.clock_snapshot(headers, 5, None, version=8), headers)
+        self.assertEqual([], self.sql("SELECT * FROM player_profile_field_clock"))
+        v9 = {**headers, "X-Queue-Schema-Version": "9"}
+        migrated = self.clocked_profile(v9)
+        self.assertEqual("!baseline", migrated["field_clocks"]["nickname"]["writer_id"])
+        self.publish_additions(self.clock_snapshot(headers, 6, None, version=8,
+                                                   nickname="旧快照", profile_revision=40), headers)
+        self.assertEqual("公开昵称", self.clocked_profile(v9)["nickname"])
+        self.publish_additions(self.clock_snapshot(v9, 7, {"nickname": self.field_clock(2)},
+                                                   nickname="新昵称", profile_revision=4), v9)
+        self.assertEqual("新昵称", self.clocked_profile(v9)["nickname"])
+        self.sql("DELETE FROM player_profile WHERE profile_id=?", (self.profile_id,))
+        self.assertEqual([], self.sql("SELECT * FROM player_profile_field_clock"))
+
+    def test_schema_nine_field_clocks_are_stored_and_returned(self):
+        snapshot = self.remote_ready_snapshot()
+        self.upgrade_snapshot_to_schema_v7(snapshot)
+        snapshot["schema_version"] = 9
+        headers = {**self.schema_eight_terminal_headers(), "X-Queue-Schema-Version": "9"}
+        snapshot["venue"] = {"id": headers["X-Queue-Venue-ID"]}
+        snapshot["private_player_profiles"][0]["field_clocks"] = {
+            "nickname": {
+                "counter": 4,
+                "writer_id": "terminal-a",
+                "change_id": "00000000-0000-0000-0000-000000000444",
+            }
+        }
+        self.assertEqual(
+            204,
+            self.client.post("/api/queue-status", json=snapshot, headers=headers).status_code,
+        )
+        response = self.client.get("/api/queue-terminal/profiles", headers=headers)
+        self.assertEqual(200, response.status_code, response.get_json())
+        profile = response.get_json()["profiles"][0]
+        self.assertEqual(
+            {
+                "counter": 4,
+                "writer_id": "terminal-a",
+                "change_id": "00000000-0000-0000-0000-000000000444",
+            },
+            profile["field_clocks"]["nickname"],
+        )
+        stale = copy.deepcopy(snapshot)
+        stale["revision"] += 1
+        stale["private_player_profiles"][0]["profile_revision"] = 4
+        stale["private_player_profiles"][0]["field_clocks"]["nickname"] = {
+            "counter": 3,
+            "writer_id": "terminal-z",
+            "change_id": "00000000-0000-0000-0000-000000000333",
+        }
+        self.assertEqual(
+            204,
+            self.client.post("/api/queue-status", json=stale, headers=headers).status_code,
+        )
+        repeated = self.client.get("/api/queue-terminal/profiles", headers=headers).get_json()
+        self.assertEqual(
+            4,
+            repeated["profiles"][0]["field_clocks"]["nickname"]["counter"],
+        )
+
+    def test_schema_nine_rejects_unknown_field_clock(self):
+        snapshot = self.remote_ready_snapshot()
+        self.upgrade_snapshot_to_schema_v7(snapshot)
+        snapshot["schema_version"] = 9
+        headers = {**self.schema_eight_terminal_headers(), "X-Queue-Schema-Version": "9"}
+        snapshot["venue"] = {"id": headers["X-Queue-Venue-ID"]}
+        snapshot["private_player_profiles"][0]["field_clocks"] = {
+            "unknown": {
+                "counter": 1,
+                "writer_id": "terminal-a",
+                "change_id": "00000000-0000-0000-0000-000000000444",
+            }
+        }
+        response = self.client.post("/api/queue-status", json=snapshot, headers=headers)
+        self.assertEqual(400, response.status_code)
+        self.assertIn("field_clocks", response.get_json()["error"])
 
 
     # ---- 管理端新增 (docs/plans/management-additions-api-2026-12.md) ----------------------------

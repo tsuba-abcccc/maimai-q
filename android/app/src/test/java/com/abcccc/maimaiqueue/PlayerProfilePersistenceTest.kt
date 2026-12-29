@@ -283,6 +283,37 @@ class PlayerProfilePersistenceTest {
         assertEquals(restored.profiles, repository.replacedProfiles)
     }
 
+    @Test
+    fun refreshBeforeUploadRetainsAnIndependentLocalClockAndUsage() = runBlocking {
+        val repository = FakePlayerProfileRepository()
+        val coordinator = PlayerProfilePersistenceCoordinator(repository)
+        val nickname = PlayerProfileFieldClock(5L, "tablet-a", "changed")
+        val preference = PlayerProfileFieldClock(5L, "tablet-b", "changed")
+        val local = profile("same").copy(
+            nickname = "甲店改名", fieldClocks = mapOf("nickname" to nickname), usageCount = 7, revision = 4
+        )
+        val remote = profile("same").copy(
+            defaultPreference = ProfilePlayPreference.OPEN_TO_JOIN, usageCount = 3, revision = 4,
+            fieldClocks = mapOf("default_preference" to preference)
+        )
+        val result = coordinator.reconcileCloudProfiles(
+            cloudProfiles = listOf(remote),
+            profileAliases = emptyMap(),
+            currentProfiles = { listOf(local) },
+            nicknameConflictsWithQueue = { _, _, _ -> false }
+        ) as CloudPlayerProfilePersistenceResult.Success
+        val merged = result.profiles.single()
+        assertEquals("甲店改名", merged.nickname)
+        assertEquals(remote.defaultPreference, merged.defaultPreference)
+        assertEquals(7, merged.usageCount)
+        assertEquals(local.fieldClocks + remote.fieldClocks, merged.fieldClocks)
+        assertEquals(merged, repository.replacedProfiles?.single())
+        assertEquals(merged, reconcileClockedProfile(merged, remote))
+        assertEquals(merged, reconcileClockedProfile(merged, remote.copy(revision = 3)))
+        val locked = remote.copy(webAccountBound = true, terminalEditingAllowed = false)
+        assertEquals(locked.nickname, reconcileClockedProfile(local, locked).nickname)
+    }
+
     private fun profile(id: String) = PlayerProfile(
         id = id,
         nickname = "玩家$id",

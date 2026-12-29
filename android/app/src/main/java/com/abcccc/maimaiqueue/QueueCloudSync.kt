@@ -584,6 +584,31 @@ internal class QueueSchemaNegotiator(
     }
 
     private var negotiationKey: String? = null
+    private var targetVenue: String? = null
+
+    @Synchronized
+    private fun probe(configuration: QueueConnectionConfiguration, venueId: String?, rejected: Int?): Int {
+        if (targetVenue != venueId) {
+            targetVenue = venueId
+            negotiationKey = null
+        }
+        val current = versionFor(configuration, !venueId.isNullOrBlank())
+        // A simultaneous upload and command poll can both reject v9. Do not skip v8.
+        if (rejected != null && rejected == current) downgrade(configuration, !venueId.isNullOrBlank())
+        return negotiatedVersion
+    }
+
+    fun <T> request(configuration: QueueConnectionConfiguration, venueId: String?, send: (Int) -> T): T {
+        var version = probe(configuration, venueId, null)
+        while (true) {
+            try {
+                return send(version)
+            } catch (error: QueueEndpointException) {
+                if (version <= LEGACY_SCHEMA_VERSION || !isUnsupportedQueueSchemaVersion(error)) throw error
+                version = minOf(version - 1, probe(configuration, venueId, version))
+            }
+        }
+    }
     private var negotiatedVersion = initialVersion
 
     @Synchronized
@@ -602,7 +627,7 @@ internal class QueueSchemaNegotiator(
     ): Boolean {
         resetIfNegotiationBoundaryChanged(configuration, currentSchemaAllowed)
         if (negotiatedVersion <= LEGACY_SCHEMA_VERSION) return false
-        negotiatedVersion = LEGACY_SCHEMA_VERSION
+        negotiatedVersion -= 1
         return true
     }
 
@@ -731,34 +756,12 @@ internal class HttpQueueStatePublisher(
         // only against the former endpoint and can never carry an old venue
         // identity to the newly configured server.
         val requestConfiguration = configuration
-        val currentSchemaAllowed = !installationIdentity?.venueId.isNullOrBlank()
         return withContext(Dispatchers.IO) {
             runCatching { QueueUploads.track {
-                try {
+                schemaNegotiator.request(requestConfiguration, installationIdentity?.venueId) { version ->
                     publishOnce(
                         configuration = requestConfiguration,
-                        schemaVersion = schemaNegotiator.versionFor(
-                            requestConfiguration,
-                            currentSchemaAllowed
-                        ),
-                        state = state,
-                        auditLogs = auditLogs,
-                        displaySettings = displaySettings,
-                        playerProfiles = playerProfiles,
-                        installationIdentity = installationIdentity
-                    )
-                } catch (error: QueueEndpointException) {
-                    if (!isUnsupportedQueueSchemaVersion(error) ||
-                        !schemaNegotiator.downgrade(
-                            requestConfiguration,
-                            currentSchemaAllowed
-                        )
-                    ) {
-                        throw error
-                    }
-                    publishOnce(
-                        configuration = requestConfiguration,
-                        schemaVersion = LEGACY_SCHEMA_VERSION,
+                        schemaVersion = version,
                         state = state,
                         auditLogs = auditLogs,
                         displaySettings = displaySettings,
@@ -1266,22 +1269,7 @@ internal class HttpQueueCommandClient(
         expectedVenueId: String?,
         request: (schemaVersion: Int) -> T
     ): T {
-        val currentSchemaAllowed = !expectedVenueId.isNullOrBlank()
-        val schemaVersion = schemaNegotiator.versionFor(
-            requestConfiguration,
-            currentSchemaAllowed
-        )
-        return try {
-            request(schemaVersion)
-        } catch (error: QueueEndpointException) {
-            if (!isUnsupportedQueueSchemaVersion(error) ||
-                !schemaNegotiator.downgrade(
-                    requestConfiguration,
-                    currentSchemaAllowed
-                )
-            ) throw error
-            request(LEGACY_SCHEMA_VERSION)
-        }
+        return schemaNegotiator.request(requestConfiguration, expectedVenueId, request)
     }
 
     override suspend fun createOperationConfirmation(
@@ -1598,6 +1586,20 @@ private fun parseSyncedPlayerProfile(source: JSONObject?): PlayerProfile? {
             terminalEditingAllowed = source.optBoolean("terminal_editing_allowed", true),
             terminalOperationAllowed = source.optBoolean("terminal_operation_allowed", true),
             visitedVenuesPublic = source.optBoolean("visited_venues_public", true),
+            fieldClocks = source.optJSONObject("field_clocks")?.let { clocks ->
+                buildMap {
+                    clocks.keys().forEach { field ->
+                        val value = clocks.optJSONObject(field) ?: return@forEach
+                        runCatching {
+                            PlayerProfileFieldClock(
+                                counter = value.getLong("counter"),
+                                writerId = value.getString("writer_id"),
+                                changeId = value.getString("change_id")
+                            )
+                        }.getOrNull()?.let { put(field, it) }
+                    }
+                }
+            }.orEmpty(),
             webProfileRevision = source.optLong("web_profile_revision", 0L)
                 .coerceAtLeast(0L),
             setupVersion = source.optInt("setup_version", 0).coerceAtLeast(0),
@@ -2936,6 +2938,22 @@ internal fun buildQueueSyncSnapshot(
                             put("visited_venues_public", profile.visitedVenuesPublic)
                             put("web_profile_revision", profile.webProfileRevision)
                         }
+                        if (schemaVersion >= 9 && profile.fieldClocks.isNotEmpty()) {
+                            put(
+                                "field_clocks",
+                                JSONObject().apply {
+                                    profile.fieldClocks.forEach { (field, clock) ->
+                                        put(
+                                            field,
+                                            JSONObject()
+                                                .put("counter", clock.counter)
+                                                .put("writer_id", clock.writerId)
+                                                .put("change_id", clock.changeId)
+                                        )
+                                    }
+                                }
+                            )
+                        }
                         put("setup_version", profile.setupVersion)
                         put("profile_revision", profile.revision)
                         put("created_at", profile.createdAtMillis)
@@ -4027,7 +4045,7 @@ internal fun HttpURLConnection.setTerminalIdentityHeaders(identity: TerminalRunt
 }
 
 /**
- * Keep the protocol boundary in one place.  Venue identity is a schema-8
+ * Keep the protocol boundary in one place.  Venue identity is a schema-8-and-later
  * field; legacy requests must not send it, because old servers may reject
  * unknown headers and must continue to receive the schema-7 shape.
  */
@@ -4043,7 +4061,7 @@ internal fun HttpURLConnection.setQueueSchemaHeaders(
 
 internal fun queueVenueHeaderValue(schemaVersion: Int, venueId: String?): String? =
     venueId?.trim()?.takeIf {
-        schemaVersion >= CURRENT_SCHEMA_VERSION && it.isNotEmpty()
+        schemaVersion >= 8 && it.isNotEmpty()
     }
 
 internal class LocalTerminalIdentity(context: Context) {
@@ -4089,7 +4107,7 @@ internal class LocalTerminalIdentity(context: Context) {
     }
 }
 
-internal const val CURRENT_SCHEMA_VERSION = 8
+internal const val CURRENT_SCHEMA_VERSION = 9
 internal const val LEGACY_SCHEMA_VERSION = 7
 private val UNSUPPORTED_SCHEMA_MESSAGES = setOf(
     "不支持的队列数据版本",

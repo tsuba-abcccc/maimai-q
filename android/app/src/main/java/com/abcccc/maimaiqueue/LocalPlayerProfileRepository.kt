@@ -45,10 +45,17 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
             )
             val existingIndex = profiles.indexOfFirst { it.id == canonicalProfile.id }
             val previousProfile = profiles.getOrNull(existingIndex)
+            var observed = maxOf(
+                preferences.getLong(KEY_FIELD_CLOCK_COUNTER, 0L),
+                previousProfile?.fieldClocks?.values?.maxOfOrNull { it.counter } ?: 0L,
+                canonicalProfile.fieldClocks.values.maxOfOrNull { it.counter } ?: 0L
+            )
             val stampedProfile = stampChangedPlayerProfileFields(
                 previous = previousProfile,
                 updated = canonicalProfile,
-                nextClock = ::nextFieldClock
+                nextClock = {
+                    PlayerProfileFieldClock(++observed, fieldClockWriterId, UUID.randomUUID().toString())
+                }
             )
             if (existingIndex >= 0) {
                 profiles[existingIndex] = stampedProfile
@@ -108,18 +115,6 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
             if (candidate !in occupied) return profile.copy(publicPlayerId = candidate)
         }
         return profile.copy(publicPlayerId = null)
-    }
-
-    private fun nextFieldClock(): PlayerProfileFieldClock {
-        val nextCounter = preferences.getLong(KEY_FIELD_CLOCK_COUNTER, 0L)
-            .coerceAtLeast(0L) + 1L
-        check(nextCounter > 0L) { "field clock counter overflow" }
-        preferences.edit().putLong(KEY_FIELD_CLOCK_COUNTER, nextCounter).commit()
-        return PlayerProfileFieldClock(
-            counter = nextCounter,
-            writerId = fieldClockWriterId,
-            changeId = UUID.randomUUID().toString()
-        )
     }
 
     private fun stablePublicPlayerIdStart(profileId: String): Int {
@@ -334,7 +329,10 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
             ?.takeIf { decodeProfiles(it) != null }
         val currentBackup = preferences.getString(KEY_BACKUP_PROFILES, null)
             ?.takeIf { decodeProfiles(it) != null }
+        // Observe remote clocks too. Persist the counter with the profiles in one commit.
+        val observed = profiles.maxOfOrNull { p -> p.fieldClocks.values.maxOfOrNull { it.counter } ?: 0L } ?: 0L
         return preferences.edit()
+            .putLong(KEY_FIELD_CLOCK_COUNTER, maxOf(preferences.getLong(KEY_FIELD_CLOCK_COUNTER, 0L), observed))
             .putString(KEY_BACKUP_PROFILES, currentPrimary ?: currentBackup ?: serialized)
             .putString(KEY_PROFILES, serialized)
             .commit()

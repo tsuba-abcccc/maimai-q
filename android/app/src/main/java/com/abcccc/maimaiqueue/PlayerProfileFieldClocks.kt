@@ -51,11 +51,7 @@ internal fun playerProfileFieldValues(profile: PlayerProfile): Map<String, Any?>
     PlayerProfileSyncField.DEFAULT_PREFERENCE to profile.defaultPreference,
     PlayerProfileSyncField.QQ_NUMBER to profile.normalizedQqNumber(),
     PlayerProfileSyncField.QQ_VISIBILITY to profile.qqVisibility,
-    PlayerProfileSyncField.NOTIFICATION_PREFERENCES to profile.notificationPreferences,
-    PlayerProfileSyncField.TERMINAL_EDITING_ALLOWED to profile.terminalEditingAllowed,
-    PlayerProfileSyncField.TERMINAL_OPERATION_ALLOWED to profile.terminalOperationAllowed,
-    PlayerProfileSyncField.VISITED_VENUES_PUBLIC to profile.visitedVenuesPublic,
-    PlayerProfileSyncField.LAST_JOINED_MACHINE to profile.lastJoinedMachineStableId
+    PlayerProfileSyncField.NOTIFICATION_PREFERENCES to profile.notificationPreferences
 )
 
 /**
@@ -70,17 +66,57 @@ internal fun stampChangedPlayerProfileFields(
 ): PlayerProfile {
     val before = previous?.let(::playerProfileFieldValues).orEmpty()
     val after = playerProfileFieldValues(updated)
-    val clocks = updated.fieldClocks.toMutableMap()
+    val clocks = mergePlayerProfileFieldClocks(previous?.fieldClocks.orEmpty(), updated.fieldClocks).toMutableMap()
     after.forEach { (field, value) ->
         if (previous == null || before[field] != value) {
             val incomingClock = updated.fieldClocks[field]
             val previousClock = previous?.fieldClocks?.get(field)
-            if (incomingClock == null || incomingClock == previousClock) {
+            if (incomingClock == null || !shouldApplyPlayerProfileFieldClock(incomingClock, previousClock)) {
                 clocks[field] = nextClock()
             }
         }
     }
     return updated.copy(fieldClocks = clocks)
+}
+
+/** A terminal can fetch another venue's changes before uploading its own.
+ * The aggregate revision does not establish an order between independent edits.
+ * Account permissions and identities come from the server, even at equal revision.
+ */
+internal fun reconcileClockedProfile(local: PlayerProfile, cloud: PlayerProfile): PlayerProfile {
+    if (cloud.fieldClocks.isEmpty()) return cloud
+    val clocks = cloud.fieldClocks.toMutableMap()
+    fun localWins(field: String): Boolean {
+        val clock = local.fieldClocks[field] ?: return false
+        if (!cloud.canEditOnTerminal ||
+            (field == PlayerProfileSyncField.QQ_NUMBER && cloud.webAccountBound) ||
+            !shouldApplyPlayerProfileFieldClock(clock, cloud.fieldClocks[field])
+        ) return false
+        clocks[field] = clock
+        return true
+    }
+    val lastUsed = listOfNotNull(local.lastUsedAtMillis, cloud.lastUsedAtMillis).maxOrNull()
+    val newerJoin = (local.lastJoinedAtMillis ?: 0L) > (cloud.lastJoinedAtMillis ?: 0L)
+    return cloud.copy(
+        nickname = if (localWins(PlayerProfileSyncField.NICKNAME)) local.nickname else cloud.nickname,
+        gender = if (localWins(PlayerProfileSyncField.GENDER)) local.gender else cloud.gender,
+        defaultPreference = if (localWins(PlayerProfileSyncField.DEFAULT_PREFERENCE)) local.defaultPreference else cloud.defaultPreference,
+        qqNumber = if (localWins(PlayerProfileSyncField.QQ_NUMBER)) local.qqNumber else cloud.qqNumber,
+        qqVisibility = if (localWins(PlayerProfileSyncField.QQ_VISIBILITY)) local.qqVisibility else cloud.qqVisibility,
+        notificationPreferences = if (localWins(PlayerProfileSyncField.NOTIFICATION_PREFERENCES)) {
+            local.notificationPreferences
+        } else cloud.notificationPreferences,
+        fieldClocks = clocks.toMap(),
+        setupVersion = maxOf(local.setupVersion, cloud.setupVersion),
+        usageCount = maxOf(local.usageCount, cloud.usageCount),
+        lastUsedAtMillis = lastUsed,
+        recentUsageAtMillis = normalizeRecentUsageTimestamps(local.recentUsageAtMillis + cloud.recentUsageAtMillis, lastUsed),
+        lastJoinedAtMillis = if (newerJoin) local.lastJoinedAtMillis else cloud.lastJoinedAtMillis,
+        lastJoinedMachineStableId = if (newerJoin) local.lastJoinedMachineStableId else cloud.lastJoinedMachineStableId,
+        lastAllowsPassing = if (local.revision > cloud.revision) local.lastAllowsPassing else cloud.lastAllowsPassing,
+        revision = maxOf(local.revision, cloud.revision),
+        updatedAtMillis = maxOf(local.updatedAtMillis, cloud.updatedAtMillis)
+    )
 }
 
 internal object PlayerProfileSyncField {

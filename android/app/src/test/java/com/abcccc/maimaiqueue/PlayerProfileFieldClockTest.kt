@@ -74,6 +74,20 @@ class PlayerProfileFieldClockTest {
         )
     }
 
+    @Test
+    fun aStaleDraftDoesNotDropUneditedClocksOrStampServerPermissions() {
+        val clock = PlayerProfileFieldClock(300, "tablet-b", "previous")
+        val original = sampleProfile().withFieldClock("nickname", clock)
+        var observed = clock.counter
+        val updated = stampChangedPlayerProfileFields(
+            original, sampleProfile().copy(defaultPreference = ProfilePlayPreference.ASK_EVERY_TIME,
+                terminalEditingAllowed = false)
+        ) { PlayerProfileFieldClock(++observed, "tablet-a", "changed") }
+        assertEquals(clock, updated.fieldClocks["nickname"])
+        assertEquals(301L, updated.fieldClocks["default_preference"]?.counter)
+        assertFalse("terminal_editing_allowed" in updated.fieldClocks)
+    }
+
     private fun sampleProfile() = PlayerProfile(
         id = "profile-1",
         nickname = "旧昵称",

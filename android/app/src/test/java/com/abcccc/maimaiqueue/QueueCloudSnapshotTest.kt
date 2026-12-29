@@ -77,6 +77,39 @@ class QueueCloudSnapshotTest {
     }
 
     @Test
+    fun schemaNineSnapshotCarriesPlayerProfileFieldClocks() {
+        val profile = PlayerProfile(
+            id = "00000000-0000-0000-0000-000000000111",
+            nickname = "测试玩家",
+            gender = PlayerGender.UNDISCLOSED,
+            defaultPreference = ProfilePlayPreference.SOLO,
+            fieldClocks = mapOf(
+                PlayerProfileSyncField.NICKNAME to PlayerProfileFieldClock(
+                    counter = 4L,
+                    writerId = "terminal-a",
+                    changeId = "00000000-0000-0000-0000-000000000444"
+                )
+            ),
+            createdAtMillis = 50L,
+            updatedAtMillis = 100L
+        )
+        val serialized = buildQueueSyncSnapshot(
+            state = state(),
+            terminalId = "terminal-1",
+            capturedAtMillis = 1_000L,
+            playerProfiles = listOf(profile),
+            schemaVersion = 9,
+            venueId = "00000000-0000-0000-0000-000000000222"
+        ).getJSONArray("private_player_profiles").getJSONObject(0)
+
+        val clock = serialized.getJSONObject("field_clocks")
+            .getJSONObject(PlayerProfileSyncField.NICKNAME)
+        assertEquals(4L, clock.getLong("counter"))
+        assertEquals("terminal-a", clock.getString("writer_id"))
+        assertEquals("00000000-0000-0000-0000-000000000444", clock.getString("change_id"))
+    }
+
+    @Test
     fun publicSnapshotContainsQueueLayoutAndWaitEstimate() {
         val nowMillis = 1_000_000L
         val playing = Registration(
@@ -183,7 +216,7 @@ class QueueCloudSnapshotTest {
         val machine = snapshot.getJSONObject("machines").getJSONObject("A")
         val configuration = machine.getJSONObject("configuration")
 
-        assertEquals(8, snapshot.getInt("schema_version"))
+        assertEquals(9, snapshot.getInt("schema_version"))
         assertEquals(7L, snapshot.getLong("machine_configuration_revision"))
         assertEquals("入口侧", machine.getString("remark"))
         assertEquals("OTHER", configuration.getString("game_type"))
@@ -222,7 +255,7 @@ class QueueCloudSnapshotTest {
         val published = snapshot.getJSONObject("machines").getJSONObject("A")
             .getJSONObject("configuration")
 
-        assertEquals(8, snapshot.getInt("schema_version"))
+        assertEquals(9, snapshot.getInt("schema_version"))
         assertEquals(9L, snapshot.getLong("machine_configuration_revision"))
         assertEquals(1, published.getInt("capacity"))
         assertEquals(18, published.getInt("solo_round_minutes"))
@@ -884,7 +917,7 @@ class QueueCloudSnapshotTest {
         )
         val events = snapshot.getJSONArray("recent_events")
 
-        assertEquals(8, snapshot.getInt("schema_version"))
+        assertEquals(9, snapshot.getInt("schema_version"))
         assertEquals(1, events.length())
         assertEquals("NO_SHOW_MOVED_TO_TAIL", events.getJSONObject(0).getString("type"))
         assertEquals(
@@ -1017,7 +1050,7 @@ class QueueCloudSnapshotTest {
         val profiles = snapshot.getJSONArray("private_player_profiles")
         val contact = contacts.getJSONObject(0)
 
-        assertEquals(8, snapshot.getInt("schema_version"))
+        assertEquals(9, snapshot.getInt("schema_version"))
         assertEquals(1, contacts.length())
         assertEquals(3, profiles.length())
         assertTrue(profiles.getJSONObject(0).has("public_player_id"))

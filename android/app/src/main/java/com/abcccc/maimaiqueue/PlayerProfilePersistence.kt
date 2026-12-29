@@ -153,7 +153,11 @@ internal class PlayerProfilePersistenceCoordinator(
             .toMutableList()
         val appliedProfiles = mutableListOf<PlayerProfile>()
 
-        cloudProfiles.sortedWith(cloudProfileRestoreOrder).forEach { cloudProfile ->
+        cloudProfiles.sortedWith(cloudProfileRestoreOrder).forEach { received ->
+            val existingIndex = workingProfiles.indexOfFirst { it.id == received.id }
+            val cloudProfile = workingProfiles.getOrNull(existingIndex)?.let {
+                reconcileClockedProfile(it, received)
+            } ?: received
             val equivalentIds = validAliases
                 .filterValues { it == cloudProfile.id }
                 .keys
@@ -165,7 +169,6 @@ internal class PlayerProfilePersistenceCoordinator(
                     }
                 )
             ) {
-                val existingIndex = workingProfiles.indexOfFirst { it.id == cloudProfile.id }
                 if (existingIndex >= 0) {
                     workingProfiles[existingIndex] = cloudProfile
                 } else {

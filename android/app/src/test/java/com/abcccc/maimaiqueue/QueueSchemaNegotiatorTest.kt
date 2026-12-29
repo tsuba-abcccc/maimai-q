@@ -13,9 +13,28 @@ class QueueSchemaNegotiatorTest {
     )
 
     @Test
-    fun explicitVersionFailureDowngradesOnlyOnce() {
+    fun retriesUseTheNegotiatedVersionAndSwitchingVenueResetsTheProbe() {
+        val negotiator = QueueSchemaNegotiator()
+        val sent = mutableListOf<Int>()
+        fun request(venue: String?, supported: Int): Int = negotiator.request(firstConfiguration, venue) { version ->
+            sent += version
+            if (version > supported) throw QueueEndpointException(400, "不支持的队列协议版本")
+            version
+        }
+        assertEquals(8, request("a", 8))
+        assertEquals(8, request("a", 9))
+        assertEquals(9, request("b", 9))
+        assertEquals(7, request("c", 7))
+        assertEquals(7, request(null, 9))
+        assertEquals(listOf(9, 8, 8, 9, 9, 8, 7, 7), sent)
+    }
+
+    @Test
+    fun explicitVersionFailureDowngradesOneVersionAtATime() {
         val negotiator = QueueSchemaNegotiator()
 
+        assertEquals(9, negotiator.versionFor(firstConfiguration, currentSchemaAllowed = true))
+        assertTrue(negotiator.downgrade(firstConfiguration, currentSchemaAllowed = true))
         assertEquals(8, negotiator.versionFor(firstConfiguration, currentSchemaAllowed = true))
         assertTrue(negotiator.downgrade(firstConfiguration, currentSchemaAllowed = true))
         assertEquals(7, negotiator.versionFor(firstConfiguration, currentSchemaAllowed = true))
@@ -28,7 +47,7 @@ class QueueSchemaNegotiatorTest {
         negotiator.downgrade(firstConfiguration, currentSchemaAllowed = true)
         val changed = firstConfiguration.copy(token = "b".repeat(32))
 
-        assertEquals(8, negotiator.versionFor(changed, currentSchemaAllowed = true))
+        assertEquals(9, negotiator.versionFor(changed, currentSchemaAllowed = true))
     }
 
     @Test
@@ -68,7 +87,7 @@ class QueueSchemaNegotiatorTest {
             negotiator.versionFor(firstConfiguration, currentSchemaAllowed = false)
         )
         assertEquals(
-            8,
+            9,
             negotiator.versionFor(firstConfiguration, currentSchemaAllowed = true)
         )
     }
@@ -78,7 +97,7 @@ class QueueSchemaNegotiatorTest {
         val negotiator = QueueSchemaNegotiator()
 
         assertEquals(
-            8,
+            9,
             negotiator.versionFor(firstConfiguration, currentSchemaAllowed = true)
         )
         assertEquals(
@@ -112,10 +131,11 @@ class QueueSchemaNegotiatorTest {
     }
 
     @Test
-    fun venueHeaderIsOnlyGeneratedForSchemaEight() {
+    fun venueHeaderIsGeneratedForSchemaEightAndNine() {
         val venueId = "00000000-0000-0000-0000-000000000222"
 
         assertEquals(venueId, queueVenueHeaderValue(8, venueId))
+        assertEquals(venueId, queueVenueHeaderValue(9, venueId))
         assertNull(queueVenueHeaderValue(7, venueId))
         assertNull(queueVenueHeaderValue(8, null))
         assertNull(queueVenueHeaderValue(8, "  "))
@@ -132,6 +152,6 @@ class QueueSchemaNegotiatorTest {
     fun delayedCloseUsesLegacySchemaOnlyWithoutATrustedVenue() {
         assertEquals(7, pendingSyncDisableSchemaVersion(null))
         assertEquals(7, pendingSyncDisableSchemaVersion("  "))
-        assertEquals(8, pendingSyncDisableSchemaVersion("venue-id"))
+        assertEquals(9, pendingSyncDisableSchemaVersion("venue-id"))
     }
 }

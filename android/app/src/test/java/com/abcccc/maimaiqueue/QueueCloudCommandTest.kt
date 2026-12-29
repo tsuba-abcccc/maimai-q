@@ -82,6 +82,38 @@ class QueueCloudCommandTest {
     }
 
     @Test
+    fun playerProfileSyncParsesSchemaNineFieldClocks() {
+        val parsed = parsePlayerProfileSyncPayload(
+            """
+            {"profiles": [{
+              "profile_id": "00000000-0000-0000-0000-000000000902",
+              "nickname": "当前资料", "gender": "UNDISCLOSED",
+              "default_preference": "OPEN_TO_JOIN", "qq_number": null,
+              "usage_count": 0, "last_used_at": null,
+              "qq_visibility": "TERMINAL_ONLY", "notification_enabled": true,
+              "notify_queue_changes": true, "notify_playing_position": false,
+              "notify_online_check_in": true, "notify_absence": true,
+              "notify_machine_status": false, "setup_version": 0,
+              "profile_revision": 1, "created_at": 100, "updated_at": 100,
+              "field_clocks": {"nickname": {
+                "counter": 7, "writer_id": "terminal-a",
+                "change_id": "00000000-0000-0000-0000-000000000777"
+              }}
+            }], "profile_aliases": {}, "bot_qq": null}
+            """.trimIndent()
+        )
+
+        assertEquals(
+            PlayerProfileFieldClock(
+                counter = 7L,
+                writerId = "terminal-a",
+                changeId = "00000000-0000-0000-0000-000000000777"
+            ),
+            parsed.profiles.single().fieldClocks[PlayerProfileSyncField.NICKNAME]
+        )
+    }
+
+    @Test
     fun theFourKindsOfNotificationComeFromTheServerOrOutOfTheOlderSwitches() {
         fun preferences(fields: String) = parsePlayerProfileSyncPayload(
             """

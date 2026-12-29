@@ -4,6 +4,15 @@
 
 阶段 3 已在本地接入安卓管理端与网页管理端。尚未发布、部署或启用线上第二家机厅。页面流程见[管理端方案](../plans/multi-venue-management-2026-12.md)，原有接口和数据库迁移方式见[阶段 2 交接](2026-12-29-multi-venue-stage3.md)。
 
+## 最新核对与阶段 4C-4
+
+阶段 4A、4B 已落地。`QueueTerminalUi.kt` 已接入多厅首次选择和解绑后凭证注册（`4d67627`、`bb1a456`）。下文各小阶段保留当时的调研与验证结果，关于终端尚未接入及协议 9 只传时钟的结论已过期。
+
+- 4C-3 负责协议 9 传输。4C-4 在服务端按字段比较、成对保存值与时钟，安卓回流也逐字段保留尚未上传的编辑。普通字段、账户权限与运行数据的边界见[同步协议](../cloud-queue-sync.md)。
+- 网页 PATCH 只标记真实修改。首次版本 9 同步为既有资料补基线。旧协议不能覆盖已有时钟的字段，纯旧版实例仍可编辑。删除资料一并清除时钟。
+- 修正旧服务端协商跳过版本 8 的问题。明确拒绝版本 9 后先尝试保留机厅头的版本 8。切换机厅后重新协商。
+- 服务端覆盖双厅正序、逆序、并发、同字段决胜、重复、旧协议、网页修改、权限和升级。安卓覆盖协商、回流合并、序列化与持久化。仍待真实双终端验收，未部署。
+
 ## 阶段 3 的变化
 
 - 安卓主要入口在 `ManagementShell.kt`、`ManagementVenues.kt`、`ManagementState.kt` 和 `ManagementApi.kt`。网页对应 `public-site/src/manage/App.vue`、`VenuePage.vue`、`store.js` 和 `api.js`。机厅切换与管理详情分开。只启用一家仍传机厅 UUID，测试视图保留测试会话头。
@@ -166,7 +175,27 @@
 - 资料偏好中的计数器跨进程重启保留。`replaceProfiles` 仍直接保存同步合并结果，不为旧协议返回的资料凭空生成本地胜者，避免把服务端旧快照误当成本地编辑。
 - 使用计数、最近使用时间、账户权限、删除墓碑和机厅访问记录没有套入普通字段时钟，继续使用各自的单调、权限和机厅规则。
 
-管理端与现场终端变体各 893 项 JVM 测试均通过，管理端 Debug 包也构建成功。当前 `CURRENT_SCHEMA_VERSION` 仍为 8，字段时钟尚未上传，服务端仍按整份资料修订号处理。下一小阶段要实现 schema 9 的请求字段、服务端字段胜者存储和旧协议保守兼容测试。
+管理端与现场终端变体各 893 项 JVM 测试均通过，管理端 Debug 包也构建成功。4C-2 收尾时 `CURRENT_SCHEMA_VERSION` 仍为 8，字段时钟尚未上传，服务端仍按整份资料修订号处理。后续 4C-3 已完成 schema 9 的请求字段和服务端时钟元数据存储，但字段值仍按整份资料规则处理。
+
+## 阶段 4C-3 小阶段收尾
+
+本小阶段把字段时钟接入 schema 9 的终端快照和服务端资料回流接口，保留整份资料合并作为当前值的决定规则。
+
+- 安卓 `CURRENT_SCHEMA_VERSION` 和服务端 `PUBLIC_SCHEMA_VERSION` 已提升到 `9`，服务端继续接受 schema `1` 至 `9`。schema 8 仍保留机厅身份头和旧资料字段，schema 7 及更早版本继续走旧兼容路径。
+- schema 9 的 `private_player_profiles` 可以带 `field_clocks`。每个普通字段的时钟包含 `counter`、`writer_id` 和 `change_id`。服务端校验字段名、计数范围、文本内容和 UUID 格式，未知字段或无效时钟会拒绝整份快照。
+- 服务端新增 `player_profile_field_clock` 表，按实例、资料和字段保存时钟。新时钟按 `counter`、`writer_id`、`change_id` 的确定顺序只保留较新的元数据，重复上传和乱序重试不会让已保存的时钟回退。
+- `GET /api/queue-terminal/profiles` 回传保存的 `field_clocks`，安卓终端解析后继续写回本地资料。当前阶段没有让字段时钟决定昵称、偏好或通知开关的字段胜者，`profile_revision` 的整份资料规则仍然生效。
+- 同步请求头的机厅边界修正为 schema 8 和 schema 9 都发送 `X-Queue-Venue-ID`。此前用当前版本号判断会在升到 schema 9 后错误地让 schema 8 兼容请求丢失机厅头，已补回归测试。
+
+本小阶段验证结果如下。
+
+| 检查 | 结果 |
+| --- | --- |
+| 服务端 `.venv/bin/python -m unittest test_app` | 530 项通过，包含 schema 9 时钟校验、保存、回流和旧协议回归 |
+| 安卓现场终端 `bash gradlew --offline --rerun-tasks -PENABLE_TERMINAL_BUILD=true :app:testTerminalDebugUnitTest` | 893 项通过 |
+| 安卓管理端 `bash gradlew --offline --rerun-tasks :app:testManagementDebugUnitTest :app:assembleManagementDebug` | 893 项通过，管理端 Debug 包构建成功 |
+
+没有部署服务端或安卓包，也没有启用线上第二家机厅。字段时钟现在只是传输和持久化基础，尚未完成字段级合并、旧 schema 快照保护、网页账户 PATCH 盖章和现有资料的迁移基线。下一小阶段应先实现服务端逐字段胜者选择，并覆盖双终端离线修改不同字段、同字段冲突、旧协议混用、网页修改与旧终端回写、并发事务和重复重试。
 
 ## 外部模型核对
 
