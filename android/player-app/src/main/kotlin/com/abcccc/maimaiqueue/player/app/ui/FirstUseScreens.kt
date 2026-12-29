@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import top.yukonga.miuix.kmp.basic.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,14 +81,16 @@ fun WelcomeScreen(onScan: () -> Unit, onEnterAddress: () -> Unit) {
 /** S2 输入机厅地址, and 添加机厅 from 当前机厅. */
 @Composable
 fun VenueAddressScreen(state: AppState, onBack: () -> Unit, title: String = "输入机厅地址") {
+    val choices = state.addressChoices
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(choices) {
+        if (choices.isNotEmpty()) keyboard?.hide()
+    }
     FullPage(title = title, subtitle = "填写机厅排队网页端的地址。", onBack = onBack) {
         FormTitle("机厅地址")
         FormTextField(
             value = state.address,
-            onValueChange = {
-                state.address = it
-                state.addressError = ""
-            },
+            onValueChange = state::editAddress,
             label = "https://",
             error = state.addressError.isNotEmpty(),
             keyboardType = KeyboardType.Uri,
@@ -95,12 +98,21 @@ fun VenueAddressScreen(state: AppState, onBack: () -> Unit, title: String = "输
             onDone = state::checkAddress,
         )
         if (state.addressError.isNotEmpty()) FormHelp(state.addressError, error = true)
-        BarButton(
-            if (state.addressChecking) "正在连接" else "继续",
-            onClick = state::checkAddress,
-            enabled = !state.addressChecking,
-            modifier = Modifier.padding(top = 20.dp),
-        )
+        if (choices.isEmpty()) {
+            BarButton(
+                if (state.addressChecking) "正在连接" else "继续",
+                onClick = state::checkAddress,
+                enabled = !state.addressChecking,
+                modifier = Modifier.padding(top = 20.dp),
+            )
+        } else {
+            FormTitle("请选择机厅")
+            FormCard {
+                choices.forEach { venue ->
+                    VenueChoiceRow(venue, here = false, onSwitch = state::chooseAddressVenue)
+                }
+            }
+        }
     }
 }
 

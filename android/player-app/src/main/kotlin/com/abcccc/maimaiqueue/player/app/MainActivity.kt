@@ -245,8 +245,7 @@ private fun PlayerDestination(state: AppState, screen: Screen) {
                 loginKind = state::venueLoginKind,
                 onRemove = state::removeVenue,
                 onAdd = {
-                    state.address = ""
-                    state.addressError = ""
+                    state.editAddress("")
                     state.screen = Screen.VenueAddress(fromVenueSystem = true)
                 },
                 onRetry = state::openVenueSystem
@@ -266,7 +265,8 @@ private fun PlayerDestination(state: AppState, screen: Screen) {
             }
         }
         Screen.Theme -> ThemePage { state.screen = Screen.Main }
-        Screen.Main -> MainTabs(state)
+        // Clear remembered details, group selection and pending log reads on a venue switch.
+        Screen.Main -> androidx.compose.runtime.key(state.repository) { MainTabs(state) }
     }
 }
 

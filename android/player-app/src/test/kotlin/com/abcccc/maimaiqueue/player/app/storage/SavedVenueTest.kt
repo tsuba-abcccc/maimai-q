@@ -67,14 +67,51 @@ class SavedVenueTest {
         assertTrue(a.matches(requireNotNull(QrLinks.parse(registration))))
     }
 
-    @Test
-    fun directoryLookupDoesNotSaveTheTargetBeforeConfirmation() {
-        val rows = listOf(a, b).map {
-            it.toJson().put("id", it.key!!.venueId).put("status", "ACTIVE")
-        }
-        val directory = PlayerVenueDirectory.parse(
+    private fun directoryOf(vararg entries: SavedVenue): PlayerVenueDirectory {
+        val rows = entries.map { it.toJson().put("id", it.key!!.venueId).put("status", "ACTIVE") }
+        return PlayerVenueDirectory.parse(
             JSONObject().put("instance", JSONObject().put("instance_id", instance)).put("venues", JSONArray(rows))
         )
+    }
+
+    @Test
+    fun typedAddressListsAllActiveVenuesWithoutGuessingFromNameOrLastVisit() {
+        val directory = directoryOf(a, b)
+        for (previous in listOf(null, a, b)) {
+            val result = directory.addressVenues(origin, previous)
+            assertNull(result.automatic)
+            assertEquals(listOf(a, b), result.choices)
+        }
+        val empty = directoryOf().addressVenues(origin, a)
+        assertNull(empty.automatic)
+        assertTrue(empty.choices.isEmpty())
+    }
+
+    @Test
+    fun automaticSingleChoiceDoesNotSilentlyReplaceADisabledOrReinstalledVenue() {
+        val directory = directoryOf(a)
+        assertEquals(a, directory.addressVenues(origin, null).automatic)
+        assertEquals(a, directory.addressVenues(origin, a.copy(key = null)).automatic)
+        assertEquals(a, directory.addressVenues(origin, a.copy(name = "旧店名")).automatic)
+        assertNull(directory.addressVenues(origin, b).automatic)
+        assertNull(directory.addressVenues(origin, a.copy(key = a.key!!.copy(instanceId = b.key!!.venueId))).automatic)
+        assertEquals(listOf(a), directory.addressVenues(origin, b).choices)
+    }
+
+    @Test
+    fun currentServerDirectoryDistinguishesSameNameOtherAddressesAndOldRecords() {
+        assertTrue(a.matchesDirectoryEntry(a.copy(name = "新店名")))
+        assertTrue(a.copy(key = null).matchesDirectoryEntry(a))
+        assertFalse(a.copy(key = null, code = "").matchesDirectoryEntry(a))
+        assertFalse(a.copy(key = null).matchesDirectoryEntry(b))
+        assertFalse(a.matchesDirectoryEntry(b))
+        assertFalse(a.matchesDirectoryEntry(a.copy(origin = "https://other.test")))
+        assertFalse(a.matchesDirectoryEntry(a.copy(key = a.key!!.copy(instanceId = b.key!!.venueId))))
+    }
+
+    @Test
+    fun directoryLookupDoesNotSaveTheTargetBeforeConfirmation() {
+        val directory = directoryOf(a, b)
         val scan = requireNotNull(QrLinks.parse("$origin/?venue=BB234567&machine=B&on_site=29933044.cVenOjFP1EeQ-_ml"))
         assertFalse(a.matches(scan))
         assertTrue(b.matches(scan))

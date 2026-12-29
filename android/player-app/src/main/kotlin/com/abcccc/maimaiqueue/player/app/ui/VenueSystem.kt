@@ -20,6 +20,7 @@ import com.abcccc.maimaiqueue.player.VersionComponent
 import com.abcccc.maimaiqueue.player.app.BuildConfig
 import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
+import com.abcccc.maimaiqueue.player.app.storage.matchesDirectoryEntry
 import com.abcccc.maimaiqueue.player.app.storage.sharesSessionWithAnother
 import com.abcccc.maimaiqueue.player.app.storage.SecureTokens
 import com.abcccc.maimaiqueue.player.app.storage.venueAfterRemoval
@@ -31,6 +32,8 @@ import com.abcccc.maimaiqueue.player.app.storage.venueAfterRemoval
 
 /** What the page has read. */
 class VenueSystemState {
+    // null means there is no verified directory. Keep saved venues usable offline.
+    var available by mutableStateOf<List<SavedVenue>?>(null)
     var versions by mutableStateOf<ServerVersions?>(null)
     var loading by mutableStateOf(false)
     var error by mutableStateOf(false)
@@ -78,6 +81,8 @@ fun VenueSystemScreen(
     onAdd: () -> Unit,
     onRetry: () -> Unit
 ) {
+    val directory = state.available
+    val others = directory.orEmpty().filter { entry -> venues.none { it.matchesDirectoryEntry(entry) } }
     var removing by remember(current, venues) { mutableStateOf(false) }
     FullPage(title = "当前机厅", onBack = onBack) {
         val snapshot = data.snapshot
@@ -85,7 +90,7 @@ fun VenueSystemScreen(
         FormTitle("机厅信息")
         FormCard {
             FormInfoRow("机厅名称", fields?.venue?.name?.takeIf(String::isNotEmpty) ?: current?.name?.takeIf(String::isNotEmpty) ?: "尚未提供")
-            FormInfoRow("机厅 ID", fields?.venue?.code?.takeIf(String::isNotEmpty) ?: "尚未分配")
+            FormInfoRow("机厅 ID", fields?.venue?.code?.takeIf(String::isNotEmpty) ?: current?.code?.takeIf(String::isNotEmpty) ?: "尚未分配")
             FormInfoRow("现场终端名称", data.terminalName ?: "尚未上报")
             val pageState = snapshot?.let { QueueSnapshot.pageState(it, System.currentTimeMillis(), loading = false, loadError = data.loadError) }
             FormInfoRow(
@@ -96,10 +101,21 @@ fun VenueSystemScreen(
         FormTitle("已保存的机厅")
         FormCard {
             venues.forEach { venue ->
-                SavedVenueRow(venue, here = venue.queueKey == current?.queueKey, onSwitch = onSwitch)
+                val active = directory?.find(venue::matchesDirectoryEntry)
+                if (directory != null && venue.origin == current?.origin && active == null) {
+                    ListRow(title = venue.label, summary = venue.summary, value = "暂时不可用", greyed = true)
+                } else {
+                    VenueChoiceRow(active ?: venue, here = venue.queueKey == current?.queueKey, onSwitch = onSwitch)
+                }
             }
             ListRow(title = "添加机厅", arrow = true, onClick = onAdd)
             if (venues.isNotEmpty()) ListRow(title = "移除机厅", arrow = true, onClick = { removing = true })
+        }
+        if (others.isNotEmpty()) {
+            FormTitle("其他机厅")
+            FormCard {
+                others.forEach { venue -> VenueChoiceRow(venue, here = false, onSwitch = onSwitch) }
+            }
         }
         if (removing) {
             RemoveVenueSheet(venues, current, loginKind, onDismiss = { removing = false }) { venue ->
@@ -153,7 +169,9 @@ private fun versionLines(component: VersionComponent): List<Pair<String, String>
 }
 
 private val SavedVenue.host get() = origin.substringAfter("://")
-private val SavedVenue.label get() = name.ifEmpty { host }
+private val SavedVenue.label get() = name.ifEmpty { if (key != null) "未命名机厅" else host }
+private val SavedVenue.summary get() = code.takeIf(String::isNotEmpty)?.let { "机厅 ID $it" }
+    ?: host.takeIf { name.isNotEmpty() }
 
 /** Keep the destructive action separate from the rows that switch immediately. */
 @Composable
@@ -178,7 +196,7 @@ private fun RemoveVenueSheet(
                         title = venue.label,
                         summary = listOfNotNull(
                             "当前机厅".takeIf { venue.queueKey == current?.queueKey },
-                            venue.host.takeIf { venue.name.isNotEmpty() }
+                            venue.summary
                         ).joinToString("·").ifEmpty { null },
                         onClick = { selected = venue },
                     )
@@ -207,13 +225,13 @@ private fun RemoveVenueSheet(
 
 /** A saved venue: the current one has a tick and cannot be clicked, the others switch to it. */
 @Composable
-private fun SavedVenueRow(venue: SavedVenue, here: Boolean, onSwitch: (SavedVenue) -> Unit) {
+internal fun VenueChoiceRow(venue: SavedVenue, here: Boolean, onSwitch: (SavedVenue) -> Unit) {
     // The saved venues are a choice of one: the current one is blue with the tick, as any chosen
     // row; pressing another switches to it.
     ChoiceRow(
         selected = here,
         title = venue.label,
-        summary = venue.host.takeIf { venue.name.isNotEmpty() },
+        summary = venue.summary,
         onClick = { if (!here) onSwitch(venue) },
     )
 }

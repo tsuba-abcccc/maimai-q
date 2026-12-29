@@ -59,6 +59,23 @@ internal fun PlayerVenueDirectory.lookup(
     return SavedVenue(origin, target.name, target.code, target.key)
 }
 
+/** An address may have no active venues, a single automatic choice, or a list to show.
+ * Entering an address never saves all the returned venues. */
+internal data class AddressVenues(val choices: List<SavedVenue>, val automatic: SavedVenue?)
+
+internal fun PlayerVenueDirectory.entriesAt(origin: String): List<SavedVenue> =
+    venues.map { SavedVenue(origin, it.name, it.code, it.key) }
+
+internal fun PlayerVenueDirectory.addressVenues(origin: String, previous: SavedVenue?): AddressVenues {
+    val choices = entriesAt(origin)
+    // When a stored venue disappears, even the last remaining one needs a deliberate tap.
+    return AddressVenues(choices, if (choices.size == 1) lookup(origin, previous) else null)
+}
+
+/** Match an existing saved row to this server's directory without using its display name. */
+internal fun SavedVenue.matchesDirectoryEntry(entry: SavedVenue): Boolean =
+    origin == entry.origin && (if (key != null) key == entry.key else code.isNotEmpty() && code == entry.code)
+
 internal fun SavedVenue.sharesSessionWithAnother(venues: List<SavedVenue>): Boolean =
     venues.any { it.sessionKey == sessionKey && it.queueKey != queueKey }
 

@@ -35,10 +35,14 @@ import com.abcccc.maimaiqueue.player.app.appGraph
 import com.abcccc.maimaiqueue.player.app.data.VenueAddresses
 import com.abcccc.maimaiqueue.player.app.data.VenueRepository
 import com.abcccc.maimaiqueue.player.app.reminders.ReminderPermission
+import com.abcccc.maimaiqueue.player.app.storage.AddressVenues
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
+import com.abcccc.maimaiqueue.player.app.storage.addressVenues
+import com.abcccc.maimaiqueue.player.app.storage.entriesAt
 import com.abcccc.maimaiqueue.player.app.storage.legacySource
 import com.abcccc.maimaiqueue.player.app.storage.lookup
 import com.abcccc.maimaiqueue.player.app.storage.matches
+import com.abcccc.maimaiqueue.player.app.storage.matchesDirectoryEntry
 import com.abcccc.maimaiqueue.player.app.storage.sameServer
 import com.abcccc.maimaiqueue.player.app.storage.sharesSessionWithAnother
 import com.abcccc.maimaiqueue.player.app.storage.SecureTokens
@@ -238,6 +242,7 @@ class AppState(private val context: Context) {
     var screen: Screen
         get() = navigation.top.screen
         set(value) {
+            if (screen is Screen.VenueAddress && screen != value) clearAddressChoices()
             navigation.show(value, venue != null)
             if (value != Screen.OtherOnlineJoin) ownJoinParent = null
         }
@@ -285,6 +290,22 @@ class AppState(private val context: Context) {
     var address by mutableStateOf("")
     var addressError by mutableStateOf("")
     var addressChecking by mutableStateOf(false)
+        private set
+    var addressChoices by mutableStateOf<List<SavedVenue>>(emptyList())
+        private set
+    private var addressRequest = 0
+
+    private fun clearAddressChoices() {
+        addressRequest++
+        addressChecking = false
+        addressChoices = emptyList()
+        addressError = ""
+    }
+
+    fun editAddress(value: String) {
+        clearAddressChoices()
+        address = value
+    }
 
     val login = LoginState()
 
@@ -395,9 +416,20 @@ class AppState(private val context: Context) {
         }
     }
 
-    fun openVenueSystem() {
+    private var venueSystemRequest = 0
+
+    fun openVenueSystem() = showVenueSystem(null)
+
+    private fun showVenueSystem(knownVenues: List<SavedVenue>?) {
         screen = Screen.VenueSystem
         val source = venue ?: return
+        val request = ++venueSystemRequest
+        venueSystem.available = knownVenues
+        // Reading the public list must not depend on the server's version check.
+        if (knownVenues == null) scope.launch {
+            val available = availableVenues(source)
+            if (request == venueSystemRequest && venue == source) venueSystem.available = available
+        }
         val api = graph.api(source)
         venueSystem.loading = true
         scope.launch {
@@ -415,7 +447,7 @@ class AppState(private val context: Context) {
         }
     }
 
-    /** A saved venue chosen on 机厅与系统: it becomes current and 排队状态 shows it. */
+    /** Only a row the player selected becomes saved and current. */
     fun switchToVenue(saved: SavedVenue) {
         useVenue(saved)
         venueSystem.versions = null
@@ -607,26 +639,31 @@ class AppState(private val context: Context) {
     }
 
     /** 操作日志 of the current venue. */
-    val logs = LogsState()
+    var logs by mutableStateOf(LogsState())
+        private set
 
     /** The sheets of one's own registration and the result banner. */
     var ownActions by mutableStateOf(OwnActions(apiOf = { null }, repositoryOf = { null }))
         private set
 
     /** 玩家操作现场队列 (1.4.0): the confirmations of a position's operations and their sending. */
-    val queueOperations = QueueOperations(apiOf = { api() }, repositoryOf = { repository }, showBanner = { ownActions.banner = it })
+    var queueOperations by mutableStateOf(QueueOperations(apiOf = { null }, repositoryOf = { null }, showBanner = {}))
+        private set
 
     init {
         graph.preferences.currentVenue()?.let { saved ->
             open(saved)
-            // Preserve offline startup. Upgrade old address-only records only after a matching
-            // public code has been confirmed and while the user is still on that venue.
-            if (saved.key == null && saved.code.isNotBlank()) scope.launch {
-                val resolved = withContext(Dispatchers.IO) {
-                    runCatching { graph.discovery(saved.origin).readVenueDirectory()?.lookup(saved.origin, saved) }.getOrNull()
-                }
-                if (resolved != null && venue == saved && resolved.code == saved.code) {
-                    useVenue(resolved)
+            // Preserve offline startup. A verified directory can retire an old target, but
+            // cannot give its cache or login to another venue at the same address.
+            val opened = repository
+            scope.launch {
+                val choices = availableVenues(saved) ?: return@launch
+                if (repository !== opened) return@launch
+                val current = choices.find(saved::matchesDirectoryEntry)
+                if (current == null) {
+                    if (screen == Screen.Main && tab == AppTab.QUEUE) showVenueSystem(choices)
+                } else if (saved.key == null) {
+                    useVenue(current)
                     repository?.refresh()
                 }
             }
@@ -636,9 +673,16 @@ class AppState(private val context: Context) {
 
     fun api(): PlayerApi? = venue?.let { graph.api(it) }
 
+    private suspend fun availableVenues(source: SavedVenue): List<SavedVenue>? = withContext(Dispatchers.IO) {
+        runCatching {
+            graph.discovery(source.origin).readVenueDirectory()?.entriesAt(source.origin)
+        }.getOrNull()
+    }
+
     private fun queueCache(saved: SavedVenue) = File(context.cacheDir, saved.cacheName)
 
     private fun open(saved: SavedVenue) {
+        venueSystem.available = null
         venue = saved
         val kind = graph.tokens.read(saved.sessionKey)?.let { graph.tokens.kind(saved.sessionKey) }
         signedIn = kind == SecureTokens.ACCOUNT
@@ -661,10 +705,15 @@ class AppState(private val context: Context) {
         repository = scopedRepository
         // An operation already being followed may finish after a switch. Its retry and refresh
         // must both keep the original transport, repository and result banner.
-        ownActions = OwnActions(apiOf = { scopedApi }, repositoryOf = { scopedRepository })
+        val actions = OwnActions(apiOf = { scopedApi }, repositoryOf = { scopedRepository })
+        ownActions = actions
+        queueOperations = QueueOperations(
+            apiOf = { scopedApi }, repositoryOf = { scopedRepository }, showBanner = { actions.banner = it }
+        )
+        logs = LogsState()
     }
 
-    /** 继续 of S2: the venue answers at [address] when its version list can be read. */
+    /** Read the public directory first. Only a directory 404 uses the legacy version check. */
     fun checkAddress() {
         if (addressChecking) return
         // An empty field is not an address that cannot be reached.
@@ -678,25 +727,50 @@ class AppState(private val context: Context) {
             addressError = ADDRESS_UNREACHABLE
             return
         }
+        clearAddressChoices()
+        val request = addressRequest
         addressChecking = true
-        addressError = ""
+        val previous = savedVenues.lastOrNull { it.origin == origin }
         scope.launch {
-            val saved = withContext(Dispatchers.IO) { findVenue(origin) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val api = graph.discovery(origin)
+                    val directory = api.readVenueDirectory()
+                    if (directory != null) directory.addressVenues(origin, previous)
+                    else legacyVenue(api, origin)?.let { AddressVenues(listOf(it), it) }
+                }.getOrNull()
+            }
+            if (request != addressRequest || screen !is Screen.VenueAddress) return@launch
             addressChecking = false
-            if (saved == null) {
-                addressError = ADDRESS_UNREACHABLE
-            } else {
-                useVenue(saved)
-                // A venue one is already signed in to, or has a profile kept for, opens on its
-                // queue, as a scanned code does; signing in is asked only where it is missing.
-                if (signedIn || profileKept) {
-                    screen = Screen.Main
-                    tab = AppTab.QUEUE
-                } else {
-                    screen = Screen.Login
-                }
+            when {
+                result == null -> addressError = ADDRESS_UNREACHABLE
+                result.choices.isEmpty() -> addressError = "当前没有可用的机厅。"
+                result.automatic != null -> finishAddress(result.automatic)
+                else -> addressChoices = result.choices
             }
         }
+    }
+
+    fun chooseAddressVenue(saved: SavedVenue) {
+        if (screen is Screen.VenueAddress && saved in addressChoices) finishAddress(saved)
+    }
+
+    private fun finishAddress(saved: SavedVenue) {
+        useVenue(saved)
+        if (signedIn || profileKept) {
+            screen = Screen.Main
+            tab = AppTab.QUEUE
+        } else {
+            screen = Screen.Login
+        }
+    }
+
+    private fun legacyVenue(api: PlayerApi, origin: String): SavedVenue? {
+        if (api.readVersions().components.isEmpty()) return null
+        val snapshot = runCatching {
+            QueueSnapshot.normalizeSnapshotFields(api.readQueueStatus(), System.currentTimeMillis())
+        }.getOrNull()
+        return SavedVenue(origin, snapshot?.venue?.name.orEmpty(), snapshot?.venue?.code.orEmpty())
     }
 
     /** Only resolve an unambiguous target. A directory may require an explicit choice. */
@@ -710,11 +784,7 @@ class AppState(private val context: Context) {
                     ?: graph.preferences.venues().lastOrNull { it.origin == origin }
                 return directory.lookup(origin, known, scannedCode)
             }
-            val versions = api.readVersions()
-            if (versions.components.isEmpty()) return null
-            val snapshot = runCatching { QueueSnapshot.normalizeSnapshotFields(api.readQueueStatus(), System.currentTimeMillis()) }.getOrNull()
-            SavedVenue(origin, snapshot?.venue?.name.orEmpty(), snapshot?.venue?.code.orEmpty())
-                .takeIf { scannedCode == null || it.code == scannedCode }
+            legacyVenue(api, origin)?.takeIf { scannedCode == null || it.code == scannedCode }
         } catch (_: Exception) {
             null
         }

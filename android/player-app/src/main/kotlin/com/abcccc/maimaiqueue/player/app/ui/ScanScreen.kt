@@ -194,11 +194,14 @@ fun ScanSheetView(sheet: ScanSheet, callbacks: ScanSheetCallbacks) {
     ) {
         when (sheet) {
             is ScanSheet.OtherVenue -> {
-                SheetTitle("这张二维码来自另一机厅")
-                val venue = sheet.venue.name.takeIf(String::isNotEmpty)?.let { "“$it”" } ?: "这个机厅"
-                SheetText("${venue}的现场终端显示了这张二维码。切换后，移动端将显示这个机厅的排队状态。")
+                SheetTitle("切换到这个机厅？")
+                SheetTopLine()
+                FormCard {
+                    FormInfoRow("机厅名称", sheet.venue.name.ifEmpty { "未命名机厅" })
+                    FormInfoRow("机厅 ID", sheet.venue.code.ifEmpty { "尚未分配" })
+                }
                 SheetActions(
-                    confirmText = "切换到这个机厅",
+                    confirmText = "确认并切换机厅",
                     onConfirm = { callbacks.onSwitchVenue(sheet) },
                     onCancel = { callbacks.onClose(false) }
                 )
