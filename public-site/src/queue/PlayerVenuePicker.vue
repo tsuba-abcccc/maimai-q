@@ -20,13 +20,15 @@ function displayName(venue) {
 <template>
   <div class="q-venue-picker" :class="[`is-${mode}`, { 'is-open': open }]">
     <button v-if="mode === 'title'" class="q-venue-title" type="button" :disabled="disabled"
-      :aria-expanded="open ? 'true' : 'false'" :aria-controls="listId" aria-label="选择机厅" @click="emit('toggle')">
+      :aria-expanded="open ? 'true' : 'false'" :aria-controls="listId"
+      :aria-label="`选择机厅，当前为${displayName(current)}`" @click="emit('toggle')">
       <span>{{ displayName(current) }}</span>
       <ChevronDown v-if="open" class="q-venue-chevron" :size="20" aria-hidden="true" />
       <ChevronRight v-else class="q-venue-chevron" :size="20" aria-hidden="true" />
     </button>
     <button v-else class="q-r q-r-button q-venue-row" type="button" :disabled="disabled"
-      :aria-expanded="open ? 'true' : 'false'" :aria-controls="listId" aria-label="选择机厅" @click="emit('toggle')">
+      :aria-expanded="open ? 'true' : 'false'" :aria-controls="listId"
+      :aria-label="`选择机厅，当前为${displayName(current)}`" @click="emit('toggle')">
       <span>当前机厅</span>
       <b>{{ displayName(current) }}</b>
       <ChevronDown v-if="open" class="q-r-chev" :size="16" aria-hidden="true" />
