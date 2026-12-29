@@ -53,6 +53,7 @@ const sharedFiles = [
   'QueuePullRefresh.vue',
   'QueueScanPage.vue',
   'qrScan.js',
+  'playerVenues.js',
   'PushSwitch.vue',
   'MoreIconText.vue',
   'keptProfile.js',

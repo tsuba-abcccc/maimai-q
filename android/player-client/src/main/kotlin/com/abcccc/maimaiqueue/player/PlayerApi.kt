@@ -281,10 +281,29 @@ data class ProfileCreationDraft(
 class PlayerApi(
     origin: String,
     private val http: PlayerHttp,
+    private val venueKey: PlayerVenueKey? = null,
     private val sessionToken: () -> String?
 ) : QueueCommandTransport, ScanTransport, OnlineJoinTransport, PlayerQueueActionTransport {
     private val originBase = origin.trimEnd('/')
     private val apiBase = "$originBase/api"
+
+    /** A new immutable transport, so retries in an older flow retain the original venue. */
+    fun forVenue(key: PlayerVenueKey): PlayerApi = PlayerApi(originBase, http, key, sessionToken)
+
+    /** A 404 is the legacy single-venue API. Never infer that from a network or parsing error. */
+    fun readVenueDirectory(): PlayerVenueDirectory? {
+        val directoryApi = PlayerApi(originBase, http) { null }
+        val payload = try {
+            directoryApi.requestJson("GET", "/queue-venues")
+        } catch (error: PlayerApiException) {
+            if (error.status == 404) return null
+            throw error
+        }
+        if (!payload.has("instance") && payload.has("venues")) {
+            payload.put("instance", directoryApi.requestJson("GET", "/queue-instance").obj("instance"))
+        }
+        return PlayerVenueDirectory.parse(payload)
+    }
 
     /** One request and its JSON object; [fallbackMessage] stands where the server sent no sentence. */
     fun requestJson(
@@ -319,6 +338,7 @@ class PlayerApi(
             put("Accept", "application/json")
             // Says the player app sent it, also before any sign-in: a scan join is logged under 移动端 (1.4.0).
             put("X-Maimai-Client", "mobile")
+            venueKey?.let { put("X-Queue-Venue-ID", it.venueId) }
             if (contentType != null) put("Content-Type", contentType)
             sessionToken()?.takeIf { it.isNotEmpty() }?.let { put("Authorization", "Bearer $it") }
         }

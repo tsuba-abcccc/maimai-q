@@ -69,7 +69,6 @@ object QrLinks {
     /** `<minute>.<16 characters of base64url>` (the terminal's OnSiteCodes.code). */
     private val ON_SITE_CODE = Regex("^\\d{1,15}\\.[A-Za-z0-9_-]{16}$")
     private val MACHINE_ID = Regex("^[A-Za-z0-9]{1,8}$")
-    private val VENUE_CODE = Regex("^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$")
 
     /** The link in [text], or null when it is not one of the terminal's. */
     fun parse(text: String): QrLink? {
@@ -78,7 +77,7 @@ object QrLinks {
         val origin = origin(uri) ?: return null
         val parameters = parameters(uri.rawQuery) ?: return null
         val venueCode = parameters["venue"]?.let {
-            if (!VENUE_CODE.matches(it)) return null
+            if (!PUBLIC_VENUE_CODE.matches(it)) return null
             it
         }
         // When a link carries more than one, the scan page wins, as on the website.

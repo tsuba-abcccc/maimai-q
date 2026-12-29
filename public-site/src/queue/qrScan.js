@@ -1,3 +1,5 @@
+import { isPublicVenueCode } from './playerVenues.js'
+
 // 扫码 on the website (docs/mockups/web-scan-2026-12.html): what a text read from a QR code leads
 // to. The terminal's codes are this website's address with one parameter, as the player app reads
 // them (android/player-client/.../QrLinks.kt) and as QueueStatusPanel.vue opens them on load:
@@ -16,8 +18,6 @@ const MACHINE_ID = /^[A-Za-z0-9]{1,8}$/
 // When a link carries more than one, the first wins, as in the player app.
 const KINDS = ['mobile_registration', 'player_profile_creation', 'account_binding', 'on_site', 'operation_confirmation']
 
-const VENUE_CODE = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/
-
 // Older links omit the public venue code. Never choose between repeated identifiers.
 export function parseTerminalLink(text) {
   let url
@@ -28,7 +28,7 @@ export function parseTerminalLink(text) {
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
   const venues = url.searchParams.getAll('venue')
-  if (venues.length > 1 || (venues.length && !VENUE_CODE.test(venues[0]))) return null
+  if (venues.length > 1 || (venues.length && !isPublicVenueCode(venues[0]))) return null
   const parameter = KINDS.find((kind) => url.searchParams.get(kind))
   if (!parameter) return null
   const value = url.searchParams.get(parameter)

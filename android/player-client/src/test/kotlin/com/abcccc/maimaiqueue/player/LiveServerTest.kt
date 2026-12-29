@@ -21,7 +21,10 @@ class LiveServerTest {
     fun signingInReadingAndSendingACommandWorkAgainstTheServer() {
         assumeTrue("no live server named", !origin.isNullOrEmpty())
         var token: String? = null
-        val api = PlayerApi(origin!!, UrlConnectionPlayerHttp()) { token }
+        val server = PlayerApi(origin!!, UrlConnectionPlayerHttp()) { token }
+        val directory = requireNotNull(server.readVenueDirectory())
+        val active = directory.venues.first()
+        val api = server.forVenue(active.key)
 
         assertTrue(api.loginLookup("12345678"))
         assertFalse(api.loginLookup("99999999"))
@@ -45,6 +48,14 @@ class LiveServerTest {
         assertNotNull(session.expiresAtSeconds)
         assertEquals("公开昵称", api.readAccount().profile.nickname)
 
+        assertEquals(active.key.venueId, session.account.venue.id)
+        for (another in directory.venues.drop(1)) {
+            val other = server.forVenue(another.key)
+            assertEquals(another.key.venueId, other.readAccount().venue.id)
+            assertEquals(session.account.accountId, other.readAccount().accountId)
+            assertTrue(other.readQueue().registrations.isEmpty())
+            assertTrue(other.readStatus(null, null).registrations!!.isEmpty())
+        }
         val queue = api.readQueue()
         val registration = queue.registrations.single()
         assertEquals("公开昵称", registration.displayId)
