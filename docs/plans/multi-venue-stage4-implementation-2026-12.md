@@ -36,8 +36,10 @@
 - `LocalQueueStateRepository` 和 `LocalAuditLogRepository` 已通过 `VenueScopedPreferences` 按当前上下文选择存储。旧单厅存储只在第一个已核对上下文且目标存储为空时迁移一次，之后切换到新机厅不会复制旧队列和日志。
 - `LocalTerminalCommandReceiptRepository` 和 `LocalSyncedSettingsRepository` 也已使用同一上下文选择规则，旧机厅的命令回执、已同步设置基线和替换记录不会被新机厅复用。
 - `LocalQueueRuleSettingsRepository` 已把机台配置、机台分组、营业时间、排队规则、管理端接管状态和待停用标记放入机厅上下文。服务端地址和终端同步令牌保留在实例级存储，不会因切换机厅而生成不同连接配置。
+- `TerminalRollbackStore` 已按当前 `instance_id + venue_id` 选择回溯状态目录，并在运行中的安装身份改变后重新加载目标目录。测试同步仍保留独立目录。
+- `HttpQueueStatePublisher` 的日志布局上传去重键已包含服务端地址、实例 ID 和机厅 UUID。同一服务端切换机厅后，目标机厅不会错误复用原机厅的已上传记录。
 
-当前基础只被单元测试覆盖，尚未接入 `QueueTerminalUi` 的选厅和重绑流程，也尚未把回溯状态和布局去重迁移到上下文键。因此多厅未绑定终端仍不能完成注册，运行时切厅的暂停与恢复边界仍需下一小阶段完成。
+当前基础只被单元测试覆盖，尚未接入 `QueueTerminalUi` 的选厅和重绑流程。多厅未绑定终端仍不能完成注册，运行时切厅的暂停与恢复边界仍需下一小阶段完成。
 
 ### 已确认的服务端能力
 

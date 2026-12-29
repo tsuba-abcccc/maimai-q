@@ -102,11 +102,13 @@ internal class RollbackPoint(
  * are written and read on one background thread, in the order they were asked for.
  */
 internal class TerminalRollbackStore(
-    private val directory: File,
+    initialDirectory: File,
     private val limit: Int = MAX_ROLLBACK_STATES,
     /** Runs a task after the current operation; the main thread's handler when null. */
-    post: ((Runnable) -> Unit)? = null
+    post: ((Runnable) -> Unit)? = null,
+    private val directoryProvider: (() -> File)? = null
 ) {
+    private var directory: File = initialDirectory
     private val post: (Runnable) -> Unit = post ?: run {
         val handler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
         val poster: (Runnable) -> Unit = { task -> handler.post(task) }
@@ -304,7 +306,16 @@ internal class TerminalRollbackStore(
     }
 
     private fun ensureLoaded() {
+        val requestedDirectory = directoryProvider?.invoke() ?: directory
+        if (loaded && directory != requestedDirectory) {
+            loaded = false
+            queueId = null
+            nextGroup = 1L
+            points.clear()
+            published = Published(null, null, null)
+        }
         if (loaded) return
+        directory = requestedDirectory
         loaded = true
         directory.mkdirs()
         val index = runCatching {
@@ -367,11 +378,18 @@ internal class TerminalRollbackStore(
 }
 
 /** Where the saved states live; a test sync keeps its own, as it keeps its own preferences. */
-internal fun rollbackStateDirectory(context: android.content.Context): File =
-    File(
-        context.filesDir,
-        (context as? TestSyncContext)?.let { "$ROLLBACK_TEST_DIRECTORY_PREFIX${it.sessionId}" } ?: "rollback_states"
-    )
+internal fun rollbackStateDirectory(
+    context: android.content.Context,
+    installationRepository: LocalTerminalInstallationRepository =
+        LocalTerminalInstallationRepository(context)
+): File {
+    val directoryName = (context as? TestSyncContext)?.let {
+        "$ROLLBACK_TEST_DIRECTORY_PREFIX${it.sessionId}"
+    } ?: installationRepository.getIdentity().venueContextOrNull()?.let { venueContext ->
+        "rollback_states_${venueContext.storageKey.replace(':', '_')}"
+    } ?: "rollback_states"
+    return File(context.filesDir, directoryName)
+}
 
 /** A test's own saved states; deleted with the test's preferences (TestSync). */
 internal const val ROLLBACK_TEST_DIRECTORY_PREFIX = "rollback_states_test_"

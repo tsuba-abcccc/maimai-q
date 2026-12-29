@@ -423,7 +423,14 @@ internal fun RegistrationApp() {
         LocalQueueStateRepository(context, terminalInstallationRepository)
     }
     // 回溯排队状态: the queue after each queue entry of the log (management additions 六).
-    val terminalRollback = remember(context) { TerminalRollbackStore(rollbackStateDirectory(context)) }
+    val terminalRollback = remember(context) {
+        TerminalRollbackStore(
+            initialDirectory = rollbackStateDirectory(context, terminalInstallationRepository),
+            directoryProvider = {
+                rollbackStateDirectory(context, terminalInstallationRepository)
+            }
+        )
+    }
     val queueRuleSettingsRepository = remember(context) {
         LocalQueueRuleSettingsRepository(
             context = context,

@@ -630,6 +630,22 @@ internal fun isUnsupportedQueueSchemaVersion(error: Throwable): Boolean =
 
 internal val remoteTerminalCommandPollMutex = Mutex()
 
+/**
+ * Upload bookkeeping belongs to one connection and one local venue context.
+ * Keeping instance and venue ids in the key prevents a same-endpoint venue
+ * switch from suppressing a layout that the new venue has never received.
+ */
+internal fun uploadedLayoutStorageKey(
+    configuration: QueueConnectionConfiguration,
+    installationIdentity: TerminalInstallationIdentity?
+): String = buildString {
+    append(configuration.endpoint)
+    append('\u0000')
+    append(installationIdentity?.instanceId.orEmpty())
+    append('\u0000')
+    append(installationIdentity?.venueId.orEmpty())
+}
+
 internal class HttpQueueStatePublisher(
     context: Context,
     endpoint: String,
@@ -670,9 +686,12 @@ internal class HttpQueueStatePublisher(
 
     private fun layoutsToUpload(
         configuration: QueueConnectionConfiguration,
-        auditLogs: List<AuditLogEntry>
+        auditLogs: List<AuditLogEntry>,
+        installationIdentity: TerminalInstallationIdentity?
     ): Set<String> = synchronized(uploadedLayouts) {
-        val uploaded = uploadedLayouts[configuration.endpoint].orEmpty()
+        val uploaded = uploadedLayouts[
+            uploadedLayoutStorageKey(configuration, installationIdentity)
+        ].orEmpty()
         auditLogs.asSequence()
             .filter { it.layout != null && it.id !in uploaded }
             .sortedByDescending(AuditLogEntry::timestampMillis)
@@ -680,10 +699,16 @@ internal class HttpQueueStatePublisher(
             .mapTo(mutableSetOf(), AuditLogEntry::id)
     }
 
-    private fun noteLayoutsUploaded(configuration: QueueConnectionConfiguration, ids: Set<String>) {
+    private fun noteLayoutsUploaded(
+        configuration: QueueConnectionConfiguration,
+        ids: Set<String>,
+        installationIdentity: TerminalInstallationIdentity?
+    ) {
         if (ids.isEmpty()) return
         synchronized(uploadedLayouts) {
-            val uploaded = uploadedLayouts.getOrPut(configuration.endpoint) { mutableSetOf() }
+            val uploaded = uploadedLayouts.getOrPut(
+                uploadedLayoutStorageKey(configuration, installationIdentity)
+            ) { mutableSetOf() }
             uploaded += ids
             // The terminal keeps 1,000 entries; forgetting older ids only sends a few again.
             if (uploaded.size > 2_000) {
@@ -761,7 +786,7 @@ internal class HttpQueueStatePublisher(
         playerProfiles: List<PlayerProfile>,
         installationIdentity: TerminalInstallationIdentity?
     ) {
-        val layoutEventIds = layoutsToUpload(configuration, auditLogs)
+        val layoutEventIds = layoutsToUpload(configuration, auditLogs, installationIdentity)
         val body = buildQueueSyncSnapshot(
             state = state,
             terminalId = terminalIdentity.terminalId,
@@ -796,7 +821,7 @@ internal class HttpQueueStatePublisher(
         try {
             connection.outputStream.use { it.write(body) }
             requireSuccessfulResponse(connection)
-            noteLayoutsUploaded(configuration, layoutEventIds)
+            noteLayoutsUploaded(configuration, layoutEventIds, installationIdentity)
         } finally {
             connection.disconnect()
         }

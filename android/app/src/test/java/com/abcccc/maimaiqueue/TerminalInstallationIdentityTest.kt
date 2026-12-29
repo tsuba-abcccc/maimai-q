@@ -568,6 +568,32 @@ class TerminalInstallationIdentityTest {
     }
 
     @Test
+    fun uploadedLayoutBookkeepingSeparatesVenuesOnTheSameEndpoint() {
+        val configuration = QueueConnectionConfiguration(
+            endpoint = endpoint,
+            token = "test-token-1234567890"
+        )
+        val first = TerminalInstallationIdentity(
+            instanceId = "00000000-0000-0000-0000-000000000031",
+            venueId = "00000000-0000-0000-0000-000000000032"
+        )
+        val second = first.copy(venueId = "00000000-0000-0000-0000-000000000033")
+
+        assertEquals(
+            uploadedLayoutStorageKey(configuration, first),
+            uploadedLayoutStorageKey(configuration, first.copy(venueCode = "ZXCV1234"))
+        )
+        assertFalse(
+            uploadedLayoutStorageKey(configuration, first) ==
+                uploadedLayoutStorageKey(configuration, second)
+        )
+        assertFalse(
+            uploadedLayoutStorageKey(configuration, first) ==
+                uploadedLayoutStorageKey(configuration.copy(endpoint = "https://other.example.com/api/queue-status"), first)
+        )
+    }
+
+    @Test
     fun `reconciliation rejects a different service instance`() {
         val current = registeredIdentity().copy(
             instanceId = "00000000-0000-0000-0000-000000000041"
