@@ -465,6 +465,93 @@ class TerminalInstallationIdentityTest {
     }
 
     @Test
+    fun unboundMultiVenueDirectoryIsParsedWithoutCreatingABinding() {
+        val payload = JSONObject(
+            """
+            {
+              "instance": {
+                "instance_id": "00000000-0000-0000-0000-000000000010",
+                "code": "INSTANCE1",
+                "name": "测试服务"
+              },
+              "venue": null,
+              "venues": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000011",
+                  "code": "ABCD2345",
+                  "name": "东厅",
+                  "city": "上海",
+                  "status": "ACTIVE"
+                },
+                {
+                  "id": "00000000-0000-0000-0000-000000000012",
+                  "code": "EFGH6789",
+                  "name": "西厅",
+                  "city": "上海",
+                  "status": "ACTIVE"
+                }
+              ],
+              "registration_token_required": true,
+              "terminal": {"id": "terminal-1", "name": "入口终端"}
+            }
+            """.trimIndent()
+        )
+
+        val identity = parseTerminalInstallationIdentity(payload)
+        val directory = parseTerminalInstallationDirectory(payload)
+
+        assertNull(identity.venueId)
+        assertEquals(TerminalInstallationRegistrationState.WAITING_FOR_SERVER, identity.registrationState)
+        assertEquals("00000000-0000-0000-0000-000000000010", directory.instanceId)
+        assertEquals("INSTANCE1", directory.instanceCode)
+        assertEquals(2, directory.venues.size)
+        assertEquals("ABCD2345", directory.venues.first().code)
+        assertEquals("上海", directory.venues.first().city)
+        assertTrue(directory.registrationTokenRequired)
+        assertNull(directory.currentVenue)
+    }
+
+    @Test
+    fun boundInstallationDirectoryKeepsCurrentVenueAndDeduplicatesDirectoryEntries() {
+        val payload = JSONObject(
+            """
+            {
+              "venue": {
+                "id": "00000000-0000-0000-0000-000000000021",
+                "code": "JKLM2345",
+                "name": "主厅",
+                "city": "杭州",
+                "status": "ACTIVE"
+              },
+              "venues": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000021",
+                  "code": "JKLM2345",
+                  "name": "主厅",
+                  "city": "杭州",
+                  "status": "ACTIVE"
+                },
+                {
+                  "id": "00000000-0000-0000-0000-000000000021",
+                  "code": "JKLM2345",
+                  "name": "主厅",
+                  "city": "杭州",
+                  "status": "ACTIVE"
+                }
+              ],
+              "terminal": {"id": "terminal-1", "name": "入口终端"}
+            }
+            """.trimIndent()
+        )
+
+        val directory = parseTerminalInstallationDirectory(payload)
+
+        assertEquals("00000000-0000-0000-0000-000000000021", directory.currentVenue?.id)
+        assertEquals(1, directory.venues.size)
+        assertFalse(directory.registrationTokenRequired)
+    }
+
+    @Test
     fun choosingLocalUseAfterRegistrationClearsTheServerVenueBinding() {
         val local = prepareOnboardingIdentityForConnectionChoice(
             current = registeredIdentity().copy(

@@ -63,6 +63,28 @@ internal data class TerminalInstallationIdentity(
 }
 
 /**
+ * The venue directory returned before an unbound terminal chooses its owner.
+ * Venue identity is kept separate from [TerminalInstallationIdentity] so a
+ * directory response can never be mistaken for a completed binding.
+ */
+internal data class TerminalInstallationVenue(
+    val id: String,
+    val code: String,
+    val name: String,
+    val city: String = "",
+    val status: String = "ACTIVE"
+)
+
+internal data class TerminalInstallationDirectory(
+    val instanceId: String? = null,
+    val instanceCode: String? = null,
+    val instanceName: String? = null,
+    val venues: List<TerminalInstallationVenue> = emptyList(),
+    val currentVenue: TerminalInstallationVenue? = null,
+    val registrationTokenRequired: Boolean = false
+)
+
+/**
  * Diagnostic refreshes must not restart queue persistence or remote command processing.
  * Every field that can change the installation's online behavior remains part of this boundary.
  */
@@ -70,7 +92,10 @@ internal fun TerminalInstallationIdentity.runtimeEffectBoundary(): TerminalInsta
     copy(lastError = null, lastUpdatedAtMillis = null)
 
 internal sealed interface TerminalInstallationFetchResult {
-    data class Success(val identity: TerminalInstallationIdentity) : TerminalInstallationFetchResult
+    data class Success(
+        val identity: TerminalInstallationIdentity,
+        val directory: TerminalInstallationDirectory = TerminalInstallationDirectory()
+    ) : TerminalInstallationFetchResult
     data object UnsupportedServer : TerminalInstallationFetchResult
     data class Failure(val detail: String, val venueMismatch: Boolean = false) :
         TerminalInstallationFetchResult
@@ -333,12 +358,16 @@ internal class HttpTerminalInstallationClient(
     suspend fun register(
         venueName: String,
         terminalName: String,
-        expectedVenueId: String?
+        expectedVenueId: String?,
+        registrationToken: String? = null
     ): TerminalInstallationFetchResult = request(
         JSONObject().apply {
             put("venue_name", venueName.trim())
             put("terminal_name", terminalName.trim())
             if (expectedVenueId != null) put("venue_id", expectedVenueId)
+            if (!registrationToken.isNullOrBlank()) {
+                put("registration_token", registrationToken.trim())
+            }
         }
     )
 
@@ -424,7 +453,8 @@ internal class HttpTerminalInstallationClient(
                         connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                     )
                     TerminalInstallationFetchResult.Success(
-                        parseTerminalInstallationIdentity(payload)
+                        identity = parseTerminalInstallationIdentity(payload),
+                        directory = parseTerminalInstallationDirectory(payload)
                     )
                 } finally {
                     connection.disconnect()
@@ -570,21 +600,67 @@ internal fun parseSyncedSettingsResponse(responseCode: Int, body: String): Synce
 }
 
 internal fun parseTerminalInstallationIdentity(payload: JSONObject): TerminalInstallationIdentity {
-    val venue = payload.getJSONObject("venue")
-    val terminal = payload.getJSONObject("terminal")
-    val venueId = venue.getString("id").takeIf { runCatching { UUID.fromString(it) }.isSuccess }
-        ?: throw IllegalArgumentException("服务端返回的机厅 ID 无效")
-    val venueCode = venue.getString("code").trim().takeIf { it.matches(VENUE_CODE_PATTERN) }
-        ?: throw IllegalArgumentException("服务端返回的机厅编号无效")
+    val venue = parseTerminalInstallationVenue(payload.optJSONObject("venue"))
+    val terminal = payload.optJSONObject("terminal")
+        ?: throw IllegalArgumentException("服务端返回的终端信息无效")
     return TerminalInstallationIdentity(
-        venueId = venueId,
-        venueCode = venueCode,
-        venueName = venue.optionalIdentityName("name"),
+        venueId = venue?.id,
+        venueCode = venue?.code,
+        venueName = venue?.name.orEmpty(),
         terminalName = terminal.optionalIdentityName("name"),
-        registrationState = TerminalInstallationRegistrationState.REGISTERED,
+        registrationState = if (venue != null) {
+            TerminalInstallationRegistrationState.REGISTERED
+        } else {
+            TerminalInstallationRegistrationState.WAITING_FOR_SERVER
+        },
         onboardingCompleted = false,
         lastError = null,
         lastUpdatedAtMillis = System.currentTimeMillis()
+    )
+}
+
+internal fun parseTerminalInstallationDirectory(
+    payload: JSONObject
+): TerminalInstallationDirectory {
+    val instance = payload.optJSONObject("instance")
+    val currentVenue = parseTerminalInstallationVenue(payload.optJSONObject("venue"))
+    val venues = payload.optJSONArray("venues")
+        ?.let { array ->
+            (0 until array.length()).map { index ->
+                val item = array.optJSONObject(index)
+                    ?: throw IllegalArgumentException("服务端返回的机厅目录无效")
+                parseTerminalInstallationVenue(item)
+                    ?: throw IllegalArgumentException("服务端返回的机厅信息不完整")
+            }
+        }
+        .orEmpty()
+        .distinctBy(TerminalInstallationVenue::id)
+    return TerminalInstallationDirectory(
+        instanceId = instance?.optString("instance_id")?.trim()?.takeIf(String::isNotEmpty),
+        instanceCode = instance?.optString("code")?.trim()?.takeIf(String::isNotEmpty),
+        instanceName = instance?.optionalIdentityName("name")?.takeIf(String::isNotEmpty),
+        venues = venues,
+        currentVenue = currentVenue,
+        registrationTokenRequired = payload.optBoolean("registration_token_required", false)
+    )
+}
+
+private fun parseTerminalInstallationVenue(
+    venue: JSONObject?
+): TerminalInstallationVenue? {
+    if (venue == null) return null
+    val venueId = venue.optString("id").trim()
+        .takeIf { runCatching { UUID.fromString(it) }.isSuccess }
+        ?: throw IllegalArgumentException("服务端返回的机厅 ID 无效")
+    val venueCode = venue.optString("code").trim()
+        .takeIf { it.matches(VENUE_CODE_PATTERN) }
+        ?: throw IllegalArgumentException("服务端返回的机厅编号无效")
+    return TerminalInstallationVenue(
+        id = venueId,
+        code = venueCode,
+        name = venue.optionalIdentityName("name"),
+        city = venue.optionalIdentityName("city"),
+        status = venue.optString("status", "ACTIVE").trim().ifEmpty { "ACTIVE" }
     )
 }
 
