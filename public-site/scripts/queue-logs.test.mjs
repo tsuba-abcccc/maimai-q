@@ -43,6 +43,23 @@ test('persistent HTML is an error and a change to a kept profile is never repeat
   assert.equal(fetch.mock.callCount(), 4)
 })
 
+test('log response retries can use a fixed venue request function', async () => {
+  globalThis.window = { location: { href: 'https://example.test/' } }
+  const calls = []
+  const request = async (url, options) => {
+    calls.push({ url: String(url), venue: options.headers['X-Queue-Venue-ID'] })
+    return Response.json({ ok: true })
+  }
+  const response = await fetchApiResponse(
+    '/api/queue-logs?queue_id=first',
+    { headers: { 'X-Queue-Venue-ID': 'venue-a' } },
+    request
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(calls, [{ url: '/api/queue-logs?queue_id=first', venue: 'venue-a' }])
+  delete globalThis.window
+})
+
 test('a background refresh keeps earlier pages and their cursor only with an overlapping boundary', () => {
   const rows = (...ids) => ids.map((eventId) => ({ eventId }))
   const previous = rows('4', '3', '2', '1')

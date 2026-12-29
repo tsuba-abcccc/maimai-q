@@ -201,7 +201,7 @@
 
 | 检查 | 结果 |
 | --- | --- |
-| 服务端 `.venv/bin/python -m unittest test_app` | 530 项通过，包含 schema 9 时钟校验、保存、回流和旧协议回归 |
+| 服务端 `.venv/bin/python -m unittest test_app` | 541 项通过，包含 schema 9 时钟校验、保存、回流和旧协议回归 |
 | 安卓现场终端 `bash gradlew --offline --rerun-tasks -PENABLE_TERMINAL_BUILD=true :app:testTerminalDebugUnitTest` | 893 项通过 |
 | 安卓管理端 `bash gradlew --offline --rerun-tasks :app:testManagementDebugUnitTest :app:assembleManagementDebug` | 893 项通过，管理端 Debug 包构建成功 |
 

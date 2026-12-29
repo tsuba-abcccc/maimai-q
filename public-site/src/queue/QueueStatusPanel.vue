@@ -257,6 +257,7 @@ import {
 } from './queueSnapshot.js'
 import { concernsRegistration, refreshLogPages } from './queueLogPages.js'
 import { fetchApiResponse } from './fetchApiResponse.js'
+import { playerVenueFetch, readPlayerDirectory, resolvePlayerVenue } from './playerVenues.js'
 import {
   TEST_BEGUN_JOIN_TEXT,
   TEST_BEGUN_TITLE,
@@ -322,6 +323,10 @@ const businessHours = ref({
 })
 const terminal = ref(null)
 const venue = ref(null)
+// The directory is discovered before later queue reads. The visible selector is a separate
+// stage, so this state only pins requests to the venue already returned by the server.
+const playerVenueDirectory = ref(null)
+const playerVenue = ref(null)
 const capabilities = ref({})
 const testData = ref(false)
 // The queue of the test that is or was shown.
@@ -1151,7 +1156,7 @@ async function loadQueue(silent = false) {
   const timeout = window.setTimeout(() => controller.abort(), 5000)
 
   try {
-    const response = await fetch(QUEUE_API_URL, {
+    const response = await playerVenueRequest(QUEUE_API_URL, {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: controller.signal
@@ -1306,6 +1311,26 @@ function handlePlayerAccountQueueState(state) {
   if (state && playerAccountDialogVisible.value) loadQueue(true)
 }
 
+function playerVenueRequest(url, options = {}) {
+  const request = playerVenueFetch(playerVenue.value, (...args) => fetch(...args))
+  return request(url, options)
+}
+
+async function discoverPlayerVenueDirectory() {
+  try {
+    const directory = await readPlayerDirectory(QUEUE_API_URL)
+    if (!directory) return
+    playerVenueDirectory.value = directory
+    const selected = resolvePlayerVenue(directory, {
+      legacyCode: venue.value?.code || null
+    })
+    if (selected.kind === 'SELECTED') playerVenue.value = selected.venue
+  } catch {
+    // Old single-venue servers and temporarily unavailable directories keep the existing
+    // unscoped request path. A directory error must not hide the public queue.
+  }
+}
+
 // The profile this browser keeps, from the account page (W1, W3) or read below: the mark of
 // 我的排队 gives way to it (W1 says so), and its registrations are read at once.
 function handleKeptProfile(kept) {
@@ -1357,7 +1382,7 @@ async function refreshLoggedInPlayerQueue() {
     return
   }
   try {
-    const response = await fetch(`${PLAYER_ACCOUNT_API_URL}/queue`, {
+    const response = await playerVenueRequest(`${PLAYER_ACCOUNT_API_URL}/queue`, {
       credentials: 'include',
       cache: 'no-store',
       headers: { Accept: 'application/json' }
@@ -1376,7 +1401,7 @@ async function refreshLoggedInPlayerQueue() {
 async function refreshLoggedInPlayerSession() {
   if (playerAccountBindingToken.value) return
   try {
-    const response = await fetch(PLAYER_ACCOUNT_API_URL, {
+    const response = await playerVenueRequest(PLAYER_ACCOUNT_API_URL, {
       credentials: 'include',
       cache: 'no-store',
       headers: { Accept: 'application/json' }
@@ -1441,7 +1466,7 @@ async function fetchLogs(targetQueueId, before = null, limit = 50, registrationI
       cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: controller.signal
-    })
+    }, playerVenueRequest)
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const data = await response.json()
     return {
@@ -1499,7 +1524,7 @@ async function fetchLogEntryLayout(event, targetQueueId) {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: controller.signal
-    })
+    }, playerVenueRequest)
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const data = await response.json()
     return data?.log?.layout ?? null
@@ -4939,6 +4964,8 @@ onMounted(async () => {
   const onSiteConfirmed = takeOnSiteConfirmed()
   restoreMarkedSelf()
   await loadQueue()
+  await discoverPlayerVenueDirectory()
+  if (playerVenue.value) await loadQueue(true)
   await refreshLoggedInPlayerSession()
   // A page opened directly (a bookmark, a reload) starts as its entry would.
   playerAccountDialogVisible.value = pageRoute.name === 'account'
