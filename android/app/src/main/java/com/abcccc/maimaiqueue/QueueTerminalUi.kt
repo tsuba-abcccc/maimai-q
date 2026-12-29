@@ -13262,9 +13262,15 @@ private fun TerminalOnboardingScreen(
     var terminalNameDraft by remember(initialIdentity.terminalName) {
         mutableStateOf(initialIdentity.terminalName.ifBlank { DEFAULT_TERMINAL_NAME })
     }
+    var installationDirectory by remember { mutableStateOf<TerminalInstallationDirectory?>(null) }
+    var selectedVenueId by remember(initialIdentity.venueId) {
+        mutableStateOf(initialIdentity.venueId)
+    }
+    var registrationTokenDraft by remember { mutableStateOf("") }
     var preparedIdentity by remember(initialIdentity) { mutableStateOf(initialIdentity) }
     var submitting by remember { mutableStateOf(false) }
     var connectionFailure by remember { mutableStateOf<String?>(null) }
+    var directoryLoading by remember { mutableStateOf(false) }
 
     // Corrected only when it is saved (maintainer, 2026-11-29), as in the settings.
     val normalizedEndpoint = normalizeQueueSyncEndpoint(correctServerAddressInput(endpointDraft))
@@ -13275,6 +13281,48 @@ private fun TerminalOnboardingScreen(
     val identityValid = venueName.isNotEmpty() && terminalName.isNotEmpty() &&
         venueName.codePointCount(0, venueName.length) <= MAX_VENUE_NAME_CHARACTERS &&
         terminalName.codePointCount(0, terminalName.length) <= MAX_TERMINAL_NAME_CHARACTERS
+    val availableVenues = installationDirectory?.venues
+        ?.filter { it.status.equals("ACTIVE", ignoreCase = true) }
+        .orEmpty()
+    val selectedVenue = availableVenues.firstOrNull { it.id == selectedVenueId }
+    val venueSelectionRequired = useServer && availableVenues.size > 1
+    val registrationTokenRequired = useServer &&
+        installationDirectory?.registrationTokenRequired == true
+
+    LaunchedEffect(step, useServer) {
+        if (step != 2 || !useServer || !connectionValid) {
+            installationDirectory = null
+            directoryLoading = false
+            return@LaunchedEffect
+        }
+        directoryLoading = true
+        connectionFailure = null
+        when (val result = installationClient.fetch()) {
+            is TerminalInstallationFetchResult.Success -> {
+                installationDirectory = result.directory
+                val active = result.directory.venues.filter {
+                    it.status.equals("ACTIVE", ignoreCase = true)
+                }
+                selectedVenueId = when {
+                    result.identity.venueId != null &&
+                        active.any { it.id == result.identity.venueId } -> result.identity.venueId
+                    selectedVenueId != null && active.any { it.id == selectedVenueId } ->
+                        selectedVenueId
+                    active.size == 1 -> active.single().id
+                    else -> null
+                }
+            }
+            TerminalInstallationFetchResult.UnsupportedServer -> {
+                // Older single-venue servers keep the existing automatic path.
+                installationDirectory = TerminalInstallationDirectory()
+            }
+            is TerminalInstallationFetchResult.Failure -> {
+                installationDirectory = null
+                connectionFailure = result.detail
+            }
+        }
+        directoryLoading = false
+    }
 
     fun goTo(target: Int) {
         step = target.coerceIn(0, LAST_ONBOARDING_STEP)
@@ -13453,6 +13501,51 @@ private fun TerminalOnboardingScreen(
             onBack = goBack
         ) {
             Spacer(Modifier.height(2.dp))
+            if (useServer && (directoryLoading || availableVenues.size > 1 || registrationTokenRequired)) {
+                FlowSectionLabel("选择机厅")
+                when {
+                    directoryLoading -> FlowNote("正在读取机厅列表。")
+                    availableVenues.size > 1 -> {
+                        FlowListGroup {
+                            availableVenues.forEachIndexed { index, venue ->
+                                FlowListRow(
+                                    title = venue.name,
+                                    description = "机厅 ID　${venue.code}",
+                                    onClick = {
+                                        selectedVenueId = venue.id
+                                        venueNameDraft = venue.name
+                                        connectionFailure = null
+                                    },
+                                    leading = { RadioDot(selectedVenueId == venue.id) },
+                                    selected = selectedVenueId == venue.id,
+                                    dividerInset = FlowTextDividerInset.takeIf { index > 0 }
+                                )
+                            }
+                        }
+                    }
+                    selectedVenue != null -> FlowNote(
+                        "已选择：${selectedVenue.name}　机厅 ID　${selectedVenue.code}"
+                    )
+                }
+                if (registrationTokenRequired) {
+                    FlowSectionLabel("重新注册凭证")
+                    FlowNote("请向管理员获取 8 位凭证。")
+                    Spacer(Modifier.height(8.dp))
+                    FlowTextField(
+                        value = registrationTokenDraft,
+                        onValueChange = {
+                            registrationTokenDraft = it.filter(Char::isDigit).take(8)
+                            connectionFailure = null
+                        },
+                        placeholder = "输入 8 位凭证",
+                        isError = registrationTokenDraft.isNotEmpty() &&
+                            registrationTokenDraft.length != 8,
+                        height = 60.dp,
+                        fontSize = QueueTextSize.CardTitle,
+                        keyboardType = KeyboardType.Number
+                    )
+                }
+            }
             FlowSectionLabel("机厅名称")
             Spacer(Modifier.height(10.dp))
             FlowTextField(
@@ -13487,11 +13580,25 @@ private fun TerminalOnboardingScreen(
                     },
                     onClick = {
                         if (submitting) return@FlowPrimaryButton
+                        if (directoryLoading) {
+                            connectionFailure = "正在读取机厅列表，请稍后再试。"
+                            return@FlowPrimaryButton
+                        }
+                        if (venueSelectionRequired && selectedVenue == null) {
+                            connectionFailure = "请选择机厅。"
+                            return@FlowPrimaryButton
+                        }
+                        if (registrationTokenRequired && registrationTokenDraft.length != 8) {
+                            connectionFailure = "请输入 8 位重新注册凭证。"
+                            return@FlowPrimaryButton
+                        }
                         submitting = true
                         connectionFailure = null
                         coroutineScope.launch {
+                            val registrationVenueName = venueName
+                            val registrationVenueId = selectedVenue?.id ?: preparedIdentity.expectedServerVenueId
                             val base = preparedIdentity.copy(
-                                venueName = venueName,
+                                venueName = registrationVenueName,
                                 terminalName = terminalName,
                                 onboardingStep = 3,
                                 onboardingCompleted = false,
@@ -13499,9 +13606,11 @@ private fun TerminalOnboardingScreen(
                             )
                             val result = if (useServer) {
                                 installationClient.register(
-                                    venueName = venueName,
+                                    venueName = registrationVenueName,
                                     terminalName = terminalName,
-                                    expectedVenueId = base.expectedServerVenueId
+                                    expectedVenueId = registrationVenueId,
+                                    registrationToken = registrationTokenDraft
+                                        .takeIf { registrationTokenRequired }
                                 )
                             } else {
                                 null
@@ -13513,7 +13622,7 @@ private fun TerminalOnboardingScreen(
                                         onboardingStep = 3,
                                         venueBindingServerEndpoint = normalizedEndpoint,
                                         verifiedServerEndpoint = normalizedEndpoint,
-                                        venueName = venueName,
+                                        venueName = registrationVenueName,
                                         terminalName = terminalName
                                     )
                                 TerminalInstallationFetchResult.UnsupportedServer ->
