@@ -455,6 +455,15 @@ const mobileProfileCreationToken = ref('')
 const playerAccountBindingToken = ref('')
 const playerAccountDialogVisible = ref(false)
 const playerAccountFocusRegistrationId = ref('')
+// A QR link may name another venue on the same instance. It remains a candidate until the
+// player confirms it, including when the link was opened directly instead of scanned here.
+const qrVenueConfirmation = ref(null)
+const qrVenueError = ref(null)
+const qrVenueSelectionRequired = ref(false)
+const qrVenueSwitching = ref(false)
+const qrVenueFlowBlocked = computed(() => Boolean(
+  qrVenueConfirmation.value || qrVenueError.value || qrVenueSelectionRequired.value
+))
 let refreshTimer
 let clockTimer
 let onlineCommandTimer
@@ -1457,6 +1466,122 @@ async function retryPlayerVenue() {
   await discoverPlayerVenueDirectory()
   if (playerVenueDirectoryState.value === 'WAITING') return
   await loadQueue()
+}
+
+function activeQrParameter() {
+  if (mobileRegistrationToken.value) return 'mobile_registration'
+  if (mobileProfileCreationToken.value) return 'player_profile_creation'
+  if (playerAccountBindingToken.value) return 'account_binding'
+  if (onSiteCode.value) return 'on_site'
+  if (operationConfirmationToken.value) return 'operation_confirmation'
+  return ''
+}
+
+function qrVenueUnavailableError() {
+  return {
+    title: '无法继续使用这张二维码',
+    detail: '这张二维码已经失效。如需继续，请重新扫描现场终端上正在显示的二维码。'
+  }
+}
+
+function prepareQrVenueFlow(scannedCode) {
+  qrVenueConfirmation.value = null
+  qrVenueError.value = null
+  qrVenueSelectionRequired.value = false
+  if (!scannedCode) {
+    if (playerVenueDirectoryState.value === 'WAITING') {
+      qrVenueSelectionRequired.value = true
+      playerVenuePickerOpen.value = true
+      return
+    }
+    if (playerVenueDirectoryState.value === 'ERROR' && !playerVenue.value) {
+      qrVenueError.value = playerVenueDirectory.value?.venues?.length === 0
+        ? { title: '当前没有可用的机厅', detail: '请稍后重试。' }
+        : qrVenueUnavailableError()
+    }
+    return
+  }
+  if (!playerVenueDirectory || playerVenueDirectoryState.value === 'LEGACY') {
+    if (playerVenue.value?.code === scannedCode) return
+    qrVenueError.value = qrVenueUnavailableError()
+    return
+  }
+  const resolved = resolvePlayerVenue(playerVenueDirectory, {
+    currentKey: playerVenue.value?.key || null,
+    scannedCode
+  })
+  if (resolved.kind === 'CONFIRM_SCAN') {
+    playerVenuePickerOpen.value = false
+    qrVenueConfirmation.value = { parameter: activeQrParameter(), venue: resolved.venue }
+  } else if (resolved.kind === 'UNAVAILABLE') {
+    qrVenueError.value = qrVenueUnavailableError()
+  }
+}
+
+function removeQrVenueQuery() {
+  const url = new URL(window.location.href)
+  url.searchParams.delete('venue')
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+}
+
+function clearQrFlowQuery() {
+  const url = new URL(window.location.href)
+  for (const key of ['mobile_registration', 'player_profile_creation', 'account_binding', 'on_site', 'operation_confirmation', 'venue', 'machine']) {
+    url.searchParams.delete(key)
+  }
+  url.hash = ''
+  window.history.replaceState({}, '', `${url.pathname}${url.search}`)
+}
+
+function continueQrFlow() {
+  qrVenueSelectionRequired.value = false
+  qrVenueError.value = null
+  removeQrVenueQuery()
+  if (playerAccountBindingToken.value) {
+    const url = new URL(window.location.href)
+    url.searchParams.delete('account_binding')
+    url.hash = '#/account'
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+    replacePage('account')
+  }
+}
+
+async function confirmQrVenue() {
+  const target = qrVenueConfirmation.value?.venue
+  if (!target || qrVenueSwitching.value) return
+  qrVenueSwitching.value = true
+  try {
+    await selectPlayerVenue(target)
+    qrVenueConfirmation.value = null
+    continueQrFlow()
+  } finally {
+    qrVenueSwitching.value = false
+  }
+}
+
+async function selectQrVenueForFlow(target) {
+  if (!target || qrVenueSwitching.value) return
+  qrVenueSwitching.value = true
+  try {
+    await selectPlayerVenue(target)
+    continueQrFlow()
+  } finally {
+    qrVenueSwitching.value = false
+  }
+}
+
+function cancelQrVenueFlow() {
+  qrVenueConfirmation.value = null
+  qrVenueError.value = null
+  qrVenueSelectionRequired.value = false
+  mobileRegistrationToken.value = ''
+  mobileProfileCreationToken.value = ''
+  playerAccountBindingToken.value = ''
+  onSiteCode.value = ''
+  onSiteMachine.value = ''
+  operationConfirmationToken.value = ''
+  clearQrFlowQuery()
+  window.location.replace(`${window.location.pathname}${window.location.search}`)
 }
 
 // The profile this browser keeps, from the account page (W1, W3) or read below: the mark of
@@ -5085,14 +5210,11 @@ onMounted(async () => {
   playerAccountBindingToken.value = query.get('account_binding') || ''
   // 确认在现场终端操作: shown over the queue, which loads as usual behind it.
   operationConfirmationToken.value = query.get('operation_confirmation') || ''
-  if (playerAccountBindingToken.value) {
-    const url = new URL(window.location.href)
-    url.searchParams.delete('account_binding')
-    url.hash = '#/account'
-    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
-    replacePage('account')
-  }
-  if (mobileRegistrationToken.value || onSiteCode.value || mobileProfileCreationToken.value) {
+  if (mobileRegistrationToken.value || onSiteCode.value || mobileProfileCreationToken.value ||
+      playerAccountBindingToken.value || operationConfirmationToken.value) {
+    await discoverPlayerVenueDirectory()
+    prepareQrVenueFlow(query.get('venue') || '')
+    if (!qrVenueFlowBlocked.value) continueQrFlow()
     await nextTick()
     return
   }
@@ -5142,10 +5264,39 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <MobileRegistrationFlow v-if="mobileRegistrationToken || onSiteCode" :token="mobileRegistrationToken"
+  <div v-if="qrVenueFlowBlocked" class="q-app q-white">
+    <div class="q-shell">
+      <div v-if="qrVenueConfirmation" class="q-dim" @click.self="cancelQrVenueFlow">
+        <section class="q-dialog" role="alertdialog" aria-modal="true" aria-label="这张二维码来自另一机厅">
+          <h2 class="q-dialog-title">这张二维码来自另一机厅</h2>
+          <div class="q-rows is-framed">
+            <div class="q-r"><span>机厅名称</span><b>{{ qrVenueConfirmation.venue.name || '未命名机厅' }}</b></div>
+            <div class="q-r"><span>机厅 ID</span><b>{{ qrVenueConfirmation.venue.code }}</b></div>
+          </div>
+          <div class="q-confirm-row">
+            <button class="q-secondary" type="button" :disabled="qrVenueSwitching" @click="cancelQrVenueFlow">取消</button>
+            <button class="q-primary" type="button" :disabled="qrVenueSwitching" @click="confirmQrVenue">确认并切换机厅</button>
+          </div>
+        </section>
+      </div>
+      <section v-else-if="qrVenueSelectionRequired" class="q-state" aria-live="polite">
+        <h2>请选择机厅</h2>
+        <PlayerVenuePicker :directory="playerVenueDirectory" :current="playerVenue" :open="playerVenuePickerOpen"
+          :list-id="'qr-player-venue-options'" @toggle="playerVenuePickerOpen = !playerVenuePickerOpen"
+          @select="selectQrVenueForFlow" />
+      </section>
+      <section v-else-if="qrVenueError" class="q-state" role="alert">
+        <h2>{{ qrVenueError.title }}</h2>
+        <p>{{ qrVenueError.detail }}</p>
+        <button class="q-primary" type="button" @click="cancelQrVenueFlow">返回排队状态</button>
+      </section>
+    </div>
+  </div>
+  <MobileRegistrationFlow v-else-if="mobileRegistrationToken || onSiteCode" :token="mobileRegistrationToken"
     :on-site-code="onSiteCode" :on-site-machine="onSiteMachine"
     :request="playerVenueRequestFor(playerVenue)" />
-  <MobileProfileCreationFlow v-else-if="mobileProfileCreationToken" :token="mobileProfileCreationToken" />
+  <MobileProfileCreationFlow v-else-if="mobileProfileCreationToken" :token="mobileProfileCreationToken"
+    :request="playerVenueRequestFor(playerVenue)" />
   <div v-else class="q-app" :class="{ 'q-white': pageIsWhite }">
     <div class="q-shell">
 

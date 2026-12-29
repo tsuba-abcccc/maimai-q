@@ -8,7 +8,8 @@ import MoreIconText from './MoreIconText.vue'
 import { notificationSettings } from './notificationKinds.js'
 
 const props = defineProps({
-  token: { type: String, required: true }
+  token: { type: String, required: true },
+  request: { type: Function, default: null }
 })
 
 const QUEUE_API_URL = import.meta.env.VITE_QUEUE_STATUS_API_URL ||
@@ -74,7 +75,7 @@ function updateSetting({ key, value }) {
 }
 
 async function requestJson(url, options = {}) {
-  const response = await fetch(url, {
+  const response = await (props.request || fetch)(url, {
     cache: 'no-store',
     credentials: 'include',
     headers: { Accept: 'application/json', ...(options.headers || {}) },
