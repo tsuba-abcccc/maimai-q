@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote_plus, urlencode, urlsplit
 from uuid import UUID, uuid4
 
 from flask import (
@@ -4895,6 +4895,23 @@ def serialize_player_account(account: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+QR_LINK_PARAMETERS = frozenset({
+    "venue", "venue_id", "machine", "on_site", "mobile_registration",
+    "player_profile_creation", "account_binding", "operation_confirmation",
+})
+
+
+def terminal_qr_link(site_url: str, venue_code: str, **action: str) -> str:
+    """Keep deployment-specific query bytes and fragments, replace stale QR context."""
+    site = urlsplit(site_url)
+    query = [
+        item for item in site.query.split("&")
+        if item and unquote_plus(item.partition("=")[0]) not in QR_LINK_PARAMETERS
+    ]
+    query.append(urlencode({"venue": venue_code, **action}))
+    return site._replace(query="&".join(query)).geturl()
+
+
 def create_player_binding_session():
     source = request.get_json(silent=True)
     if not isinstance(source, dict):
@@ -5031,12 +5048,7 @@ def create_player_binding_session():
             ),
         )
         connection.commit()
-    separator = "&" if "?" in site_url else "?"
-    binding_url = (
-        f"{site_url}{separator}{urlencode({'account_binding': binding_token})}"
-        if site_url
-        else None
-    )
+    binding_url = terminal_qr_link(site_url, venue["venue_code"], account_binding=binding_token)
     return jsonify(
         {
             "binding_id": binding_id,
@@ -5399,7 +5411,6 @@ def serialize_player_profile_creation_session(
     site_url = current_app.config["PLAYER_ACCOUNT_SITE_URL"] or current_app.config[
         "PUBLIC_SITE_URL"
     ]
-    separator = "&" if "?" in site_url else "?"
     return {
         "session_id": row["session_id"],
         "status": row["status"],
@@ -5409,8 +5420,7 @@ def serialize_player_profile_creation_session(
         # The settings of 排队通知 may be given as the four kinds (read_all_notice_settings).
         "four_notification_kinds": True,
         "profile_creation_url": (
-            f"{site_url}{separator}"
-            f"{urlencode({'player_profile_creation': row['session_token']})}"
+            terminal_qr_link(site_url, row["venue_code"], player_profile_creation=row["session_token"])
             if site_url
             else None
         ),
@@ -11079,7 +11089,7 @@ def resolve_request_venue(connection: sqlite3.Connection) -> sqlite3.Row:
         raise VenueError("VENUE_MISMATCH", "指定的机厅与二维码所属的机厅不一致。")
     venue_id = venue_id or token_venue
     if "venue" in request.args:
-        codes = {value.strip().upper() for value in request.args.getlist("venue")}
+        codes = [value.strip().upper() for value in request.args.getlist("venue")]
         if len(codes) != 1 or "" in codes:
             raise VenueError("VENUE_CODE_INVALID", "机厅编号无效。", 400)
         row = connection.execute(
@@ -16783,6 +16793,7 @@ def create_mobile_registration_session():
     expires_at = now + max(60, current_app.config["MOBILE_SESSION_TTL_SECONDS"])
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
+        venue = read_active_venue(connection)
         cleanup_mobile_registration_sessions(connection, now)
         existing = connection.execute(
             "SELECT * FROM mobile_registration_session WHERE session_id = ?",
@@ -16790,7 +16801,7 @@ def create_mobile_registration_session():
         ).fetchone()
         if existing is not None:
             if (
-                existing["venue_id"] != read_active_venue(connection)["venue_id"]
+                existing["venue_id"] != venue["venue_id"]
                 or existing["queue_id"] != queue_id
                 or existing["device_id"] != device_id
                 or existing["machine_id"] != machine_id
@@ -16801,11 +16812,11 @@ def create_mobile_registration_session():
             ):
                 return jsonify({"ok": False, "error": "request_id 已用于其他登记会话。"}), 409
             connection.commit()
-            return jsonify(serialize_mobile_session(existing)), 200
+            return jsonify(serialize_mobile_session(existing, venue["venue_code"])), 200
 
         snapshot_row = connection.execute(
             "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
-            (read_active_venue(connection)["venue_id"],),
+            (venue["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
@@ -16851,7 +16862,7 @@ def create_mobile_registration_session():
             VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
             """,
             (
-                read_active_venue(connection)["venue_id"],
+                venue["venue_id"],
                 session_id,
                 session_token,
                 queue_id,
@@ -16867,7 +16878,7 @@ def create_mobile_registration_session():
             "SELECT * FROM mobile_registration_session WHERE session_id = ?",
             (session_id,),
         ).fetchone()
-    return jsonify(serialize_mobile_session(created)), 201
+    return jsonify(serialize_mobile_session(created, venue["venue_code"])), 201
 
 
 ON_SITE_CODE_LIMITER = SlidingWindowLimiter()
@@ -16926,7 +16937,7 @@ def read_on_site_code_settings():
             "ok": True,
             "venue": serialize_venue(venue),
             "version": 1,
-            "site_url": site_url or None,
+            "site_url": terminal_qr_link(site_url, venue["venue_code"]) if site_url else None,
             "step_seconds": JOIN_CODE_STEP_SECONDS,
             # The terminal counts the minutes by the server's clock, so that a terminal clock
             # that is a little off does not make its codes stale.
@@ -17169,16 +17180,17 @@ def open_on_site_code_once(
     now = time.time()
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
+        venue = read_active_venue(connection)
         cleanup_mobile_registration_sessions(connection, int(now))
         existing = connection.execute(
             "SELECT * FROM mobile_registration_session WHERE session_id = ?",
             (request_id,),
         ).fetchone()
         if existing is not None:
-            if existing["venue_id"] != read_active_venue(connection)["venue_id"]:
+            if existing["venue_id"] != venue["venue_id"]:
                 raise VenueError("REQUEST_ID_CONFLICT", "这个请求编号已用于其他操作。")
             connection.commit()
-            return jsonify({"kind": "JOIN", **serialize_mobile_session(existing)}), 200
+            return jsonify({"kind": "JOIN", **serialize_mobile_session(existing, venue["venue_code"])}), 200
         current = current_player_account_session(connection)
         if current is not None:
             expire_pending_commands(connection, int(now))
@@ -17188,7 +17200,7 @@ def open_on_site_code_once(
             return sent_before
         snapshot_row = connection.execute(
             "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
-            (read_active_venue(connection)["venue_id"],),
+            (venue["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.commit()
@@ -17342,7 +17354,7 @@ def open_on_site_code_once(
             VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
             """,
             (
-                read_active_venue(connection)["venue_id"],
+                venue["venue_id"],
                 request_id,
                 session_token,
                 snapshot_row["queue_id"],
@@ -17359,7 +17371,7 @@ def open_on_site_code_once(
             (request_id,),
         ).fetchone()
         connection.commit()
-    return jsonify({"kind": "JOIN", **serialize_mobile_session(created)}), 201
+    return jsonify({"kind": "JOIN", **serialize_mobile_session(created, venue["venue_code"])}), 201
 
 
 # The refusals of a new registration after which the terminal's code still checks a player in:
@@ -17500,7 +17512,7 @@ def create_on_site_check_in_command(
     }, 202
 
 
-def serialize_mobile_session(row: sqlite3.Row) -> dict[str, Any]:
+def serialize_mobile_session(row: sqlite3.Row, venue_code: str) -> dict[str, Any]:
     token = row["session_token"]
     return {
         "session_id": row["session_id"],
@@ -17514,8 +17526,8 @@ def serialize_mobile_session(row: sqlite3.Row) -> dict[str, Any]:
         "command_id": row["command_id"],
         "created_at": row["created_at"] * 1000,
         "expires_at": row["expires_at"] * 1000,
-        "registration_url": (
-            f"{current_app.config['PUBLIC_SITE_URL']}?mobile_registration={token}"
+        "registration_url": terminal_qr_link(
+            current_app.config["PUBLIC_SITE_URL"], venue_code, mobile_registration=token
         ),
     }
 
@@ -27098,10 +27110,8 @@ def operation_confirmation_site_url() -> str:
     ).strip()
 
 
-def operation_confirmation_link(token: str) -> str:
-    site_url = operation_confirmation_site_url()
-    separator = "&" if "?" in site_url else "?"
-    return f"{site_url}{separator}{urlencode({'operation_confirmation': token})}"
+def operation_confirmation_link(token: str, venue_code: str) -> str:
+    return terminal_qr_link(operation_confirmation_site_url(), venue_code, operation_confirmation=token)
 
 
 def create_operation_confirmation():
@@ -27148,6 +27158,7 @@ def create_operation_confirmation():
     now = int(time.time())
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
+        venue = read_active_venue(connection)
         profile_scope_id = active_profile_scope_id(connection)
         # 允许现场终端编辑资料 for 编辑玩家资料, 允许现场终端操作登记 for the queue's operations.
         allowed_column = (
@@ -27195,7 +27206,9 @@ def create_operation_confirmation():
             (device_id, request_id),
         ).fetchone()
         if existing is not None:
-            if any(existing[key] != value for key, value in described.items()):
+            if existing["venue_id"] != venue["venue_id"] or any(
+                existing[key] != value for key, value in described.items()
+            ):
                 connection.rollback()
                 return jsonify({"ok": False, "error": "request_id 已用于其他命令。"}), 409
             status = operation_confirmation_status(existing, now)
@@ -27220,7 +27233,7 @@ def create_operation_confirmation():
                 {
                     "confirmation_id": existing["confirmation_id"],
                     "status": "PENDING",
-                    "link": operation_confirmation_link(token),
+                    "link": operation_confirmation_link(token, venue["venue_code"]),
                     "expires_at": existing["expires_at"] * 1000,
                 }
             ), 201
@@ -27235,7 +27248,7 @@ def create_operation_confirmation():
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
             """,
             (
-                read_active_venue(connection)["venue_id"],
+                venue["venue_id"],
                 confirmation_id,
                 request_id,
                 device_id,
@@ -27258,7 +27271,7 @@ def create_operation_confirmation():
         {
             "confirmation_id": confirmation_id,
             "status": "PENDING",
-            "link": operation_confirmation_link(token),
+            "link": operation_confirmation_link(token, venue["venue_code"]),
             "expires_at": expires_at * 1000,
         }
     ), 201

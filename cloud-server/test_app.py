@@ -12,7 +12,7 @@ from io import BytesIO
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import MagicMock, patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import json
@@ -730,10 +730,52 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual(201, issued.status_code, issued.get_json())
         session = issued.get_json()
         self.assertEqual(self.second["id"], session["venue_id"])
+        self.assertEqual(
+            {"venue": [self.second["code"]], "mobile_registration": [session["session_token"]]},
+            parse_qs(urlsplit(session["registration_url"]).query),
+        )
         path = "/api/queue-mobile/sessions/" + session["session_token"]
         self.assertEqual(200, self.client.get(path).status_code)
         self.assertEqual(200, self.client.get(path + self.b).status_code)
         self.assertEqual("VENUE_MISMATCH", self.client.get(path + self.a).get_json()["code"])
+
+    def test_multi_qr_links_keep_query_fragment_and_issuing_venue_on_retry(self):
+        self.two_snapshots()
+        self.app.config["PUBLIC_SITE_URL"] = (
+            "https://queue.example.test/queue-status?key=a%2Bb&key=%23&empty="
+            "&%76enue=OLD&venue=STALE&venue_id=internal&machine=A&account_binding=old#queue"
+        )
+        expected = {"key": ["a+b", "#"], "empty": [""], "venue": [self.second["code"]]}
+        settings = self.client.get("/api/queue-terminal/on-site-code", headers=self.second_headers)
+        site = urlsplit(settings.get_json()["site_url"])
+        self.assertEqual(expected, parse_qs(site.query, keep_blank_values=True))
+        self.assertEqual("queue", site.fragment)
+
+        body = {"request_id": str(UUID(int=995)),
+                "code": self.on_site_code(device_id="terminal-2", machine_id="B"), "machine_id": "B"}
+        path = "/api/queue-mobile/on-site"
+        self.assertEqual("VENUE_ID_REQUIRED", self.client.post(path, json=body).get_json()["code"])
+        self.assertEqual("VENUE_CODE_INVALID", self.client.post(
+            path + self.b + "&venue=" + self.second["code"], json=body
+        ).get_json()["code"])
+        for status in (201, 200):
+            answer = self.client.post(path + self.b, json=body)
+            self.assertEqual(status, answer.status_code, answer.get_json())
+            data = answer.get_json()
+            self.assertEqual("B", data["machine_id"])
+            link = urlsplit(data["registration_url"])
+            self.assertEqual("queue", link.fragment)
+            self.assertEqual({**expected, "mobile_registration": [data["session_token"]]},
+                             parse_qs(link.query, keep_blank_values=True))
+        self.assertEqual("REQUEST_ID_CONFLICT", self.client.post(path + self.a, json=body).get_json()["code"])
+
+    def test_multi_qr_disabled_venue_cannot_open_on_site_code(self):
+        self.make_two_venues()
+        response = self.client.post(self.path_b + "/disable", headers=self.admin_b)
+        self.assertEqual(200, response.status_code, response.get_json())
+        answer = self.client.post("/api/queue-mobile/on-site" + self.b,
+                                  json={"request_id": str(UUID(int=998)), "code": self.on_site_code()})
+        self.assertEqual("VENUE_DISABLED", answer.get_json()["code"])
 
     def test_multi_test_session_leaves_the_other_venue_live(self):
         self.two_snapshots()
@@ -1152,6 +1194,10 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual(204, published.status_code)
         self.assertEqual(201, binding.status_code)
         token = binding.get_json()["binding_token"]
+        self.assertEqual(
+            {"venue": [self.sql("SELECT venue_code FROM venue")[0][0]], "account_binding": [token]},
+            parse_qs(urlsplit(binding.get_json()["binding_url"]).query),
+        )
         completed = self.client.post(
             f"/api/player-account/bindings/{token}/complete",
             json={"password": "first-password"},
@@ -2140,7 +2186,8 @@ class QueueStatusApiTest(unittest.TestCase):
         answer = self.client.get("/api/queue-terminal/on-site-code", headers=self.headers)
         self.assertEqual(200, answer.status_code)
         payload = answer.get_json()
-        self.assertEqual("https://queue.example.test/queue-status", payload["site_url"])
+        self.assertEqual("https://queue.example.test/queue-status?venue=" + payload["venue"]["code"],
+                         payload["site_url"])
         self.assertEqual(60, payload["step_seconds"])
         self.assertGreaterEqual(payload["server_time"], before)
         self.assertEqual(
@@ -2595,6 +2642,8 @@ class QueueStatusApiTest(unittest.TestCase):
         )
         self.assertEqual(201, session_response.status_code, session_response.get_json())
         session = session_response.get_json()
+        self.assertEqual([session["venue"]["code"]],
+                         parse_qs(urlsplit(session["profile_creation_url"]).query)["venue"])
         self.assertIn("player_profile_creation=", session["profile_creation_url"])
         token = session["profile_creation_url"].split("player_profile_creation=", 1)[1]
 
@@ -15011,7 +15060,9 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual(201, created.status_code)
         token = created.get_json()["session_token"]
         registration_url = created.get_json()["registration_url"]
-        self.assertIn("/queue-status?mobile_registration=", registration_url)
+        self.assertEqual("/queue-status", urlsplit(registration_url).path)
+        self.assertEqual([created.get_json()["session_token"]],
+                         parse_qs(urlsplit(registration_url).query)["mobile_registration"])
         self.assertNotIn("abcccc.top", registration_url)
 
         opened = self.client.get(f"/api/queue-mobile/sessions/{token}", query_string={"remembered": self.profile_id})
@@ -22254,7 +22305,8 @@ class QueueStatusApiTest(unittest.TestCase):
         payload = created.get_json()
         self.assertEqual({"confirmation_id", "status", "link", "expires_at"}, set(payload))
         self.assertEqual("PENDING", payload["status"])
-        prefix = "https://queue.example.test/queue-status?operation_confirmation="
+        venue_code = self.sql("SELECT venue_code FROM venue")[0][0]
+        prefix = f"https://queue.example.test/queue-status?venue={venue_code}&operation_confirmation="
         self.assertTrue(payload["link"].startswith(prefix), payload["link"])
         token = payload["link"][len(prefix):]
         self.assertGreaterEqual(payload["expires_at"], (before + 120) * 1000)

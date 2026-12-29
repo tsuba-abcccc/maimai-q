@@ -637,7 +637,12 @@ internal fun RegistrationApp() {
     var botFriendPromptQq by remember { mutableStateOf<String?>(null) }
     // The on-site codes (S7): what the server says is needed to draw them, and whether step 2's
     // code is shown enlarged.
-    var onSiteCodes by remember { mutableStateOf<OnSiteCodes?>(null) }
+    // Stop displaying the previous venue's code immediately, even if the next fetch fails.
+    val onSiteCodeState = remember(
+        terminalInstallation.instanceId, terminalInstallation.expectedServerVenueId,
+        queueRuleSettings.queueSyncEndpoint, queueRuleSettings.queueSyncToken
+    ) { mutableStateOf<OnSiteCodes?>(null) }
+    var onSiteCodes by onSiteCodeState
     var onSiteCodeEnlarged by remember { mutableStateOf(false) }
     var playerProfileCreationSession by remember {
         mutableStateOf<PlayerProfileCreationSession?>(null)
@@ -7472,7 +7477,7 @@ internal fun RegistrationApp() {
         queueRuleSettings.websiteSyncEnabled &&
         queueCommandClient.isConfigured &&
         terminalInstallation.allowsOnlineAccess(queueRuleSettings.queueSyncEndpoint)
-    LaunchedEffect(queueCommandClient, onSiteCodesUsable, terminalInstallation.expectedServerVenueId) {
+    LaunchedEffect(queueCommandClient, onSiteCodesUsable, onSiteCodeState) {
         if (!onSiteCodesUsable) {
             onSiteCodes = null
             return@LaunchedEffect

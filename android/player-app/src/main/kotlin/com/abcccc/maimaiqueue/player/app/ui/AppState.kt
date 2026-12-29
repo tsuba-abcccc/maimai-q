@@ -1386,12 +1386,7 @@ class AppState(private val context: Context) {
                     return
                 }
                 openScanJoin(
-                    QrLink(
-                        kind = QrLinkKind.MOBILE_REGISTRATION,
-                        token = answer.sessionToken,
-                        link = answer.registrationUrl ?: link.link,
-                        serverOrigin = link.serverOrigin
-                    ),
+                    link.forRegistration(answer.sessionToken, answer.registrationUrl),
                     justOpened = true,
                     queue = queue
                 )

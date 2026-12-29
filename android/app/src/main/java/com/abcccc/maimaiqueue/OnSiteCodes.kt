@@ -1,8 +1,18 @@
 package com.abcccc.maimaiqueue
 
+import java.net.URLDecoder
 import java.util.Base64
+import org.json.JSONObject
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+
+/** A server before venue registration may omit the whole venue object. */
+internal fun onSiteVenueCode(payload: JSONObject, expectedVenueId: String?): String? {
+    if (!payload.has("venue")) return null
+    val venue = requireNotNull(parseTerminalInstallationVenue(payload.getJSONObject("venue")))
+    require(venue.status == "ACTIVE" && (expectedVenueId == null || venue.id == expectedVenueId))
+    return venue.code
+}
 
 /**
  * The terminal's on-site codes (1.1.0, server S7; mockup docs/mockups/join-qr-mockup.html): a link
@@ -29,7 +39,8 @@ internal class OnSiteCodes(
     private val deviceId: String,
     private val stepMillis: Long,
     /** The server's clock minus this tablet's, so that the minutes are the server's. */
-    private val serverOffsetMillis: Long
+    private val serverOffsetMillis: Long,
+    private val venueCode: String? = null
 ) {
     /** The minute of [nowMillis] by the server's clock. */
     fun step(nowMillis: Long): Long = Math.floorDiv(nowMillis + serverOffsetMillis, stepMillis)
@@ -40,10 +51,18 @@ internal class OnSiteCodes(
 
     /** The link of the code of [step], for [machineId] or for no machine (home page, step 1). */
     fun link(step: Long, machineId: MachineId?): String = buildString {
-        append(siteUrl)
-        append(if ('?' in siteUrl) '&' else '?')
+        val base = siteUrl.substringBefore('#')
+        append(base.substringBefore('?')).append('?')
+        // Match the server's URL builder without re-encoding deployment parameters.
+        for (part in base.substringAfter('?', "").split('&')) {
+            val key = part.substringBefore('=')
+            val decoded = runCatching { URLDecoder.decode(key, "UTF-8") }.getOrDefault(key)
+            if (part.isNotEmpty() && decoded !in QR_PARAMETERS) append(part).append('&')
+        }
+        if (venueCode != null) append("venue=").append(venueCode).append('&')
         append(PARAMETER).append('=').append(code(step, machineId?.name))
         if (machineId != null) append("&machine=").append(machineId.name)
+        if ('#' in siteUrl) append('#').append(siteUrl.substringAfter('#'))
     }
 
     fun code(step: Long, machineId: String?): String = "$step.${signature(key, deviceId, step, machineId)}"
@@ -64,6 +83,10 @@ internal class OnSiteCodes(
 
         /** The link's parameter, as the website and the player app read it. */
         const val PARAMETER = "on_site"
+        private val QR_PARAMETERS = setOf(
+            "venue", "venue_id", "machine", PARAMETER, "mobile_registration",
+            "player_profile_creation", "account_binding", "operation_confirmation"
+        )
         private const val KEY_LABEL = "maimai-q/on-site-code/v1"
 
         fun key(syncToken: String): ByteArray =

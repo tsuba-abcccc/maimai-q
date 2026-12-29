@@ -652,7 +652,7 @@ internal fun parseTerminalInstallationDirectory(
     )
 }
 
-private fun parseTerminalInstallationVenue(
+internal fun parseTerminalInstallationVenue(
     venue: JSONObject?
 ): TerminalInstallationVenue? {
     if (venue == null) return null

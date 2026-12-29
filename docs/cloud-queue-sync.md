@@ -27,7 +27,7 @@
 
 版本 `1` 至 `7` 的上传走单机厅兼容路径：不核对机厅，快照归入服务端当前机厅，缺少的新字段按下文各版本的默认值补齐。
 
-终端只在持有服务端签发的机厅 ID 时使用当前版本 9，否则使用版本 7，不会构造更低版本的请求体。服务端以 `400` 返回错误文本 `不支持的队列数据版本` 或 `不支持的队列协议版本` 时，终端按版本 9、8、7 逐级降级并立即重发一次；判断依据是 `error` 文本，不是 `code`。这样可以让持有机厅身份的终端继续使用支持 schema 8 但尚未支持 schema 9 的旧服务端。版本 7 的请求不含 `venue`、`terminal.name` 和 `X-Queue-Venue-ID`，玩家资料也只上传版本 7 的字段。降级结果只保存在内存中，由快照上传和终端回流接口共用，服务端地址、令牌或是否持有机厅 ID 发生变化时重置。
+终端只在持有服务端签发的机厅 ID 时使用当前版本 9，否则使用版本 7，不会构造更低版本的请求体。服务端以 `400` 返回错误文本 `不支持的队列数据版本` 或 `不支持的队列协议版本` 时，终端按版本 9、8、7 逐级降级并立即重发一次；判断依据是 `error` 文本，不是 `code`。这样可以让持有机厅身份的终端继续使用支持 schema 8 但尚未支持 schema 9 的旧服务端。版本 7 的请求不含 `venue`、`terminal.name` 和 `X-Queue-Venue-ID`，玩家资料也只上传版本 7 的字段。降级结果只保存在内存中，由快照上传和终端回流接口共用，服务端地址、令牌或目标机厅 ID 发生变化时重置。
 
 版本 3 增加私有玩家资料、当前登记联系信息、QQ Bot 联动状态和营业时间计算结果。版本 4 继续增加：
 
@@ -1520,7 +1520,7 @@ Vary: Origin
 {
   "binding_id": "22222222-3333-4444-8555-666666666666",
   "binding_token": "<一次性令牌>",
-  "binding_url": "https://example.com/queue-status?account_binding=<一次性令牌>",
+  "binding_url": "https://example.com/queue-status?venue=QY234567&account_binding=<一次性令牌>",
   "expires_at": 1784681600000,
   "profile": {
     "profile_id": "37e41698-46f8-489b-92dc-d29c71f00f7d",
@@ -1611,7 +1611,7 @@ Vary: Origin
   "created_at": 1784681000000,
   "expires_at": 1784681600000,
   "profile_id": null,
-  "profile_creation_url": "https://example.com/queue-status?player_profile_creation=<一次性令牌>",
+  "profile_creation_url": "https://example.com/queue-status?venue=QY234567&player_profile_creation=<一次性令牌>",
   "venue": {
     "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
     "code": "ABCD2345",
@@ -2179,7 +2179,7 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 
 终端接口（同步令牌和终端请求头，与其他 `/api/queue-terminal/*` 相同）：
 
-- `POST /api/queue-terminal/operation-confirmations`，请求体为 `request_id`、`queue_id`、`machine_id`、`registration_ids`（一至两份）、`profile_ids`（一至两份资料 UUID）、`operation`（`CHANGE_PREFERENCE`、`TRANSFER_MACHINE`、`POSTPONE` 或 `LEAVE_QUEUE`）、`display_name`（不超过 `60` 字）、`position_label`（不超过 `120` 字）、`operation_label`（不超过 `60` 字），不接受其他键。所涉资料都没有关闭 `terminal_operation_allowed`（或没有绑定账户）时返回 `200` `{"status": "NOT_REQUIRED"}`。网页端地址（`QUEUE_PLAYER_ACCOUNT_SITE_URL` 或 `QUEUE_PUBLIC_SITE_URL`）未配置时返回 `503` `PLAYER_ACCOUNT_SITE_NOT_CONFIGURED`，`服务端尚未配置网页端地址，暂不能使用扫码认证。`。否则返回 `201` `{"confirmation_id", "status": "PENDING", "link": "<网页端地址>?operation_confirmation=<令牌>", "expires_at": <毫秒>}`，有效 `120` 秒，令牌只存 sha256。同一终端以相同的 `request_id` 和相同内容再次请求时，返回同一认证：仍在等待时换一个新令牌（原来的令牌失效），已结束时 `link` 为 `null`；内容不同返回 `409`。
+- `POST /api/queue-terminal/operation-confirmations`，请求体为 `request_id`、`queue_id`、`machine_id`、`registration_ids`（一至两份）、`profile_ids`（一至两份资料 UUID）、`operation`（`CHANGE_PREFERENCE`、`TRANSFER_MACHINE`、`POSTPONE` 或 `LEAVE_QUEUE`）、`display_name`（不超过 `60` 字）、`position_label`（不超过 `120` 字）、`operation_label`（不超过 `60` 字），不接受其他键。所涉资料都没有关闭 `terminal_operation_allowed`（或没有绑定账户）时返回 `200` `{"status": "NOT_REQUIRED"}`。网页端地址（`QUEUE_PLAYER_ACCOUNT_SITE_URL` 或 `QUEUE_PUBLIC_SITE_URL`）未配置时返回 `503` `PLAYER_ACCOUNT_SITE_NOT_CONFIGURED`，`服务端尚未配置网页端地址，暂不能使用扫码认证。`。否则返回 `201` `{"confirmation_id", "status": "PENDING", "link": "<网页端地址>?venue=QY234567&operation_confirmation=<令牌>", "expires_at": <毫秒>}`，有效 `120` 秒，令牌只存 sha256。同一终端以相同的 `request_id` 和相同内容再次请求时，返回同一认证：仍在等待时换一个新令牌（原来的令牌失效），已结束时 `link` 为 `null`；内容不同返回 `409`。
 - `GET /api/queue-terminal/operation-confirmations/<confirmation_id>` 返回 `{"status", "confirmed_by_name"}`，`status` 为 `PENDING`、`CONFIRMED`、`EXPIRED` 或 `CANCELLED`，`confirmed_by_name` 只在已确认时为确认者的资料昵称。
 - `POST /api/queue-terminal/operation-confirmations/<confirmation_id>/cancel` 返回 `{"status"}`；只有仍在等待的会变为 `CANCELLED`。
 - 认证编号不存在（或不是这台终端的）返回 `404` `OPERATION_CONFIRMATION_NOT_FOUND`。
@@ -3770,7 +3770,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
   "command_id": null,
   "created_at": 1784681000000,
   "expires_at": 1784681600000,
-  "registration_url": "https://example.com/queue-status?mobile_registration=<一次性会话令牌>"
+  "registration_url": "https://example.com/queue-status?venue=QY234567&mobile_registration=<一次性会话令牌>"
 }
 ```
 
@@ -3850,7 +3850,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 1.1.0 的终端在首页顶栏、加入排队第 1 步（选择机台）和第 2 步的“使用移动设备登记”上显示一张每分钟更换的二维码。它不需要终端先向服务端请求会话：终端自己按分钟算出签名，服务端只在几分钟内接受，照片转发到场外很快就会失效。扫码的玩家已登录、并且有待签到的线上登记时，服务端直接为这份登记签到；其他情况开出一个移动设备登记会话，之后与“使用移动设备登记”相同。
 
-**二维码的内容。** 链接为 `QUEUE_PUBLIC_SITE_URL` 加上 `on_site=<分钟>.<签名>`，第 2 步的二维码再加 `&machine=<机台编号>`：
+**二维码的内容。** 现场码、移动登记、创建资料、绑定账户和操作确认链接统一使用 `venue=<8 位公开机厅 ID>`。服务端保留站点原有查询参数和片段，替换已有的机厅、机台和二维码操作参数。例子中的 `QY234567` 是公开编号。终端核对设置里的机厅身份，换厅时清除上次取到的码。现场码链接为 `QUEUE_PUBLIC_SITE_URL` 加上 `venue=QY234567&on_site=<分钟>.<签名>`，第 2 步的二维码再加 `&machine=<机台编号>`：
 
 - `<分钟>` 是服务端时钟的 Unix 秒数除以 `60` 向下取整。
 - 密钥 `key = HMAC-SHA256(同步令牌, "maimai-q/on-site-code/v1")`。终端和服务端都持有同步令牌，所以服务端不保存也不下发密钥。
@@ -3859,7 +3859,9 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 `GET /api/queue-terminal/on-site-code`
 
-终端凭同步令牌读取画二维码所需的设置，返回 `{"ok": true, "version": 1, "site_url": "<QUEUE_PUBLIC_SITE_URL 或 null>", "step_seconds": 60, "server_time": <毫秒>}`。终端用 `server_time` 与本机时钟之差换算分钟，本机时钟略有偏差也不会让二维码失效；约每 `30` 分钟重新读取一次，失败时每分钟重试。`site_url` 为 `null` 时终端不显示二维码。旧版服务端没有这个接口（`404`），终端同样不显示。
+终端凭同步令牌读取画二维码所需的设置，返回 `{"ok": true, "version": 1, "site_url": "<含 venue 的网页地址或 null>", "venue": {"id": "<机厅 UUID>", "code": "QY234567", "name": "<机厅名称>"}, "step_seconds": 60, "server_time": <毫秒>}`。终端用 `server_time` 与本机时钟之差换算分钟，本机时钟略有偏差也不会让二维码失效；约每 `30` 分钟重新读取一次，失败时每分钟重试。`site_url` 为 `null` 时终端不显示二维码。旧版服务端没有这个接口（`404`），终端同样不显示。
+
+机厅编号用于选厅和定位。服务端仍校验机厅启用状态、终端归属和会话所属机厅。重复的 `venue` 无效。没有编号的旧会话链接可由服务端按会话定位。旧现场码没有会话，多家启用时必须先明确机厅。玩家端扫码解析器保留编号和机台，确认切换及后续请求上下文属于阶段 5。
 
 快照顶层字段 `on_site_code_supported: true` 表示终端会执行由二维码证明的签到（见下）；1.1.0 起的终端总是上传它。
 

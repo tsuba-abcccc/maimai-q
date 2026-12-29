@@ -2,7 +2,6 @@ package com.abcccc.maimaiqueue.player
 
 import java.net.URI
 import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
 
 /** The kinds of link the terminal shows as a QR code, by the parameter that carries the token. */
 enum class QrLinkKind(val parameter: String) {
@@ -39,8 +38,18 @@ data class QrLink(
     val link: String,
     val serverOrigin: String,
     /** The machine an on-site code names (`machine=`, step 2); null on the home page and step 1. */
-    val machineId: String? = null
-)
+    val machineId: String? = null,
+    /** Public eight-character venue code. Absent on links issued by older servers. */
+    val venueCode: String? = null
+) {
+    /** The on-site scan becomes a session. Retain the target across retries and sign-in. */
+    fun forRegistration(sessionToken: String, registrationUrl: String?): QrLink = copy(
+        kind = QrLinkKind.MOBILE_REGISTRATION,
+        token = sessionToken,
+        link = registrationUrl ?: link,
+        venueCode = venueCode ?: registrationUrl?.let { QrLinks.parse(it)?.venueCode }
+    )
+}
 
 /**
  * Reading the links of the terminal's QR codes. The server writes them as the venue's website
@@ -60,13 +69,18 @@ object QrLinks {
     /** `<minute>.<16 characters of base64url>` (the terminal's OnSiteCodes.code). */
     private val ON_SITE_CODE = Regex("^\\d{1,15}\\.[A-Za-z0-9_-]{16}$")
     private val MACHINE_ID = Regex("^[A-Za-z0-9]{1,8}$")
+    private val VENUE_CODE = Regex("^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$")
 
     /** The link in [text], or null when it is not one of the terminal's. */
     fun parse(text: String): QrLink? {
         val trimmed = text.trim()
         val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
         val origin = origin(uri) ?: return null
-        val parameters = parameters(uri.rawQuery)
+        val parameters = parameters(uri.rawQuery) ?: return null
+        val venueCode = parameters["venue"]?.let {
+            if (!VENUE_CODE.matches(it)) return null
+            it
+        }
         // When a link carries more than one, the scan page wins, as on the website.
         val kind = QrLinkKind.entries.firstOrNull { !parameters[it.parameter].isNullOrEmpty() } ?: return null
         val token = parameters.getValue(kind.parameter)
@@ -80,7 +94,7 @@ object QrLinks {
             ?.let { runCatching { URI(it) }.getOrNull() }
             ?.let(::origin)
             ?: origin
-        return QrLink(kind, token, trimmed, serverOrigin, machineId)
+        return QrLink(kind, token, trimmed, serverOrigin, machineId, venueCode)
     }
 
     /** `https://host[:port]` of [uri]; null for anything but a web address. */
@@ -94,19 +108,20 @@ object QrLinks {
         return "$scheme://$shownHost$port"
     }
 
-    private fun parameters(rawQuery: String?): Map<String, String> {
+    private fun parameters(rawQuery: String?): Map<String, String>? {
         if (rawQuery.isNullOrEmpty()) return emptyMap()
         val result = LinkedHashMap<String, String>()
         for (part in rawQuery.split('&')) {
             if (part.isEmpty()) continue
             val name = decode(part.substringBefore('='))
             val value = decode(part.substringAfter('=', ""))
-            // URLSearchParams.get gives the first value of a repeated name.
+            if (name == "venue" && name in result) return null
+            // Other parameters keep URLSearchParams.get's first-value behavior.
             if (name !in result) result[name] = value
         }
         return result
     }
 
     private fun decode(text: String): String =
-        runCatching { URLDecoder.decode(text, StandardCharsets.UTF_8) }.getOrDefault(text)
+        runCatching { URLDecoder.decode(text, "UTF-8") }.getOrDefault(text)
 }

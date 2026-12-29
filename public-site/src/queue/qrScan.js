@@ -16,7 +16,9 @@ const MACHINE_ID = /^[A-Za-z0-9]{1,8}$/
 // When a link carries more than one, the first wins, as in the player app.
 const KINDS = ['mobile_registration', 'player_profile_creation', 'account_binding', 'on_site', 'operation_confirmation']
 
-// The terminal's link in [text]: { parameter, value, machine, origin }, or null.
+const VENUE_CODE = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/
+
+// Older links omit the public venue code. Never choose between repeated identifiers.
 export function parseTerminalLink(text) {
   let url
   try {
@@ -25,6 +27,8 @@ export function parseTerminalLink(text) {
     return null
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  const venues = url.searchParams.getAll('venue')
+  if (venues.length > 1 || (venues.length && !VENUE_CODE.test(venues[0]))) return null
   const parameter = KINDS.find((kind) => url.searchParams.get(kind))
   if (!parameter) return null
   const value = url.searchParams.get(parameter)
@@ -34,12 +38,12 @@ export function parseTerminalLink(text) {
     machine = url.searchParams.get('machine')
     if (!MACHINE_ID.test(machine)) return null
   }
-  return { parameter, value, machine, origin: url.origin }
+  return { parameter, value, machine, origin: url.origin, venueCode: venues[0] ?? null }
 }
 
 // What the scan page does with [text], read on the page at [location]:
 //   { kind: 'OPEN', url }   the address to open in this page: this page's own path with the one
-//                           parameter (and the machine) of the code, nothing else of it;
+//                           parameter, venue and machine of the code, nothing else of it;
 //   { kind: 'OTHER_VENUE' } a code of the terminal on another website;
 //   { kind: 'UNREADABLE' }  anything else.
 export function readScannedText(text, location) {
@@ -47,6 +51,7 @@ export function readScannedText(text, location) {
   if (!link) return { kind: 'UNREADABLE' }
   if (link.origin !== location.origin) return { kind: 'OTHER_VENUE' }
   const query = new URLSearchParams({ [link.parameter]: link.value })
+  if (link.venueCode) query.set('venue', link.venueCode)
   if (link.machine) query.set('machine', link.machine)
   return { kind: 'OPEN', url: `${location.pathname}?${query.toString()}` }
 }

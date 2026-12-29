@@ -8,6 +8,34 @@ class QrLinksTest {
     private val token = "Ab3_-".repeat(8)
 
     @Test
+    fun everyActionCanCarryOnePublicVenueCode() {
+        for (kind in QrLinkKind.entries) {
+            val value = if (kind == QrLinkKind.ON_SITE) "29933044.cVenOjFP1EeQ-_ml" else token
+            val link = "https://q.example.com/?${kind.parameter}=$value"
+            assertNull(QrLinks.parse(link)?.venueCode)
+            assertEquals("QY234567", QrLinks.parse("$link&venue=%51Y234567#page")?.venueCode)
+            for (bad in listOf("", "00000000", "SHORT", "QY234567&%76enue=QY234567", "QY234567%26x")) {
+                assertNull(QrLinks.parse("$link&venue=$bad"))
+            }
+        }
+    }
+
+    @Test
+    fun onSiteSessionKeepsTheOriginalVenueAndMachine() {
+        val site = "https://q.example.com/?on_site=29933044.cVenOjFP1EeQ-_ml&machine=B"
+        val session = "https://q.example.com/?mobile_registration=$token"
+        val scan = requireNotNull(QrLinks.parse("$site&venue=QY234567"))
+        val joined = scan.forRegistration(token, session)
+        assertEquals("QY234567", joined.venueCode)
+        assertEquals("B", joined.machineId)
+        assertEquals(QrLinkKind.MOBILE_REGISTRATION, joined.kind)
+        assertEquals(token, joined.token)
+        assertEquals(session, joined.link)
+        assertEquals("QY234567", scan.forRegistration(token, null).venueCode)
+        assertEquals("QY234567", QrLinks.parse(site)?.forRegistration(token, "$session&venue=QY234567")?.venueCode)
+    }
+
+    @Test
     fun readsTheThreeLinksOfTheTerminal() {
         assertEquals(
             QrLink(QrLinkKind.MOBILE_REGISTRATION, token, "https://q.example.com?mobile_registration=$token", "https://q.example.com"),

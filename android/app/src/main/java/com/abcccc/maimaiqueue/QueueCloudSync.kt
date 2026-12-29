@@ -997,6 +997,7 @@ internal class HttpQueueCommandClient(
                         siteUrl?.let {
                             OnSiteCodes(
                                 siteUrl = it,
+                                venueCode = onSiteVenueCode(payload, expectedVenueId),
                                 key = OnSiteCodes.key(requestConfiguration.token),
                                 deviceId = terminalIdentity.terminalId,
                                 stepMillis = payload.optLong("step_seconds", 60L).coerceIn(10L, 600L) * 1000L,
@@ -1151,6 +1152,9 @@ internal class HttpQueueCommandClient(
             val response = connection.inputStream.bufferedReader(Charsets.UTF_8)
                 .use { it.readText() }
             val payload = JSONObject(response)
+            if (expectedVenueId != null && payload.has("venue_id")) {
+                require(payload.getString("venue_id") == expectedVenueId)
+            }
             MobileRegistrationSession(
                 sessionId = payload.getString("session_id"),
                 registrationUrl = payload.getString("registration_url"),
