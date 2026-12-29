@@ -564,3 +564,9 @@
 - `fetchWithTimeout` 支持注入请求函数。未改可见界面和用户文案，未把二维码中的公开编号直接当作切厅同意。
 - `public-site/node --test scripts/*.test.mjs` 40 项通过，`public-site/pnpm build` 构建成功。未部署、未做浏览器双厅界面验收。
 - 交接见 [`docs/handoff/2026-12-29-multi-venue-stage5.md`](handoff/2026-12-29-multi-venue-stage5.md) 的“5D-3 玩家网页操作请求固定目标”。
+
+## 2026-12-29 · 多机厅阶段 5D-4 网页机厅选择器设计确认稿
+
+- 依据现有网页顶栏、`机厅与系统` 页面、`docs/ui-guide.md`、`docs/copywriting-guide.md` 和阶段 4 候选稿，整理主页标题入口、共享单选列表、无目标状态、同源二维码确认和切厅后的清理顺序。
+- 设计沿用现有 `ChevronRight`、`ChevronDown`、`.q-list`、`.q-radio` 和事实行，不引入城市或内部 UUID。建议本地保存 `instance_id + venue.id`，失效时不猜测替代机厅。候选文案已写入交接，尚未改可见界面，等待维护者确认。
+- 交接见 [`docs/handoff/2026-12-29-multi-venue-stage5.md`](handoff/2026-12-29-multi-venue-stage5.md) 的“5D-4 网页机厅选择器设计确认稿”。
