@@ -23,9 +23,15 @@ case = test_app.QueueStatusApiTest("test_requires_terminal_authentication")
 case.setUp()
 # Append --two-venues after the port to exercise a shared account across two independent queues.
 if "--two-venues" in sys.argv:
+    # Browser integration tests need a current code from the second, simulated terminal.
+    @case.app.get("/__fixture__/on-site")
+    def on_site_fixture():
+        return {"code": case.on_site_code(device_id="terminal-2", machine_id="B")}
+
     case.make_two_venues()
     case.register_second()
     case.publish_additions(case.remote_ready_snapshot(revision=5), case.second_headers)
+
 case.publish(case.remote_ready_snapshot(revision=4, with_registration=True))
 binding = case.client.post(
     "/api/queue-terminal/player-bindings",

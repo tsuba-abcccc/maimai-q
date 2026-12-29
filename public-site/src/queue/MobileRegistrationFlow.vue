@@ -907,6 +907,7 @@ function leaveFlow(hash = '', replace = false) {
   url.searchParams.delete('mobile_registration')
   url.searchParams.delete('on_site')
   url.searchParams.delete('machine')
+  url.searchParams.delete('venue')
   url.hash = hash
   const target = `${url.pathname}${url.search}${url.hash}`
   if (replace) window.location.replace(target)
@@ -1126,6 +1127,7 @@ async function openOnSiteCode(syncAttempt = 0) {
   if (payload.kind === 'CHECK_IN') {
     // 登录并签到: the session opened before signing in is not continued by a reload.
     url.searchParams.delete('mobile_registration')
+    url.searchParams.delete('venue')
     window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
     await followCheckIn(payload.command?.command_id)
     return

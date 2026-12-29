@@ -151,6 +151,7 @@ async function submit() {
 function leaveFlow() {
   const url = new URL(window.location.href)
   url.searchParams.delete('player_profile_creation')
+  url.searchParams.delete('venue')
   window.location.assign(`${url.pathname}${url.search}${url.hash}`)
 }
 

@@ -258,6 +258,7 @@ import {
 } from './queueSnapshot.js'
 import { concernsRegistration, refreshLogPages } from './queueLogPages.js'
 import { fetchApiResponse } from './fetchApiResponse.js'
+import { parseTerminalLink } from './qrScan.js'
 import { playerVenueFetch, readPlayerDirectory, resolvePlayerVenue } from './playerVenues.js'
 import {
   TEST_BEGUN_JOIN_TEXT,
@@ -314,18 +315,17 @@ const activeMachineGroupId = ref(DEFAULT_MACHINE_GROUP_ID)
 const registrationOpen = ref(null)
 const mobileDownloadUrl = ref(null)
 const onlineCheckIn = ref(ONLINE_CHECK_IN_BEFORE_1_1_0)
-const businessHours = ref({
+const defaultBusinessHours = {
   enabled: false,
   outside: false,
   closingSoon: false,
   closingGrace: false,
   closesAt: null,
   registrationClosesAt: null
-})
+}
+const businessHours = ref(defaultBusinessHours)
 const terminal = ref(null)
 const venue = ref(null)
-// The directory is discovered before later queue reads. The visible selector is a separate
-// stage, so this state only pins requests to the venue already returned by the server.
 const playerVenueDirectory = ref(null)
 const playerVenue = ref(null)
 // UNKNOWN is the short window before the public directory has been read. LEGACY is an
@@ -459,10 +459,11 @@ const playerAccountFocusRegistrationId = ref('')
 // player confirms it, including when the link was opened directly instead of scanned here.
 const qrVenueConfirmation = ref(null)
 const qrVenueError = ref(null)
-const qrVenueSelectionRequired = ref(false)
-const qrVenueSwitching = ref(false)
-const qrVenueFlowBlocked = computed(() => Boolean(
-  qrVenueConfirmation.value || qrVenueError.value || qrVenueSelectionRequired.value
+// Keep QR tokens outside the rendered flows until the directory and the player agree.
+let pendingQrLink = null
+const venueReady = computed(() => (
+  ['READY', 'LEGACY'].includes(playerVenueDirectoryState.value) &&
+  !qrVenueConfirmation.value && !qrVenueError.value
 ))
 let refreshTimer
 let clockTimer
@@ -1174,7 +1175,7 @@ let activeQueueController = null
 let queueLoadSerial = 0
 
 async function loadQueue(silent = false) {
-  if (refreshing.value) return
+  if (!venueReady.value || refreshing.value) return
   const requestSerial = queueLoadSerial
   refreshing.value = true
   if (!silent && !hasSnapshot.value) loading.value = true
@@ -1194,10 +1195,12 @@ async function loadQueue(silent = false) {
     if (requestSerial !== queueLoadSerial) return
     applyServerData(data)
     if (selfProfile.value) await refreshLoggedInPlayerQueue()
+    if (requestSerial !== queueLoadSerial) return
     await refreshMarkedSelfLogs()
+    if (requestSerial !== queueLoadSerial) return
     if (pageRoute.name === 'log') await loadCurrentLogs(true, currentLogsQueueId.value === queueId.value)
-  } catch (error) {
-    if (requestSerial !== queueLoadSerial || error?.name === 'AbortError') return
+  } catch {
+    if (requestSerial !== queueLoadSerial) return
     loadError.value = true
   } finally {
     window.clearTimeout(timeout)
@@ -1345,7 +1348,7 @@ function handlePlayerAccountQueueState(state) {
 }
 
 function playerVenueRequestFor(targetVenue) {
-  if (!targetVenue && ['WAITING', 'ERROR'].includes(playerVenueDirectoryState.value)) {
+  if (!venueReady.value || (!targetVenue && playerVenueDirectoryState.value !== 'LEGACY')) {
     return () => { throw new Error('Player venue is not selected') }
   }
   return playerVenueFetch(targetVenue, (...args) => fetch(...args))
@@ -1370,6 +1373,14 @@ function savePlayerVenueKey(targetVenue) {
 }
 
 function clearVenueScopedState() {
+  queueLoadSerial += 1
+  queueReloadQueued = false
+  activeQueueController?.abort()
+  activeQueueController = null
+  refreshing.value = false
+  loading.value = true
+  logFilter.value = 'ALL'
+  logsError.value = false
   selectedDetail.value = null
   openedLogEntry.value = null
   logRead += 1
@@ -1384,7 +1395,8 @@ function clearVenueScopedState() {
   playerAccountQueueState.value = null
   accountSelfIdentity.value = null
   keptQueueState.value = null
-  clearMarkedSelf()
+  markedSelf.value = null
+  markedSelfLogs.value = []
   pendingSelfRegistration.value = null
   playerQueueAction.value = null
   onlineJoinCommandId.value = null
@@ -1400,6 +1412,17 @@ function clearVenueScopedState() {
   clearOperationFeedback()
   hasSnapshot.value = false
   loadError.value = false
+  registrationOpen.value = null
+  onlineCheckIn.value = ONLINE_CHECK_IN_BEFORE_1_1_0
+  businessHours.value = defaultBusinessHours
+  terminal.value = null
+  capabilities.value = {}
+  testData.value = false
+  testQueueId.value = null
+  queueRevision.value = null
+  registrationExtras.value = new Map()
+  defaultMachineGroupId.value = activeMachineGroupId.value = DEFAULT_MACHINE_GROUP_ID
+  machineConfigurationRevision.value = 1
   venue.value = null
   queueId.value = null
   capturedAt.value = null
@@ -1407,121 +1430,86 @@ function clearVenueScopedState() {
   machineGroups.value = []
 }
 
-async function selectPlayerVenue(targetVenue) {
-  if (!targetVenue || targetVenue.key === playerVenue.value?.key) {
-    playerVenuePickerOpen.value = false
-    return
-  }
-  if (queueCommandRun.value || playerQueueActionRun.value) return
+function selectPlayerVenue(targetVenue) {
+  if (!targetVenue || queueCommandRun.value || playerQueueActionRun.value) return
   playerVenuePickerOpen.value = false
-  queueLoadSerial += 1
-  queueReloadQueued = false
-  if (activeQueueController) {
-    activeQueueController.abort()
-    activeQueueController = null
-    refreshing.value = false
-    loading.value = false
-  }
+  if (targetVenue.key === playerVenue.value?.key && venueReady.value) return
   clearVenueScopedState()
   playerVenue.value = targetVenue
-  playerVenueDirectoryState.value = 'READY'
   savePlayerVenueKey(targetVenue)
-  await loadQueue()
+  playerVenueDirectoryState.value = 'READY'
+  qrVenueConfirmation.value = null
+  startVenuePage()
 }
 
 async function discoverPlayerVenueDirectory() {
+  playerVenueDirectoryState.value = 'UNKNOWN'
+  const serial = queueLoadSerial
+  const controller = new AbortController()
+  activeDirectoryController = controller
+  const timeout = window.setTimeout(() => controller.abort(), 5000)
+  let directory
   try {
-    const directory = await readPlayerDirectory(QUEUE_API_URL)
-    if (!directory) {
-      playerVenueDirectoryState.value = 'LEGACY'
-      return
-    }
-    playerVenueDirectory.value = directory
-    const savedKey = readSavedPlayerVenueKey()
-    const selected = resolvePlayerVenue(directory, {
-      currentKey: savedKey,
-      legacyCode: savedKey ? null : venue.value?.code || null
-    })
-    if (selected.kind === 'SELECTED') {
-      playerVenue.value = selected.venue
-      savePlayerVenueKey(selected.venue)
+    directory = await readPlayerDirectory(QUEUE_API_URL, (url, init) =>
+      fetch(url, { ...init, signal: controller.signal }))
+  } catch {
+    if (serial !== queueLoadSerial) return
+    // A retry on a queue we already opened may keep that confirmed target.
+    if (playerVenue.value && !pendingQrLink) {
       playerVenueDirectoryState.value = 'READY'
-    } else if (selected.kind === 'CHOOSE') {
-      savePlayerVenueKey(null)
-      playerVenueDirectoryState.value = 'WAITING'
-      playerVenuePickerOpen.value = true
+      startVenuePage()
     } else {
-      savePlayerVenueKey(null)
       playerVenueDirectoryState.value = 'ERROR'
     }
-  } catch {
-    // Only a confirmed 404 is handled as an old single-venue server. Network and malformed
-    // directory responses must not silently fall back to an unscoped request on a multi-venue
-    // server. An already selected venue remains usable while the directory is unavailable.
-    playerVenueDirectoryState.value = playerVenue.value ? 'READY' : 'ERROR'
+    return
+  } finally {
+    window.clearTimeout(timeout)
+    if (activeDirectoryController === controller) activeDirectoryController = null
   }
+  if (serial !== queueLoadSerial) return
+  playerVenueDirectory.value = directory
+  const currentKey = playerVenue.value?.key || readSavedPlayerVenueKey()
+  const selected = directory && resolvePlayerVenue(directory, { currentKey })
+  if (playerVenue.value && selected?.venue?.key !== playerVenue.value.key) clearVenueScopedState()
+  playerVenue.value = selected?.venue || null
+  if (!directory) {
+    // Only a confirmed directory 404 permits unscoped requests to an older server.
+    playerVenueDirectoryState.value = 'LEGACY'
+  } else if (playerVenue.value) {
+    playerVenueDirectoryState.value = 'READY'
+    savePlayerVenueKey(playerVenue.value)
+  } else {
+    playerVenuePickerOpen.value = selected.kind === 'CHOOSE'
+    playerVenueDirectoryState.value = playerVenuePickerOpen.value ? 'WAITING' : 'ERROR'
+  }
+
+  if (pendingQrLink?.venueCode) {
+    const target = directory && resolvePlayerVenue(directory, {
+      currentKey, scannedCode: pendingQrLink.venueCode
+    })
+    if (target?.kind === 'CONFIRM_SCAN') {
+      playerVenuePickerOpen.value = false
+      qrVenueConfirmation.value = target.venue
+      await nextTick()
+      qrCancelButton.value?.focus()
+      return
+    }
+    if (target?.kind !== 'SELECTED') {
+      qrVenueError.value = qrVenueUnavailableError()
+      return
+    }
+  }
+  if (venueReady.value) startVenuePage()
 }
 
-async function retryPlayerVenue() {
-  await discoverPlayerVenueDirectory()
-  if (playerVenueDirectoryState.value === 'WAITING') return
-  await loadQueue()
-}
-
-function activeQrParameter() {
-  if (mobileRegistrationToken.value) return 'mobile_registration'
-  if (mobileProfileCreationToken.value) return 'player_profile_creation'
-  if (playerAccountBindingToken.value) return 'account_binding'
-  if (onSiteCode.value) return 'on_site'
-  if (operationConfirmationToken.value) return 'operation_confirmation'
-  return ''
-}
+let activeDirectoryController = null
+const qrCancelButton = ref(null)
 
 function qrVenueUnavailableError() {
   return {
     title: '无法继续使用这张二维码',
     detail: '这张二维码已经失效。如需继续，请重新扫描现场终端上正在显示的二维码。'
   }
-}
-
-function prepareQrVenueFlow(scannedCode) {
-  qrVenueConfirmation.value = null
-  qrVenueError.value = null
-  qrVenueSelectionRequired.value = false
-  if (!scannedCode) {
-    if (playerVenueDirectoryState.value === 'WAITING') {
-      qrVenueSelectionRequired.value = true
-      playerVenuePickerOpen.value = true
-      return
-    }
-    if (playerVenueDirectoryState.value === 'ERROR' && !playerVenue.value) {
-      qrVenueError.value = playerVenueDirectory.value?.venues?.length === 0
-        ? { title: '当前没有可用的机厅', detail: '请稍后重试。' }
-        : qrVenueUnavailableError()
-    }
-    return
-  }
-  if (!playerVenueDirectory || playerVenueDirectoryState.value === 'LEGACY') {
-    if (playerVenue.value?.code === scannedCode) return
-    qrVenueError.value = qrVenueUnavailableError()
-    return
-  }
-  const resolved = resolvePlayerVenue(playerVenueDirectory, {
-    currentKey: playerVenue.value?.key || null,
-    scannedCode
-  })
-  if (resolved.kind === 'CONFIRM_SCAN') {
-    playerVenuePickerOpen.value = false
-    qrVenueConfirmation.value = { parameter: activeQrParameter(), venue: resolved.venue }
-  } else if (resolved.kind === 'UNAVAILABLE') {
-    qrVenueError.value = qrVenueUnavailableError()
-  }
-}
-
-function removeQrVenueQuery() {
-  const url = new URL(window.location.href)
-  url.searchParams.delete('venue')
-  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
 }
 
 function clearQrFlowQuery() {
@@ -1533,55 +1521,28 @@ function clearQrFlowQuery() {
   window.history.replaceState({}, '', `${url.pathname}${url.search}`)
 }
 
-function continueQrFlow() {
-  qrVenueSelectionRequired.value = false
-  qrVenueError.value = null
-  removeQrVenueQuery()
-  if (playerAccountBindingToken.value) {
-    const url = new URL(window.location.href)
-    url.searchParams.delete('account_binding')
-    url.hash = '#/account'
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+function openConfirmedQrLink({ parameter, value, machine }) {
+  if (parameter === 'mobile_registration') mobileRegistrationToken.value = value
+  if (parameter === 'player_profile_creation') mobileProfileCreationToken.value = value
+  if (parameter === 'on_site') {
+    onSiteCode.value = value
+    onSiteMachine.value = machine
+  }
+  if (parameter === 'operation_confirmation') {
+    operationConfirmationToken.value = value
+    if (pageRoute.name !== 'home') replacePage('')
+  }
+  if (parameter === 'account_binding') {
+    playerAccountBindingToken.value = value
+    clearQrFlowQuery()
     replacePage('account')
   }
 }
 
-async function confirmQrVenue() {
-  const target = qrVenueConfirmation.value?.venue
-  if (!target || qrVenueSwitching.value) return
-  qrVenueSwitching.value = true
-  try {
-    await selectPlayerVenue(target)
-    qrVenueConfirmation.value = null
-    continueQrFlow()
-  } finally {
-    qrVenueSwitching.value = false
-  }
-}
-
-async function selectQrVenueForFlow(target) {
-  if (!target || qrVenueSwitching.value) return
-  qrVenueSwitching.value = true
-  try {
-    await selectPlayerVenue(target)
-    continueQrFlow()
-  } finally {
-    qrVenueSwitching.value = false
-  }
-}
-
 function cancelQrVenueFlow() {
-  qrVenueConfirmation.value = null
-  qrVenueError.value = null
-  qrVenueSelectionRequired.value = false
-  mobileRegistrationToken.value = ''
-  mobileProfileCreationToken.value = ''
-  playerAccountBindingToken.value = ''
-  onSiteCode.value = ''
-  onSiteMachine.value = ''
-  operationConfirmationToken.value = ''
+  // Keep the gate closed until navigation finishes. No QR component has been mounted.
   clearQrFlowQuery()
-  window.location.replace(`${window.location.pathname}${window.location.search}`)
+  window.location.replace(window.location.href)
 }
 
 // The profile this browser keeps, from the account page (W1, W3) or read below: the mark of
@@ -1613,8 +1574,9 @@ function handleKeptProfileEnded(ended) {
 
 async function refreshKeptQueue() {
   if (!keptProfile.value) return
+  const serial = queueLoadSerial
   const result = await readKeptQueue(playerVenueRequestFor(playerVenue.value))
-  if (!keptProfile.value) return
+  if (serial !== queueLoadSerial || !keptProfile.value) return
   if (result.queue) {
     keptQueueState.value = result.queue
     syncAccountSelfIdentity()
@@ -1630,6 +1592,7 @@ async function refreshKeptQueue() {
 }
 
 async function refreshLoggedInPlayerQueue() {
+  const serial = queueLoadSerial
   if (!playerAccount.value) {
     await refreshKeptQueue()
     return
@@ -1641,18 +1604,21 @@ async function refreshLoggedInPlayerQueue() {
       cache: 'no-store',
       headers: { Accept: 'application/json' }
     })
+    if (serial !== queueLoadSerial) return
     if (response.status === 401) {
       handlePlayerAccountSession(null)
       return
     }
     if (!response.ok) return
-    handlePlayerAccountQueueState(await response.json())
+    const state = await response.json()
+    if (serial === queueLoadSerial) handlePlayerAccountQueueState(state)
   } catch {
     // The public queue remains usable if the optional account refresh fails.
   }
 }
 
 async function refreshLoggedInPlayerSession() {
+  const serial = queueLoadSerial
   if (playerAccountBindingToken.value) return
   try {
     const request = playerVenueRequestFor(playerVenue.value)
@@ -1661,25 +1627,28 @@ async function refreshLoggedInPlayerSession() {
       cache: 'no-store',
       headers: { Accept: 'application/json' }
     })
+    if (serial !== queueLoadSerial) return
     if (response.status === 401) {
       await refreshKeptProfile()
       return
     }
     if (!response.ok) return
     const payload = await response.json()
-    if (!payload?.account) return
+    if (serial !== queueLoadSerial || !payload?.account) return
     handlePlayerAccountSession(payload.account)
     await refreshLoggedInPlayerQueue()
   } catch {
     // Account detection is best effort and must never block queue status.
   } finally {
-    playerAccountSessionReady.value = true
+    if (serial === queueLoadSerial) playerAccountSessionReady.value = true
   }
 }
 
 // Nobody is signed in: the profile this browser keeps, if any, or why it no longer does.
 async function refreshKeptProfile() {
+  const serial = queueLoadSerial
   const result = await readKeptProfile(playerVenueRequestFor(playerVenue.value))
+  if (serial !== queueLoadSerial) return
   if (result?.kept) handleKeptProfile(result.kept)
   else if (result?.ended) handleKeptProfileEnded(result.ended)
   else if (result && !result.unavailable && !result.failed) handleKeptProfile(null)
@@ -1905,6 +1874,7 @@ function closeRegistrationLog() {
 }
 
 async function refreshMarkedSelfLogs() {
+  const serial = queueLoadSerial
   if (selfProfile.value && !accountSelfIdentity.value) {
     markedSelfLogs.value = []
     return
@@ -1917,11 +1887,11 @@ async function refreshMarkedSelfLogs() {
   try {
     const result = await fetchLogs(identity.queueId, null, 100)
     const trackedQueueId = accountSelfIdentity.value?.queueId || markedSelf.value?.queueId
-    if (trackedQueueId === identity.queueId) {
+    if (serial === queueLoadSerial && trackedQueueId === identity.queueId) {
       markedSelfLogs.value = result.logs
     }
   } catch {
-    markedSelfLogs.value = []
+    if (serial === queueLoadSerial) markedSelfLogs.value = []
   }
 }
 
@@ -1940,19 +1910,27 @@ function showMachineGroup(machine) {
   if (machine?.groupId) selectMachineGroup(machine.groupId)
 }
 
+function selfStorageKey() {
+  return playerVenue.value ? `${SELF_STORAGE_KEY}:${playerVenue.value.key}` : SELF_STORAGE_KEY
+}
+
 function restoreMarkedSelf() {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(SELF_STORAGE_KEY) || 'null')
+    const storageKey = selfStorageKey()
+    const stored = window.localStorage.getItem(storageKey)
+    const migrate = !stored && playerVenueDirectory.value?.venues.length === 1
+    const parsed = JSON.parse(stored ?? (migrate ? window.localStorage.getItem(SELF_STORAGE_KEY) : null))
     if (
       parsed && typeof parsed.queueId === 'string' &&
       typeof parsed.registrationId === 'string' && typeof parsed.displayId === 'string'
     ) {
       persistMarkedSelf(parsed)
+      if (migrate && selfStorageAvailable.value) window.localStorage.removeItem(SELF_STORAGE_KEY)
     }
   } catch {
     selfStorageAvailable.value = false
     try {
-      window.localStorage.removeItem(SELF_STORAGE_KEY)
+      window.localStorage.removeItem(selfStorageKey())
     } catch {
       // Some browsers disable local storage entirely. The mark can still work for this page view.
     }
@@ -2008,7 +1986,7 @@ function persistMarkedSelf(identity) {
   // A mark of a test sync is gone with it; the one kept in the browser is the venue's.
   if (testData.value) return
   try {
-    window.localStorage.setItem(SELF_STORAGE_KEY, JSON.stringify(normalizedIdentity))
+    window.localStorage.setItem(selfStorageKey(), JSON.stringify(normalizedIdentity))
     selfStorageAvailable.value = true
   } catch {
     selfStorageAvailable.value = false
@@ -2154,7 +2132,7 @@ function clearMarkedSelf() {
   pendingSelfRegistration.value = null
   if (testData.value) return
   try {
-    window.localStorage.removeItem(SELF_STORAGE_KEY)
+    window.localStorage.removeItem(selfStorageKey())
   } catch {
     selfStorageAvailable.value = false
   }
@@ -5175,6 +5153,7 @@ function leaveOperationConfirmation() {
   operationConfirmationToken.value = ''
   const url = new URL(window.location.href)
   url.searchParams.delete('operation_confirmation')
+  url.searchParams.delete('venue')
   window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
 }
 
@@ -5201,30 +5180,34 @@ function handleKeydown(event) {
   }
 }
 
-onMounted(async () => {
+onMounted(() => {
   const query = new URLSearchParams(window.location.search)
-  mobileRegistrationToken.value = query.get('mobile_registration') || ''
-  onSiteCode.value = mobileRegistrationToken.value ? '' : query.get('on_site') || ''
-  onSiteMachine.value = onSiteCode.value ? query.get('machine') || '' : ''
-  mobileProfileCreationToken.value = query.get('player_profile_creation') || ''
-  playerAccountBindingToken.value = query.get('account_binding') || ''
-  // 确认在现场终端操作: shown over the queue, which loads as usual behind it.
-  operationConfirmationToken.value = query.get('operation_confirmation') || ''
-  if (mobileRegistrationToken.value || onSiteCode.value || mobileProfileCreationToken.value ||
-      playerAccountBindingToken.value || operationConfirmationToken.value) {
-    await discoverPlayerVenueDirectory()
-    prepareQrVenueFlow(query.get('venue') || '')
-    if (!qrVenueFlowBlocked.value) continueQrFlow()
-    await nextTick()
-    return
+  if (['mobile_registration', 'on_site', 'player_profile_creation', 'account_binding',
+    'operation_confirmation'].some((key) => query.has(key))) {
+    pendingQrLink = parseTerminalLink(window.location.href)
+    if (!pendingQrLink) {
+      qrVenueError.value = qrVenueUnavailableError()
+      return
+    }
   }
+  discoverPlayerVenueDirectory()
+})
+
+async function startVenuePage() {
+  if (pendingQrLink) {
+    openConfirmedQrLink(pendingQrLink)
+    pendingQrLink = null
+    if (mobileRegistrationToken.value || onSiteCode.value || mobileProfileCreationToken.value) return
+  }
+  const serial = queueLoadSerial
   // Back from the on-site code of a player already queueing (contract 五.2), or from the scan of
   // 在现场扫码后可以操作 (spec 二.5): shown once the queue and the account's queue are read.
   const onSiteConfirmed = takeOnSiteConfirmed()
-  restoreMarkedSelf()
-  await discoverPlayerVenueDirectory()
+  if (!selfProfile.value) restoreMarkedSelf()
   await loadQueue()
-  await refreshLoggedInPlayerSession()
+  if (serial !== queueLoadSerial) return
+  if (!playerAccountSessionReady.value) await refreshLoggedInPlayerSession()
+  if (serial !== queueLoadSerial || refreshTimer) return
   // A page opened directly (a bookmark, a reload) starts as its entry would.
   playerAccountDialogVisible.value = pageRoute.name === 'account'
   if (!knownPage.value) {
@@ -5245,10 +5228,10 @@ onMounted(async () => {
   document.addEventListener('visibilitychange', refreshOnReturn)
   window.addEventListener('pageshow', refreshOnReturn)
   window.addEventListener('keydown', handleKeydown)
-  await nextTick()
-})
+}
 
 onBeforeUnmount(() => {
+  activeDirectoryController?.abort()
   if (refreshTimer) window.clearInterval(refreshTimer)
   if (clockTimer) window.clearInterval(clockTimer)
   queueLoadSerial += 1
@@ -5264,31 +5247,39 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="qrVenueFlowBlocked" class="q-app q-white">
+  <div v-if="!venueReady" class="q-app q-white">
     <div class="q-shell">
-      <div v-if="qrVenueConfirmation" class="q-dim" @click.self="cancelQrVenueFlow">
-        <section class="q-dialog" role="alertdialog" aria-modal="true" aria-label="这张二维码来自另一机厅">
-          <h2 class="q-dialog-title">这张二维码来自另一机厅</h2>
+      <div v-if="qrVenueConfirmation" class="q-dim" @click.self="cancelQrVenueFlow" @keydown.esc="cancelQrVenueFlow">
+        <section class="q-dialog" role="alertdialog" aria-modal="true" aria-labelledby="qr-venue-title">
+          <h2 id="qr-venue-title" class="q-dialog-title">切换到这个机厅？</h2>
           <div class="q-rows is-framed">
-            <div class="q-r"><span>机厅名称</span><b>{{ qrVenueConfirmation.venue.name || '未命名机厅' }}</b></div>
-            <div class="q-r"><span>机厅 ID</span><b>{{ qrVenueConfirmation.venue.code }}</b></div>
+            <div class="q-r"><span>机厅名称</span><b>{{ qrVenueConfirmation.name || '未命名机厅' }}</b></div>
+            <div class="q-r"><span>机厅 ID</span><b>{{ qrVenueConfirmation.code }}</b></div>
           </div>
           <div class="q-confirm-row">
-            <button class="q-secondary" type="button" :disabled="qrVenueSwitching" @click="cancelQrVenueFlow">取消</button>
-            <button class="q-primary" type="button" :disabled="qrVenueSwitching" @click="confirmQrVenue">确认并切换机厅</button>
+            <button class="q-secondary" type="button" ref="qrCancelButton" @click="cancelQrVenueFlow">取消</button>
+            <button class="q-primary" type="button" @click="selectPlayerVenue(qrVenueConfirmation)">确认并切换机厅</button>
           </div>
         </section>
       </div>
-      <section v-else-if="qrVenueSelectionRequired" class="q-state" aria-live="polite">
-        <h2>请选择机厅</h2>
-        <PlayerVenuePicker :directory="playerVenueDirectory" :current="playerVenue" :open="playerVenuePickerOpen"
-          :list-id="'qr-player-venue-options'" @toggle="playerVenuePickerOpen = !playerVenuePickerOpen"
-          @select="selectQrVenueForFlow" />
-      </section>
       <section v-else-if="qrVenueError" class="q-state" role="alert">
         <h2>{{ qrVenueError.title }}</h2>
         <p>{{ qrVenueError.detail }}</p>
         <button class="q-primary" type="button" @click="cancelQrVenueFlow">返回排队状态</button>
+      </section>
+      <header v-else-if="playerVenueSelectionRequired" class="q-top">
+        <h1 class="q-venue-heading">
+          <PlayerVenuePicker :directory="playerVenueDirectory" :current="null" :open="playerVenuePickerOpen"
+            @toggle="playerVenuePickerOpen = !playerVenuePickerOpen" @select="selectPlayerVenue" />
+        </h1>
+      </header>
+      <section v-else class="q-state" aria-live="polite">
+        <h2 v-if="playerVenueDirectoryState === 'UNKNOWN'">正在读取机厅列表</h2>
+        <template v-else>
+          <h2>{{ playerVenueUnavailable ? '当前没有可用的机厅' : '无法连接服务端' }}</h2>
+          <button class="q-secondary" type="button" @click="discoverPlayerVenueDirectory">重试</button>
+          <button v-if="pendingQrLink" class="q-secondary" type="button" @click="cancelQrVenueFlow">返回排队状态</button>
+        </template>
       </section>
     </div>
   </div>
@@ -5421,11 +5412,11 @@ onBeforeUnmount(() => {
         </div>
 
         <section v-if="!hasSnapshot" class="q-state" aria-live="polite">
-          <h2>{{ playerVenueUnavailable ? '当前没有可用的机厅' : playerVenueSelectionRequired ? '请选择机厅' : loading ? '正在读取现场队列' : loadError ? '无法连接服务端' : '现场终端尚未接入' }}</h2>
-          <p v-if="!playerVenueUnavailable && !playerVenueSelectionRequired">{{ loading ? '正在等待终端返回最新登记状态。'
+          <h2>{{ loading ? '正在读取现场队列' : loadError ? '无法连接服务端' : '现场终端尚未接入' }}</h2>
+          <p>{{ loading ? '正在等待终端返回最新登记状态。'
             : loadError ? '当前没有网络连接，或服务端暂时无法访问。恢复后会自动刷新。'
               : '现场终端与服务端同步后，这里会显示各机台的实时队列。' }}</p>
-          <button v-if="(loadError || playerVenueUnavailable) && !loading" class="q-secondary" type="button" @click="retryPlayerVenue">重试</button>
+          <button v-if="loadError && !loading" class="q-secondary" type="button" @click="discoverPlayerVenueDirectory">重试</button>
         </section>
         <template v-else>
           <nav v-if="configuredMachineGroups.length > 1" class="q-groups" aria-label="机台分组">
