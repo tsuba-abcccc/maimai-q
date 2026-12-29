@@ -93,29 +93,32 @@ class ReminderService : Service() {
         var profileReadAt = 0L
         var since: String? = null
         var session: ReminderSession? = null
-        var sessionOrigin: String? = null
+        var sessionVenueKey: String? = null
         /** The venue and token the last reading was made with. */
         var reader: String? = null
         while (scope.isActive) {
             val venue = graph.preferences.currentVenue()
-            val token = venue?.let { graph.tokens.read(it.origin) }
+            val token = venue?.let { graph.tokens.read(it.sessionKey) }
             if (venue == null || token == null || !graph.preferences.remindersEnabled) {
                 stopReminding(removeNotification = true)
                 return
             }
             // Another venue, or another sign-in on it (another account, a kept profile signed in to
             // an account): what was read and told for the one before does not hold for this one.
-            val readerNow = "${venue.origin}\n$token"
+            val readerNow = "${venue.queueKey}\n$token"
             if (reader != null && reader != readerNow) {
-                forgetTerminalOffline(this)
+                // Dismiss the old venue's visible alert without erasing other venues' saved state.
+                cancelOfflineNotice(this)
                 profile = null
                 since = null
+                registrations = emptyList()
+                session = null
             }
             reader = readerNow
-            val api = graph.api(venue.origin)
+            val api = graph.api(venue)
             // A profile kept without an account (1.4.0) is told the same, read from its own
             // interfaces; its notification offers nothing that needs an account.
-            val kept = graph.tokens.kind(venue.origin) == SecureTokens.MEMORY
+            val kept = graph.tokens.kind(venue.sessionKey) == SecureTokens.MEMORY
             keptProfile = kept
             var wait = NORMAL_INTERVAL_MS
             try {
@@ -124,11 +127,11 @@ class ReminderService : Service() {
                     profile = if (kept) api.readKeptProfile().profile else api.readAccount().profile
                     profileReadAt = now
                 }
-                if (session == null || sessionOrigin != venue.origin) {
-                    sessionOrigin = venue.origin
+                if (session == null || sessionVenueKey != venue.queueKey) {
+                    sessionVenueKey = venue.queueKey
                     session = ReminderSession(
-                        official = { graph.preferences.reminderMemory(venue.origin) },
-                        saveOfficial = { graph.preferences.saveReminderMemory(venue.origin, it) }
+                        official = { graph.preferences.reminderMemory(venue.queueKey) },
+                        saveOfficial = { graph.preferences.saveReminderMemory(venue.queueKey, it) }
                     )
                 }
                 val status = if (kept) {
@@ -136,6 +139,10 @@ class ReminderService : Service() {
                 } else {
                     api.readStatus(since, session.memory.lastEventCursor)
                 }
+                // An in-flight read from the previous venue cannot update the new one's notifications.
+                if (graph.preferences.currentVenue()?.queueKey != venue.queueKey ||
+                    graph.tokens.read(venue.sessionKey) != token
+                ) continue
                 since = status.version
                 // The player's settings may have been changed in the test: read again with the next.
                 if (session.reading(status.testData)) profileReadAt = 0L
@@ -161,7 +168,7 @@ class ReminderService : Service() {
                 decision.reminders.forEach { post(it) }
                 // 现场终端离线 (1.4.0, P12): while the terminal is offline the account's queue says
                 // since when and whether it is worth telling; once per offline period.
-                val notifiedSince = graph.preferences.offlineNoticeSince(venue.origin)
+                val notifiedSince = graph.preferences.offlineNoticeSince(venue.queueKey)
                 if (!terminalOnline || notifiedSince != null) {
                     val context = if (terminalOnline) null else (if (kept) api.readKeptQueue() else api.readQueue()).queue
                     val offline = TerminalOfflineNotice.decide(
@@ -180,7 +187,7 @@ class ReminderService : Service() {
                             if (offline.cancelShown) cancelOfflineNotice(this)
                             // Kept as told only where the system showed it.
                             val remembered = offline.remembered(shown = offline.reminder?.let { post(it) } ?: false)
-                            if (remembered != notifiedSince) graph.preferences.saveOfflineNoticeSince(venue.origin, remembered)
+                            if (remembered != notifiedSince) graph.preferences.saveOfflineNoticeSince(venue.queueKey, remembered)
                         }
                     }
                 }
@@ -198,6 +205,9 @@ class ReminderService : Service() {
                 )
                 if (registrations.any { it.nextGroup || it.position == RegistrationPlace.PLAYING }) wait = CLOSE_INTERVAL_MS
             } catch (error: PlayerApiException) {
+                if (graph.preferences.currentVenue()?.queueKey != venue.queueKey ||
+                    graph.tokens.read(venue.sessionKey) != token
+                ) continue
                 when {
                     // A test whose terminal lacks the kept profile: the reminders wait it out.
                     kept && error.status == 401 && error.code == com.abcccc.maimaiqueue.player.PlayerApi.PROFILE_MEMORY_UNAVAILABLE -> Unit

@@ -2,6 +2,10 @@ package com.abcccc.maimaiqueue.player.app.storage
 
 import androidx.core.content.edit
 import android.content.Context
+import com.abcccc.maimaiqueue.player.PlayerVenueDirectory
+import com.abcccc.maimaiqueue.player.PlayerVenueKey
+import com.abcccc.maimaiqueue.player.QrLink
+import com.abcccc.maimaiqueue.player.VenueChoice
 import com.abcccc.maimaiqueue.player.ReminderMemory
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,22 +15,68 @@ data class SavedVenue(
     /** Where the venue's server answers, as https://queue.example.com. */
     val origin: String,
     val name: String,
-    val code: String
+    val code: String,
+    val key: PlayerVenueKey? = null
 ) {
-    fun toJson(): JSONObject = JSONObject().put("origin", origin).put("name", name).put("code", code)
+    val queueKey: String get() = key?.storageKey ?: origin
+    // Keep credentials bound to their network origin even if a different host advertises the same id.
+    val sessionKey: String get() = key?.let { "$origin#${it.instanceId}" } ?: origin
+    val cacheName: String get() = key?.let { "queue-${it.instanceId}-${it.venueId}.json" }
+        ?: "queue-${origin.hashCode()}.json"
+
+    fun toJson(): JSONObject = JSONObject().put("origin", origin).put("name", name).put("code", code).apply {
+        key?.let { put("instance_id", it.instanceId).put("venue_id", it.venueId) }
+    }
 
     companion object {
         fun fromJson(source: JSONObject): SavedVenue? {
-            val origin = source.optString("origin").takeIf(String::isNotEmpty) ?: return null
-            return SavedVenue(origin, source.optString("name"), source.optString("code"))
+            val origin = (source.opt("origin") as? String)?.takeIf(String::isNotEmpty) ?: return null
+            val key = if (source.has("instance_id") || source.has("venue_id")) {
+                runCatching { PlayerVenueKey(source.getString("instance_id"), source.getString("venue_id")) }
+                    .getOrNull() ?: return null
+            } else null
+            return SavedVenue(origin, source.optString("name"), source.optString("code"), key)
         }
     }
+}
+
+internal fun SavedVenue.matches(link: QrLink): Boolean =
+    origin == link.serverOrigin && (link.venueCode == null || code == link.venueCode)
+
+internal fun SavedVenue.sameServer(target: SavedVenue): Boolean =
+    origin == target.origin && (key == null || key.instanceId == target.key?.instanceId)
+
+/** Lookup only. The caller must confirm a different scan target before saving or opening it. */
+internal fun PlayerVenueDirectory.lookup(
+    origin: String, current: SavedVenue?, scannedCode: String? = null
+): SavedVenue? {
+    val here = current?.takeIf { it.origin == origin }
+    val target = when (val choice = resolve(here?.key, here?.code, scannedCode)) {
+        is VenueChoice.Selected -> choice.venue
+        is VenueChoice.ConfirmScan -> choice.target
+        VenueChoice.Choose, VenueChoice.Unavailable -> return null
+    }
+    return SavedVenue(origin, target.name, target.code, target.key)
+}
+
+internal fun SavedVenue.sharesSessionWithAnother(venues: List<SavedVenue>): Boolean =
+    venues.any { it.sessionKey == sessionKey && it.queueKey != queueKey }
+
+/** A matching address alone is insufficient to migrate the old queue or credentials. */
+internal fun SavedVenue.legacySource(venues: List<SavedVenue>): SavedVenue? =
+    if (key == null || code.isEmpty()) null else venues.singleOrNull {
+        it.key == null && it.origin == origin && it.code == code
+    }
+
+internal fun updatedVenues(venues: List<SavedVenue>, selected: SavedVenue): List<SavedVenue> {
+    val legacy = selected.legacySource(venues)
+    return venues.filterNot { it.queueKey == selected.queueKey || it == legacy } + selected
 }
 
 /** saveVenue puts the most recently visited venue last. A removal never switches away
  * from a venue the user is keeping, even if several venues have the same name. */
 internal fun venueAfterRemoval(venues: List<SavedVenue>, current: SavedVenue?, removed: SavedVenue): SavedVenue? =
-    current?.takeUnless { it.origin == removed.origin } ?: venues.lastOrNull { it.origin != removed.origin }
+    current?.takeUnless { it.queueKey == removed.queueKey } ?: venues.lastOrNull { it.queueKey != removed.queueKey }
 
 /** What the app keeps on the phone besides the tokens: venues, reminder state, the switch of 排队提醒. */
 class AppPreferences(context: Context) {
@@ -43,18 +93,33 @@ class AppPreferences(context: Context) {
 
     @Synchronized
     fun currentVenue(): SavedVenue? {
-        val origin = prefs.getString(CURRENT, null)
+        val key = prefs.getString(CURRENT, null)
         val venues = venues()
-        return venues.firstOrNull { it.origin == origin } ?: venues.firstOrNull()
+        return if (key == null) venues.singleOrNull() else venues.find { it.queueKey == key }
     }
 
-    /** Saves [venue] (replacing the one at the same origin) and makes it current. */
+    /** Persist the selection and any unambiguous migration in one preference edit. */
     @Synchronized
     fun saveVenue(venue: SavedVenue, makeCurrent: Boolean = true) {
-        val venues = venues().filterNot { it.origin == venue.origin } + venue
+        val saved = venues()
+        val legacy = venue.legacySource(saved)
+        val next = updatedVenues(saved, venue)
         prefs.edit {
-            putString(VENUES, JSONArray(venues.map(SavedVenue::toJson)).toString())
-            if (makeCurrent) putString(CURRENT, venue.origin)
+            putString(VENUES, JSONArray(next.map(SavedVenue::toJson)).toString())
+            if (makeCurrent || (legacy != null && prefs.getString(CURRENT, null) == legacy.queueKey)) {
+                putString(CURRENT, venue.queueKey)
+            }
+            if (legacy != null) {
+                val old = legacy.queueKey
+                if (!prefs.contains(memoryKey(venue.queueKey))) {
+                    prefs.getString(memoryKey(old), null)?.let { putString(memoryKey(venue.queueKey), it) }
+                }
+                if (prefs.contains(offlineNoticeKey(old)) && !prefs.contains(offlineNoticeKey(venue.queueKey))) {
+                    putLong(offlineNoticeKey(venue.queueKey), prefs.getLong(offlineNoticeKey(old), -1L))
+                }
+                remove(memoryKey(old))
+                remove(offlineNoticeKey(old))
+            }
         }
     }
 
@@ -63,12 +128,12 @@ class AppPreferences(context: Context) {
     fun removeVenue(removed: SavedVenue): SavedVenue? {
         val saved = venues()
         val next = venueAfterRemoval(saved, currentVenue(), removed)
-        val remaining = saved.filterNot { it.origin == removed.origin }
+        val remaining = saved.filterNot { it.queueKey == removed.queueKey }
         prefs.edit {
             putString(VENUES, JSONArray(remaining.map(SavedVenue::toJson)).toString())
-            if (next == null) remove(CURRENT) else putString(CURRENT, next.origin)
-            remove(memoryKey(removed.origin))
-            remove(offlineNoticeKey(removed.origin))
+            if (next == null) remove(CURRENT) else putString(CURRENT, next.queueKey)
+            remove(memoryKey(removed.queueKey))
+            remove(offlineNoticeKey(removed.queueKey))
         }
         return next
     }

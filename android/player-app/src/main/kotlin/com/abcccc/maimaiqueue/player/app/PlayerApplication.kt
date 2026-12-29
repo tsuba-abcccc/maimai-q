@@ -6,6 +6,7 @@ import com.abcccc.maimaiqueue.player.PlayerApi
 import com.abcccc.maimaiqueue.player.UrlConnectionPlayerHttp
 import com.abcccc.maimaiqueue.player.app.reminders.NotificationChannels
 import com.abcccc.maimaiqueue.player.app.storage.AppPreferences
+import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
 import com.abcccc.maimaiqueue.player.app.storage.SecureTokens
 
 /** What the whole app shares: storage, and one interface client per venue. */
@@ -14,8 +15,10 @@ class AppGraph(context: Context) {
     val tokens = SecureTokens(context)
     val http = UrlConnectionPlayerHttp()
 
-    /** The interfaces of the venue at [origin], signed in with its saved token if there is one. */
-    fun api(origin: String): PlayerApi = PlayerApi(origin, http) { tokens.read(origin) }
+    fun api(venue: SavedVenue): PlayerApi =
+        PlayerApi(venue.origin, http, venue.key) { tokens.read(venue.sessionKey) }
+
+    fun discovery(origin: String): PlayerApi = PlayerApi(origin, http) { null }
 }
 
 class PlayerApplication : Application() {

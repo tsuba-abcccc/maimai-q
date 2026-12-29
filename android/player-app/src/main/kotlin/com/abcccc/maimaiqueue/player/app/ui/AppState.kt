@@ -36,6 +36,11 @@ import com.abcccc.maimaiqueue.player.app.data.VenueAddresses
 import com.abcccc.maimaiqueue.player.app.data.VenueRepository
 import com.abcccc.maimaiqueue.player.app.reminders.ReminderPermission
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
+import com.abcccc.maimaiqueue.player.app.storage.legacySource
+import com.abcccc.maimaiqueue.player.app.storage.lookup
+import com.abcccc.maimaiqueue.player.app.storage.matches
+import com.abcccc.maimaiqueue.player.app.storage.sameServer
+import com.abcccc.maimaiqueue.player.app.storage.sharesSessionWithAnother
 import com.abcccc.maimaiqueue.player.app.storage.SecureTokens
 import com.abcccc.maimaiqueue.player.app.update.AppUpdater
 import kotlinx.coroutines.CoroutineScope
@@ -337,27 +342,32 @@ class AppState(private val context: Context) {
     var savedVenues by mutableStateOf(graph.preferences.venues())
         private set
 
-    fun venueLoginKind(saved: SavedVenue): String? = graph.tokens.kind(saved.origin)
+    fun venueLoginKind(saved: SavedVenue): String? = graph.tokens.kind(saved.sessionKey)
 
     /** Forget just this phone's access. Nothing here changes a registration or deletes a profile. */
     fun removeVenue(saved: SavedVenue) {
         if (saved !in savedVenues) return
-        val here = venue?.origin == saved.origin
-        val token = graph.tokens.read(saved.origin)
+        val here = venue?.queueKey == saved.queueKey
+        val lastOnServer = !saved.sharesSessionWithAnother(savedVenues)
+        val token = if (lastOnServer) graph.tokens.read(saved.sessionKey) else null
         val kept = venueLoginKind(saved) == SecureTokens.MEMORY
         if (here) {
             com.abcccc.maimaiqueue.player.app.reminders.ReminderService.stop(context)
             com.abcccc.maimaiqueue.player.app.reminders.ReminderService.forgetTerminalOffline(context)
         }
-        graph.tokens.remove(saved.origin)
+        if (lastOnServer) graph.tokens.remove(saved.sessionKey)
         val next = graph.preferences.removeVenue(saved)
         savedVenues = graph.preferences.venues()
         queueCache(saved).delete()
         if (token != null) {
             // Use only the old session, even if this venue is added and signed in to again.
             scope.launch(Dispatchers.IO) {
-                val api = PlayerApi(saved.origin, graph.http) { token }
-                runCatching { if (kept) api.forgetProfile() else api.logout() }
+                val api = PlayerApi(saved.origin, graph.http, saved.key) { token }
+                try {
+                    if (kept) api.forgetProfile() else api.logout()
+                } catch (_: Exception) {
+                    // The local removal is complete even when the server cannot be reached.
+                }
             }
         }
         if (!here) return
@@ -387,20 +397,20 @@ class AppState(private val context: Context) {
 
     fun openVenueSystem() {
         screen = Screen.VenueSystem
-        val source = venue?.origin ?: return
+        val source = venue ?: return
         val api = graph.api(source)
         venueSystem.loading = true
         scope.launch {
             try {
                 val versions = withContext(Dispatchers.IO) { api.readVersions() }
-                if (venue?.origin == source) {
+                if (venue?.queueKey == source.queueKey) {
                     venueSystem.versions = versions
                     venueSystem.error = false
                 }
             } catch (_: Exception) {
-                if (venue?.origin == source) venueSystem.error = true
+                if (venue?.queueKey == source.queueKey) venueSystem.error = true
             } finally {
-                if (venue?.origin == source) venueSystem.loading = false
+                if (venue?.queueKey == source.queueKey) venueSystem.loading = false
             }
         }
     }
@@ -564,7 +574,8 @@ class AppState(private val context: Context) {
         signOutVisible = false
         scope.launch {
             withContext(Dispatchers.IO) { runCatching { api?.logout() } }
-            graph.tokens.remove(saved.origin)
+            graph.tokens.remove(saved.sessionKey)
+            if (venue?.sessionKey != saved.sessionKey) return@launch
             signedIn = false
             com.abcccc.maimaiqueue.player.app.reminders.ReminderService.stop(context)
             // Also where the reminders do not run (the system ended them): no recovery of an
@@ -599,39 +610,58 @@ class AppState(private val context: Context) {
     val logs = LogsState()
 
     /** The sheets of one's own registration and the result banner. */
-    val ownActions = OwnActions(apiOf = { api() }, repositoryOf = { repository })
+    var ownActions by mutableStateOf(OwnActions(apiOf = { null }, repositoryOf = { null }))
+        private set
 
     /** 玩家操作现场队列 (1.4.0): the confirmations of a position's operations and their sending. */
     val queueOperations = QueueOperations(apiOf = { api() }, repositoryOf = { repository }, showBanner = { ownActions.banner = it })
 
     init {
-        graph.preferences.currentVenue()?.let { open(it) }
+        graph.preferences.currentVenue()?.let { saved ->
+            open(saved)
+            // Preserve offline startup. Upgrade old address-only records only after a matching
+            // public code has been confirmed and while the user is still on that venue.
+            if (saved.key == null && saved.code.isNotBlank()) scope.launch {
+                val resolved = withContext(Dispatchers.IO) {
+                    runCatching { graph.discovery(saved.origin).readVenueDirectory()?.lookup(saved.origin, saved) }.getOrNull()
+                }
+                if (resolved != null && venue == saved && resolved.code == saved.code) {
+                    useVenue(resolved)
+                    repository?.refresh()
+                }
+            }
+        }
         screen = if (venue == null) Screen.Welcome else Screen.Main
     }
 
-    fun api(): PlayerApi? = venue?.let { graph.api(it.origin) }
+    fun api(): PlayerApi? = venue?.let { graph.api(it) }
 
-    private fun queueCache(saved: SavedVenue) = File(context.cacheDir, "queue-${saved.origin.hashCode()}.json")
+    private fun queueCache(saved: SavedVenue) = File(context.cacheDir, saved.cacheName)
 
     private fun open(saved: SavedVenue) {
         venue = saved
-        val kind = graph.tokens.read(saved.origin)?.let { graph.tokens.kind(saved.origin) }
+        val kind = graph.tokens.read(saved.sessionKey)?.let { graph.tokens.kind(saved.sessionKey) }
         signedIn = kind == SecureTokens.ACCOUNT
         profileKept = kind == SecureTokens.MEMORY
-        repository = VenueRepository(
+        val scopedApi = graph.api(saved)
+        val scopedRepository = VenueRepository(
             venue = saved,
-            api = graph.api(saved.origin),
-            reader = { graph.tokens.read(saved.origin)?.let { graph.tokens.kind(saved.origin) } },
+            api = scopedApi,
+            reader = { graph.tokens.read(saved.sessionKey)?.let { graph.tokens.kind(saved.sessionKey) } },
             cacheFile = queueCache(saved),
             onKeptProfileEnded = {
                 // Only the kept profile's token: a sign-in written meanwhile stays.
-                graph.tokens.removeIfKind(saved.origin, SecureTokens.MEMORY)
+                graph.tokens.removeIfKind(saved.sessionKey, SecureTokens.MEMORY)
                 com.abcccc.maimaiqueue.player.app.reminders.ReminderService.forgetTerminalOffline(context)
                 scope.launch {
-                    if (venue?.origin == saved.origin && graph.tokens.read(saved.origin) == null) profileKept = false
+                    if (venue?.sessionKey == saved.sessionKey && graph.tokens.read(saved.sessionKey) == null) profileKept = false
                 }
             }
         )
+        repository = scopedRepository
+        // An operation already being followed may finish after a switch. Its retry and refresh
+        // must both keep the original transport, repository and result banner.
+        ownActions = OwnActions(apiOf = { scopedApi }, repositoryOf = { scopedRepository })
     }
 
     /** 继续 of S2: the venue answers at [address] when its version list can be read. */
@@ -669,20 +699,50 @@ class AppState(private val context: Context) {
         }
     }
 
-    /** The venue at [origin], read from its server; null when nothing of maimai Q answers there. */
-    fun findVenue(origin: String): SavedVenue? {
-        val api = graph.api(origin)
+    /** Only resolve an unambiguous target. A directory may require an explicit choice. */
+    fun findVenue(origin: String, scannedCode: String? = null): SavedVenue? {
+        val api = graph.discovery(origin)
         return try {
+            val directory = api.readVenueDirectory()
+            if (directory != null) {
+                val here = graph.preferences.currentVenue()
+                val known = here?.takeIf { it.origin == origin }
+                    ?: graph.preferences.venues().lastOrNull { it.origin == origin }
+                return directory.lookup(origin, known, scannedCode)
+            }
             val versions = api.readVersions()
             if (versions.components.isEmpty()) return null
             val snapshot = runCatching { QueueSnapshot.normalizeSnapshotFields(api.readQueueStatus(), System.currentTimeMillis()) }.getOrNull()
             SavedVenue(origin, snapshot?.venue?.name.orEmpty(), snapshot?.venue?.code.orEmpty())
+                .takeIf { scannedCode == null || it.code == scannedCode }
         } catch (_: Exception) {
             null
         }
     }
 
     fun useVenue(saved: SavedVenue) {
+        val legacy = saved.legacySource(savedVenues)
+        if (venue != null && venue?.queueKey != saved.queueKey && venue != legacy) {
+            notificationAction = null
+            detailToReopen = null
+            profileBanner = null
+            onSiteConfirmResult = null
+            onSiteConfirmSheet = null
+            scanJoin = null
+            onlineJoin = null
+            ownJoinParent = null
+            linkAfterSignIn = null
+            binding = null
+            creation = null
+            // A confirmation scan must not reopen the old venue's registration sheet.
+            val scan = screen as? Screen.Scan
+            if (scan?.confirmOnSite != null) screen = scan.copy(confirmOnSite = OnSiteConfirmScan(null))
+        }
+        legacy?.let { old ->
+            graph.tokens.migrateLegacySession(old.sessionKey, saved.sessionKey)
+            val cache = queueCache(saved)
+            if (!cache.exists()) queueCache(old).renameTo(cache)
+        }
         graph.preferences.saveVenue(saved)
         savedVenues = graph.preferences.venues()
         open(saved)
@@ -730,7 +790,7 @@ class AppState(private val context: Context) {
                 val session = withContext(Dispatchers.IO) {
                     api.login(login.qq.trim(), login.password).also { forgetKeptProfileOnServer(api, saved) }
                 }
-                graph.tokens.write(saved.origin, session.token, session.expiresAtSeconds)
+                graph.tokens.write(saved.sessionKey, session.token, session.expiresAtSeconds)
                 com.abcccc.maimaiqueue.player.app.reminders.ReminderService.forgetTerminalOffline(context)
                 signedIn = true
                 profileKept = false
@@ -744,7 +804,7 @@ class AppState(private val context: Context) {
                 // sign-in has been read (the old one may still be marked as expired until then).
                 val pending = linkAfterSignIn
                 linkAfterSignIn = null
-                if (pending != null && pending.serverOrigin == saved.origin) {
+                if (pending != null && saved.matches(pending)) {
                     tab = AppTab.SCAN
                     readScan {
                         repository?.refresh()
@@ -776,7 +836,7 @@ class AppState(private val context: Context) {
         scope.launch {
             try {
                 val memory = withContext(Dispatchers.IO) { api.rememberProfile(login.qq.trim()) }
-                graph.tokens.write(saved.origin, memory.token, memory.kept.expiresAtSeconds, SecureTokens.MEMORY)
+                graph.tokens.write(saved.sessionKey, memory.token, memory.kept.expiresAtSeconds, SecureTokens.MEMORY)
                 com.abcccc.maimaiqueue.player.app.reminders.ReminderService.forgetTerminalOffline(context)
                 signedIn = false
                 profileKept = true
@@ -787,7 +847,7 @@ class AppState(private val context: Context) {
                 tab = AppTab.QUEUE
                 val pending = linkAfterSignIn
                 linkAfterSignIn = null
-                if (pending != null && pending.serverOrigin == saved.origin) {
+                if (pending != null && saved.matches(pending)) {
                     tab = AppTab.SCAN
                     readScan {
                         repository?.refresh()
@@ -812,7 +872,8 @@ class AppState(private val context: Context) {
         forgetKeptVisible = false
         scope.launch {
             withContext(Dispatchers.IO) { runCatching { api?.forgetProfile() } }
-            graph.tokens.removeIfKind(saved.origin, SecureTokens.MEMORY)
+            graph.tokens.removeIfKind(saved.sessionKey, SecureTokens.MEMORY)
+            if (venue?.sessionKey != saved.sessionKey) return@launch
             profileKept = false
             com.abcccc.maimaiqueue.player.app.reminders.ReminderService.stop(context)
             com.abcccc.maimaiqueue.player.app.reminders.ReminderService.forgetTerminalOffline(context)
@@ -846,7 +907,7 @@ class AppState(private val context: Context) {
      * server lets it lapse).
      */
     private fun forgetKeptProfileOnServer(api: PlayerApi, saved: SavedVenue) {
-        if (graph.tokens.read(saved.origin) != null && graph.tokens.kind(saved.origin) == SecureTokens.MEMORY) {
+        if (graph.tokens.read(saved.sessionKey) != null && graph.tokens.kind(saved.sessionKey) == SecureTokens.MEMORY) {
             try {
                 api.forgetProfile()
             } catch (_: Exception) {
@@ -915,7 +976,7 @@ class AppState(private val context: Context) {
     private var scanJob: kotlinx.coroutines.Job? = null
     private var scanReadings = 0
 
-    /** Read at a venue that is not the current one, a code for joining the queue only picks the venue. */
+    /** At first use and across servers, a code for joining only picks the venue. */
     private val QrLink.onlyPicksVenue: Boolean
         get() = kind == QrLinkKind.MOBILE_REGISTRATION || kind == QrLinkKind.ON_SITE
     /** A code of 使用移动设备登记 read before signing in; 登录后继续 goes on with it. */
@@ -934,10 +995,15 @@ class AppState(private val context: Context) {
         if (scanReading || scanSheet != null) return true
         readScan {
             val current = venue
-            if (current == null || current.origin != link.serverOrigin) {
-                val found = withContext(Dispatchers.IO) { findVenue(link.serverOrigin) }
+            if (current == null || !current.matches(link) || (current.key == null && link.venueCode != null)) {
+                val found = withContext(Dispatchers.IO) { findVenue(link.serverOrigin, link.venueCode) }
+                if (venue != current && venue?.matches(link) != true) return@readScan
                 when {
                     found == null -> showScanSheet(ScanSheet.Unreachable)
+                    current != null && current.matches(link) && current.sameServer(found) -> {
+                        useVenue(found)
+                        continueWith(link)
+                    }
                     // The first venue needs no question: the code names it (S1 扫码).
                     current == null -> {
                         useVenue(found)
@@ -1001,14 +1067,13 @@ class AppState(private val context: Context) {
         tab = AppTab.SCAN
     }
 
-    /**
-     * 切换到这个机厅 of C2. A code for joining only picks the venue and ends on 排队状态 (maintainer
-     * 2026-11-30, as at the first use); the codes of 绑定玩家账户 and 创建玩家账户 go on.
-     */
+    /** A same-server switch resumes the scan. Across servers joining still only picks a venue. */
     fun switchVenue(sheet: ScanSheet.OtherVenue) {
+        if (scanSheet != sheet) return
+        val resume = venue?.sameServer(sheet.venue) == true
         scanSheet = null
         useVenue(sheet.venue)
-        if (sheet.link.onlyPicksVenue) {
+        if (!resume && sheet.link.onlyPicksVenue) {
             linkAfterSignIn = null
             screen = Screen.Main
             tab = AppTab.QUEUE
@@ -1584,7 +1649,7 @@ class AppState(private val context: Context) {
         val saved = venue ?: return
         // Binding the kept profile ended it on the server already; another one is forgotten here.
         api()?.let { api -> withContext(Dispatchers.IO) { forgetKeptProfileOnServer(api, saved) } }
-        graph.tokens.write(saved.origin, session.token, session.expiresAtSeconds)
+        graph.tokens.write(saved.sessionKey, session.token, session.expiresAtSeconds)
         com.abcccc.maimaiqueue.player.app.reminders.ReminderService.forgetTerminalOffline(context)
         signedIn = true
         profileKept = false

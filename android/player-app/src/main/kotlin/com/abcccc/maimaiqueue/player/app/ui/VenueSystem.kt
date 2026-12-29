@@ -20,6 +20,7 @@ import com.abcccc.maimaiqueue.player.VersionComponent
 import com.abcccc.maimaiqueue.player.app.BuildConfig
 import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
+import com.abcccc.maimaiqueue.player.app.storage.sharesSessionWithAnother
 import com.abcccc.maimaiqueue.player.app.storage.SecureTokens
 import com.abcccc.maimaiqueue.player.app.storage.venueAfterRemoval
 
@@ -95,7 +96,7 @@ fun VenueSystemScreen(
         FormTitle("已保存的机厅")
         FormCard {
             venues.forEach { venue ->
-                SavedVenueRow(venue, here = venue.origin == current?.origin, onSwitch = onSwitch)
+                SavedVenueRow(venue, here = venue.queueKey == current?.queueKey, onSwitch = onSwitch)
             }
             ListRow(title = "添加机厅", arrow = true, onClick = onAdd)
             if (venues.isNotEmpty()) ListRow(title = "移除机厅", arrow = true, onClick = { removing = true })
@@ -176,7 +177,7 @@ private fun RemoveVenueSheet(
                         selected = venue == target,
                         title = venue.label,
                         summary = listOfNotNull(
-                            "当前机厅".takeIf { venue.origin == current?.origin },
+                            "当前机厅".takeIf { venue.queueKey == current?.queueKey },
                             venue.host.takeIf { venue.name.isNotEmpty() }
                         ).joinToString("·").ifEmpty { null },
                         onClick = { selected = venue },
@@ -187,13 +188,13 @@ private fun RemoveVenueSheet(
             SheetText("从这台手机移除“${target.label}”？")
         }
         if (target != null) {
-            val session = when (loginKind(target)) {
+            val session = when (if (target.sharesSessionWithAnother(venues)) null else loginKind(target)) {
                 SecureTokens.ACCOUNT -> "这台手机将退出该机厅的玩家账户，停止接收该机厅的排队通知。"
                 SecureTokens.MEMORY -> "这台手机将不再记住该机厅的玩家资料，停止接收该机厅的排队通知。"
                 else -> ""
             }
             val next = venueAfterRemoval(venues, current, target)
-            val switch = if (target.origin == current?.origin && next != null) "移除后将切换到“${next.label}”。" else ""
+            val switch = if (target.queueKey == current?.queueKey && next != null) "移除后将切换到“${next.label}”。" else ""
             SheetText("${session}玩家资料和登记不受影响。", follows = true)
             if (switch.isNotEmpty()) SheetText(switch, follows = true)
         }

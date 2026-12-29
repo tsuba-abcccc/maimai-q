@@ -70,6 +70,21 @@ class SecureTokens(context: Context) {
         }
     }
 
+    /** Only called after the old public code and server address have both been verified. */
+    @Synchronized
+    fun migrateLegacySession(old: String, target: String) {
+        if (old == target) return
+        val value = prefs.getString(tokenKey(old), null) ?: return
+        prefs.edit {
+            if (!prefs.contains(tokenKey(target))) {
+                putString(tokenKey(target), value)
+                putLong(expiryKey(target), prefs.getLong(expiryKey(old), 0L))
+                putString(kindKey(target), prefs.getString(kindKey(old), ACCOUNT))
+            }
+            remove(tokenKey(old)).remove(expiryKey(old)).remove(kindKey(old))
+        }
+    }
+
     /** Removes the venue's token only while it is of [kind]. */
     @Synchronized
     fun removeIfKind(venueOrigin: String, kind: String) {
