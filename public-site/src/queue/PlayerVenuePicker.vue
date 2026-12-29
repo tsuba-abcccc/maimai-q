@@ -15,6 +15,20 @@ const emit = defineEmits(['toggle', 'select'])
 function displayName(venue) {
   return venue ? (venue.name || '未命名机厅') : '请选择机厅'
 }
+
+function handleVenueKeydown(event, index) {
+  if (!['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
+  const rows = [...event.currentTarget.parentElement.querySelectorAll('[role="radio"]')]
+  if (!rows.length) return
+  event.preventDefault()
+  const next = event.key === 'Home'
+    ? 0
+    : event.key === 'End'
+      ? rows.length - 1
+      : (index + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + rows.length) % rows.length
+  rows[next].focus()
+  rows[next].click()
+}
 </script>
 
 <template>
@@ -36,9 +50,10 @@ function displayName(venue) {
     </button>
 
     <div v-if="open" :id="listId" class="q-list q-venue-options" role="radiogroup" aria-label="选择机厅">
-      <button v-for="venue in directory?.venues || []" :key="venue.key" class="q-li q-choice" type="button"
+      <button v-for="(venue, index) in directory?.venues || []" :key="venue.key" class="q-li q-choice" type="button"
         :class="{ 'is-on': current?.key === venue.key }" :aria-checked="current?.key === venue.key ? 'true' : 'false'"
-        role="radio" @click="emit('select', venue)">
+        :tabindex="current?.key === venue.key || (!current && index === 0) ? 0 : -1"
+        role="radio" @keydown="handleVenueKeydown($event, index)" @click="emit('select', venue)">
         <span class="q-radio" :class="{ 'is-on': current?.key === venue.key }" aria-hidden="true"></span>
         <span class="q-li-main">
           <b>{{ displayName(venue) }}</b>
