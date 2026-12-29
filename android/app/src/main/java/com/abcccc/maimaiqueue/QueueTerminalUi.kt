@@ -411,7 +411,7 @@ internal fun RegistrationApp() {
         LocalTerminalInstallationRepository(context)
     }
     val terminalCommandReceiptRepository = remember(context) {
-        LocalTerminalCommandReceiptRepository(context)
+        LocalTerminalCommandReceiptRepository(context, terminalInstallationRepository)
     }
     val terminalCommandReceiptsPendingPersistence = remember(terminalCommandReceiptRepository) {
         mutableMapOf<String, TerminalCommandReceipt>()
@@ -488,7 +488,10 @@ internal fun RegistrationApp() {
         )
     }
     val settingsSync = remember(context) {
-        SettingsSyncController(LocalSyncedSettingsRepository(context), terminalInstallationClient)
+        SettingsSyncController(
+            LocalSyncedSettingsRepository(context, terminalInstallationRepository),
+            terminalInstallationClient
+        )
     }
     var pendingSyncDisableSnapshot by remember(queueRuleSettingsRepository) {
         mutableStateOf(queueRuleSettingsRepository.getPendingSyncDisableSnapshot())

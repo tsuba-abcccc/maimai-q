@@ -353,27 +353,34 @@ internal fun settingsDifferences(server: SyncedSettings, local: SyncedSettings):
 }
 
 /** [SyncedSettingsBase], whether a change made here is still to be saved, and what was replaced here. */
-internal class LocalSyncedSettingsRepository(context: Context) {
-    private val preferences = context.applicationContext.getSharedPreferences(
-        PREFERENCES,
-        Context.MODE_PRIVATE
+internal class LocalSyncedSettingsRepository(
+    context: Context,
+    installationRepository: LocalTerminalInstallationRepository =
+        LocalTerminalInstallationRepository(context)
+) {
+    private val preferences = VenueScopedPreferences(
+        context = context,
+        legacyName = PREFERENCES,
+        scopedPrefix = PREFERENCES,
+        legacyKeys = setOf(KEY_BASE, KEY_CHANGED_HERE, KEY_REPLACED),
+        installationRepository = installationRepository
     )
 
-    fun base(): SyncedSettingsBase? = preferences.getString(KEY_BASE, null)
+    fun base(): SyncedSettingsBase? = preferences.current().getString(KEY_BASE, null)
         ?.let { runCatching { JSONObject(it) }.getOrNull() }
         ?.let(SyncedSettingsBase::fromJson)
 
     /** Somebody saved a change on this terminal that the server does not have yet. */
     val changedHere: Boolean
-        get() = preferences.getBoolean(KEY_CHANGED_HERE, false)
+        get() = preferences.current().getBoolean(KEY_CHANGED_HERE, false)
 
     /** Written before the settings themselves, so that a crash in between cannot lose it. */
     fun markChangedHere() {
-        preferences.edit().putBoolean(KEY_CHANGED_HERE, true).commit()
+        preferences.current().edit().putBoolean(KEY_CHANGED_HERE, true).commit()
     }
 
     fun agree(base: SyncedSettingsBase, changedHere: Boolean = false) {
-        preferences.edit()
+        preferences.current().edit()
             .putString(KEY_BASE, base.toJson().toString())
             .putBoolean(KEY_CHANGED_HERE, changedHere)
             .commit()
@@ -381,11 +388,11 @@ internal class LocalSyncedSettingsRepository(context: Context) {
 
     /** Keeps this terminal's settings before the server's take their place; the last five. */
     fun keepReplaced(settings: SyncedSettings, atMillis: Long) {
-        val kept = runCatching { JSONArray(preferences.getString(KEY_REPLACED, "[]")) }
+        val kept = runCatching { JSONArray(preferences.current().getString(KEY_REPLACED, "[]")) }
             .getOrElse { JSONArray() }
         val entries = (0 until kept.length()).map { kept.get(it) } +
             JSONObject().put("replaced_at", atMillis).put("settings", settings.toJson())
-        preferences.edit()
+        preferences.current().edit()
             .putString(KEY_REPLACED, JSONArray(entries.takeLast(MAX_REPLACED)).toString())
             .commit()
     }

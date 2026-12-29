@@ -21,12 +21,19 @@ internal interface TerminalCommandReceiptRepository {
     suspend fun record(receipt: TerminalCommandReceipt): Boolean
 }
 
-internal class LocalTerminalCommandReceiptRepository(context: Context) :
+internal class LocalTerminalCommandReceiptRepository(
+    context: Context,
+    installationRepository: LocalTerminalInstallationRepository =
+        LocalTerminalInstallationRepository(context)
+) :
     TerminalCommandReceiptRepository {
     private val writeMutex = Mutex()
-    private val preferences = context.applicationContext.getSharedPreferences(
-        "mobile_registration_command_receipts",
-        Context.MODE_PRIVATE
+    private val preferences = VenueScopedPreferences(
+        context = context,
+        legacyName = "mobile_registration_command_receipts",
+        scopedPrefix = "mobile_registration_command_receipts",
+        legacyKeys = setOf(KEY_COMMAND_IDS, KEY_COMMAND_RECEIPTS),
+        installationRepository = installationRepository
     )
 
     override suspend fun getReceipts(): Map<String, TerminalCommandReceipt> =
@@ -56,7 +63,7 @@ internal class LocalTerminalCommandReceiptRepository(context: Context) :
                     updated.filter(TerminalCommandReceipt::applied)
                         .map(TerminalCommandReceipt::commandId)
                 )
-                preferences.edit()
+                preferences.current().edit()
                     .putString(KEY_COMMAND_RECEIPTS, serializedReceipts.toString())
                     // Keep this list so an older app still recognizes completed join commands.
                     .putString(KEY_COMMAND_IDS, appliedCommandIds.toString())
@@ -65,7 +72,7 @@ internal class LocalTerminalCommandReceiptRepository(context: Context) :
         }
 
     private fun loadReceipts(): List<TerminalCommandReceipt> {
-        val persisted = preferences.getString(KEY_COMMAND_RECEIPTS, null)?.let { serialized ->
+        val persisted = preferences.current().getString(KEY_COMMAND_RECEIPTS, null)?.let { serialized ->
             runCatching {
                 val array = JSONArray(serialized)
                 buildList {
@@ -104,7 +111,7 @@ internal class LocalTerminalCommandReceiptRepository(context: Context) :
     }
 
     private fun loadLegacyAppliedCommandIds(): List<String> {
-        val serialized = preferences.getString(KEY_COMMAND_IDS, null) ?: return emptyList()
+        val serialized = preferences.current().getString(KEY_COMMAND_IDS, null) ?: return emptyList()
         return runCatching {
             val array = JSONArray(serialized)
             buildList {
