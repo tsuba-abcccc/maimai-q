@@ -35,8 +35,9 @@
 - `TerminalInstallationIdentity` 现在保存服务端 `instance_id`，并提供 `TerminalVenueContext` 作为实例与机厅的稳定存储键。不同服务实例的已绑定身份会被运行时核对拒绝。
 - `LocalQueueStateRepository` 和 `LocalAuditLogRepository` 已通过 `VenueScopedPreferences` 按当前上下文选择存储。旧单厅存储只在第一个已核对上下文且目标存储为空时迁移一次，之后切换到新机厅不会复制旧队列和日志。
 - `LocalTerminalCommandReceiptRepository` 和 `LocalSyncedSettingsRepository` 也已使用同一上下文选择规则，旧机厅的命令回执、已同步设置基线和替换记录不会被新机厅复用。
+- `LocalQueueRuleSettingsRepository` 已把机台配置、机台分组、营业时间、排队规则、管理端接管状态和待停用标记放入机厅上下文。服务端地址和终端同步令牌保留在实例级存储，不会因切换机厅而生成不同连接配置。
 
-当前基础只被单元测试覆盖，尚未接入 `QueueTerminalUi` 的选厅和重绑流程，也尚未把机台设置、回溯状态和布局去重迁移到上下文键。因此多厅未绑定终端仍不能完成注册，运行时切厅的暂停与恢复边界仍需下一小阶段完成。
+当前基础只被单元测试覆盖，尚未接入 `QueueTerminalUi` 的选厅和重绑流程，也尚未把回溯状态和布局去重迁移到上下文键。因此多厅未绑定终端仍不能完成注册，运行时切厅的暂停与恢复边界仍需下一小阶段完成。
 
 ### 已确认的服务端能力
 

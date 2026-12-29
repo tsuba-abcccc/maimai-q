@@ -284,17 +284,27 @@ data class PendingSyncDisableSnapshot(
     val schemaVersion: Int = pendingSyncDisableSchemaVersion(venueId)
 )
 
-class LocalQueueRuleSettingsRepository(
+internal class LocalQueueRuleSettingsRepository(
     context: Context,
     private val defaultQueueSyncEndpoint: String = "",
-    private val defaultQueueSyncToken: String = ""
+    private val defaultQueueSyncToken: String = "",
+    installationRepository: LocalTerminalInstallationRepository =
+        LocalTerminalInstallationRepository(context)
 ) {
-    private val preferences = context.applicationContext.getSharedPreferences(
+    private val instancePreferences = context.applicationContext.getSharedPreferences(
         PREFERENCES_NAME,
         Context.MODE_PRIVATE
     )
+    private val venuePreferences = VenueScopedPreferences(
+        context = context,
+        legacyName = PREFERENCES_NAME,
+        scopedPrefix = PREFERENCES_NAME,
+        legacyKeys = VENUE_SCOPED_KEYS,
+        installationRepository = installationRepository
+    )
 
     fun getSettings(): QueueRuleSettings {
+        val preferences = venuePreferences.current()
         val websiteSyncEnabled = preferences.getBoolean(KEY_WEBSITE_SYNC_ENABLED, true)
         val storedGroups = readMachineGroups()
         val settings = QueueRuleSettings(
@@ -439,6 +449,7 @@ class LocalQueueRuleSettingsRepository(
     }
 
     fun saveSettings(settings: QueueRuleSettings) {
+        val preferences = venuePreferences.current()
         val normalizedSettings = normalizeMachineLayoutSettings(settings)
         preferences.edit()
             .putBoolean(KEY_ALLOW_DEFER_ONE_ROUND, normalizedSettings.allowDeferOneRound)
@@ -456,8 +467,6 @@ class LocalQueueRuleSettingsRepository(
             .putBoolean(KEY_WEBSITE_SYNC_ENABLED, normalizedSettings.websiteSyncEnabled)
             .putBoolean(KEY_ONEBOT_SYNC_ENABLED, normalizedSettings.oneBotSyncEnabled)
             .putString(KEY_SYNC_MODE, normalizedSettings.syncMode.name)
-            .putString(KEY_QUEUE_SYNC_ENDPOINT, normalizedSettings.queueSyncEndpoint.trim())
-            .putString(KEY_QUEUE_SYNC_TOKEN, normalizedSettings.queueSyncToken.trim())
             .putInt(
                 KEY_CONFIGURED_MACHINE_COUNT,
                 normalizedSettings.configuredMachineCount
@@ -552,26 +561,30 @@ class LocalQueueRuleSettingsRepository(
                 }
             }
             .apply()
+        instancePreferences.edit()
+            .putString(KEY_QUEUE_SYNC_ENDPOINT, normalizedSettings.queueSyncEndpoint.trim())
+            .putString(KEY_QUEUE_SYNC_TOKEN, normalizedSettings.queueSyncToken.trim())
+            .apply()
     }
 
     fun getLastHandledClosingOccurrenceId(): String? =
-        preferences.getString(KEY_LAST_HANDLED_CLOSING_OCCURRENCE, null)
+        venuePreferences.current().getString(KEY_LAST_HANDLED_CLOSING_OCCURRENCE, null)
 
     fun markClosingOccurrenceHandled(occurrenceId: String) {
-        preferences.edit()
+        venuePreferences.current().edit()
             .putString(KEY_LAST_HANDLED_CLOSING_OCCURRENCE, occurrenceId)
             .apply()
     }
 
     fun isBusinessHoursSyncPending(): Boolean =
-        preferences.getBoolean(KEY_BUSINESS_HOURS_SYNC_PENDING, false)
+        venuePreferences.current().getBoolean(KEY_BUSINESS_HOURS_SYNC_PENDING, false)
 
     fun markBusinessHoursSyncPending() {
-        preferences.edit().putBoolean(KEY_BUSINESS_HOURS_SYNC_PENDING, true).commit()
+        venuePreferences.current().edit().putBoolean(KEY_BUSINESS_HOURS_SYNC_PENDING, true).commit()
     }
 
     fun clearBusinessHoursSyncPending() {
-        preferences.edit().putBoolean(KEY_BUSINESS_HOURS_SYNC_PENDING, false).commit()
+        venuePreferences.current().edit().putBoolean(KEY_BUSINESS_HOURS_SYNC_PENDING, false).commit()
     }
 
     /**
@@ -581,6 +594,7 @@ class LocalQueueRuleSettingsRepository(
      * would leave stale remote capabilities on the server.
      */
     fun getPendingSyncDisableSnapshot(): PendingSyncDisableSnapshot? {
+        val preferences = venuePreferences.current()
         val endpoint = preferences.getString(KEY_PENDING_SYNC_DISABLE_ENDPOINT, null)
             ?.trim()
             .orEmpty()
@@ -616,7 +630,7 @@ class LocalQueueRuleSettingsRepository(
         terminalName: String? = null,
         schemaVersion: Int = pendingSyncDisableSchemaVersion(venueId)
     ) {
-        preferences.edit()
+        venuePreferences.current().edit()
             .putString(KEY_PENDING_SYNC_DISABLE_ENDPOINT, endpoint.trim())
             .putString(KEY_PENDING_SYNC_DISABLE_TOKEN, token.trim())
             .putString(KEY_PENDING_SYNC_DISABLE_VENUE_ID, venueId?.trim())
@@ -631,7 +645,7 @@ class LocalQueueRuleSettingsRepository(
     }
 
     fun clearPendingSyncDisableSnapshot() {
-        preferences.edit()
+        venuePreferences.current().edit()
             .remove(KEY_PENDING_SYNC_DISABLE_ENDPOINT)
             .remove(KEY_PENDING_SYNC_DISABLE_TOKEN)
             .remove(KEY_PENDING_SYNC_DISABLE_VENUE_ID)
@@ -642,12 +656,12 @@ class LocalQueueRuleSettingsRepository(
 
     private fun readHours(openingKey: String, closingKey: String): DailyBusinessHours =
         DailyBusinessHours(
-            openingMinutes = preferences.getInt(openingKey, DEFAULT_OPENING_MINUTES),
-            closingMinutes = preferences.getInt(closingKey, DEFAULT_CLOSING_MINUTES)
+            openingMinutes = venuePreferences.current().getInt(openingKey, DEFAULT_OPENING_MINUTES),
+            closingMinutes = venuePreferences.current().getInt(closingKey, DEFAULT_CLOSING_MINUTES)
         ).normalized()
 
     private fun readMachineGroups(): List<MachineGroupConfiguration> {
-        val source = preferences.getString(KEY_MACHINE_GROUPS, null)
+        val source = venuePreferences.current().getString(KEY_MACHINE_GROUPS, null)
             ?: return DEFAULT_MACHINE_GROUPS
         return runCatching {
             val array = JSONArray(source)
@@ -682,8 +696,8 @@ class LocalQueueRuleSettingsRepository(
     }.getOrDefault(fallback)
 
     private fun readConnectionValue(key: String, defaultValue: String): String =
-        if (preferences.contains(key)) {
-            preferences.getString(key, "").orEmpty().trim()
+        if (instancePreferences.contains(key)) {
+            instancePreferences.getString(key, "").orEmpty().trim()
         } else {
             defaultValue.trim()
         }
@@ -721,6 +735,54 @@ class LocalQueueRuleSettingsRepository(
         const val KEY_PENDING_SYNC_DISABLE_VENUE_ID = "pending_sync_disable_venue_id"
         const val KEY_PENDING_SYNC_DISABLE_TERMINAL_NAME = "pending_sync_disable_terminal_name"
         const val KEY_PENDING_SYNC_DISABLE_SCHEMA_VERSION = "pending_sync_disable_schema_version"
+
+        val VENUE_SCOPED_KEYS = buildSet {
+            addAll(
+                setOf(
+                    KEY_ALLOW_DEFER_ONE_ROUND,
+                    KEY_ALLOW_TEMPORARY_LEAVE,
+                    KEY_ALLOW_ONLINE_REGISTRATION,
+                    KEY_SHOW_COMMON_PLAY_PREVIEW,
+                    KEY_PAIRED_MACHINE_QUEUE_ENABLED,
+                    KEY_PAIRED_MACHINES,
+                    KEY_WEBSITE_SYNC_ENABLED,
+                    KEY_ONEBOT_SYNC_ENABLED,
+                    KEY_SYNC_MODE,
+                    KEY_CONFIGURED_MACHINE_COUNT,
+                    KEY_MACHINE_CONFIGURATION_REVISION,
+                    KEY_MACHINE_GROUPS,
+                    KEY_DEFAULT_MACHINE_GROUP_ID,
+                    KEY_MACHINE_A_REMARK,
+                    KEY_MACHINE_B_REMARK,
+                    KEY_BUSINESS_HOURS_ENABLED,
+                    KEY_WEEKLY_BUSINESS_HOURS_ENABLED,
+                    KEY_DEFAULT_OPENING_MINUTES,
+                    KEY_DEFAULT_CLOSING_MINUTES,
+                    KEY_LAST_HANDLED_CLOSING_OCCURRENCE,
+                    KEY_BUSINESS_HOURS_SYNC_PENDING,
+                    KEY_MANAGEMENT_APP_BOUND,
+                    KEY_MANAGEMENT_POLICY_REVISION,
+                    KEY_MANAGEMENT_SETTINGS_REVISION,
+                    KEY_PENDING_SYNC_DISABLE_ENDPOINT,
+                    KEY_PENDING_SYNC_DISABLE_TOKEN,
+                    KEY_PENDING_SYNC_DISABLE_VENUE_ID,
+                    KEY_PENDING_SYNC_DISABLE_TERMINAL_NAME,
+                    KEY_PENDING_SYNC_DISABLE_SCHEMA_VERSION
+                )
+            )
+            MachineId.entries.forEach { machineId ->
+                add("machine_${machineId.name.lowercase()}_remark")
+                listOf(
+                    "game_type", "custom_game_type", "server", "custom_server",
+                    "game_version", "show_game_version", "capacity",
+                    "solo_round_minutes", "shared_round_minutes", "stable_id", "group_id"
+                ).forEach { suffix -> add("machine_${machineId.name.lowercase()}_$suffix") }
+            }
+            DayOfWeek.entries.forEach { day ->
+                add("business_hours_${day.name.lowercase()}_opening")
+                add("business_hours_${day.name.lowercase()}_closing")
+            }
+        }
     }
 }
 

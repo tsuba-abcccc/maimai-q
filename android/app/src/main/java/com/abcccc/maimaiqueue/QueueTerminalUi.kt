@@ -428,7 +428,8 @@ internal fun RegistrationApp() {
         LocalQueueRuleSettingsRepository(
             context = context,
             defaultQueueSyncEndpoint = BuildConfig.QUEUE_SYNC_URL,
-            defaultQueueSyncToken = BuildConfig.QUEUE_SYNC_TOKEN
+            defaultQueueSyncToken = BuildConfig.QUEUE_SYNC_TOKEN,
+            installationRepository = terminalInstallationRepository
         )
     }
     val initialQueueRuleSettings = remember(queueRuleSettingsRepository) {
