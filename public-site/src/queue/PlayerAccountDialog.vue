@@ -41,7 +41,10 @@ const props = defineProps({
   // profile cancels the mark, and the sign-in says so (W1).
   markedSelfName: { type: String, default: '' },
   // The QQ to sign in with, when the host knows it (a kept profile that was bound elsewhere, A7).
-  loginQq: { type: String, default: '' }
+  loginQq: { type: String, default: '' },
+  // The host fixes this request to the selected venue. Keeping it injectable also lets every
+  // account write and its retry carry the same venue header as the queue reads.
+  request: { type: Function, default: null }
 })
 // `kept`: the profile this browser keeps now (1.4.0), or null once it keeps none.
 const emit = defineEmits(['close', 'bound', 'session', 'queue-state', 'kept'])
@@ -171,7 +174,7 @@ function setKept(nextKept) {
 
 // What the browser keeps, once nobody is signed in; a memory that ended is the host's to tell.
 async function loadKept() {
-  const result = await readKeptProfile()
+  const result = await readKeptProfile(props.request || fetch)
   if (result?.kept) setKept(result.kept)
   else if (!result?.unavailable && !result?.failed) setKept(null)
 }
@@ -188,7 +191,8 @@ function clearAccountSession() {
 async function accountRequest(path = '', options = {}) {
   const { headers = {}, ...requestOptions } = options
   const isMultipart = typeof FormData !== 'undefined' && requestOptions.body instanceof FormData
-  const response = await fetch(`${ACCOUNT_API_URL}${path}`, {
+  const request = props.request || fetch
+  const response = await request(`${ACCOUNT_API_URL}${path}`, {
     credentials: 'include',
     ...requestOptions,
     headers: { ...(isMultipart ? {} : { 'Content-Type': 'application/json' }), ...headers }
@@ -225,7 +229,7 @@ async function load() {
       binding.value = response
       qq.value = response.profile?.qq_number || ''
       // A browser that keeps another profile is told which one gives way.
-      const result = await readKeptProfile()
+      const result = await readKeptProfile(props.request || fetch)
       kept.value = result?.kept || null
       return
     }
@@ -306,7 +310,7 @@ async function remember() {
   submitting.value = true
   error.value = ''
   try {
-    const response = await rememberProfile(qq.value.trim())
+    const response = await rememberProfile(qq.value.trim(), props.request || fetch)
     setKept(response)
     loginStep.value = 'QQ'
     emit('close')
@@ -323,7 +327,7 @@ async function forget() {
   submitting.value = true
   error.value = ''
   try {
-    await forgetKeptProfile(kept.value?.csrf_token || '')
+    await forgetKeptProfile(kept.value?.csrf_token || '', props.request || fetch)
     forgetVisible.value = false
     qq.value = ''
     loginStep.value = 'QQ'
@@ -399,7 +403,7 @@ async function followBindingCheckIn(checkIn) {
       cache: 'no-store',
       credentials: 'include',
       headers: { Accept: 'application/json' }
-    })
+    }, undefined, props.request || fetch)
     if (!response.ok) throw Object.assign(new Error('unreadable'), { status: response.status })
     return response.json()
   })

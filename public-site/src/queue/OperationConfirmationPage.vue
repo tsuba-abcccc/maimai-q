@@ -17,7 +17,8 @@ const props = defineProps({
   token: { type: String, required: true },
   accountApiUrl: { type: String, required: true },
   signedIn: { type: Boolean, default: false },
-  csrfHeaders: { type: Function, required: true }
+  csrfHeaders: { type: Function, required: true },
+  request: { type: Function, default: null }
 })
 const emit = defineEmits(['login', 'leave'])
 
@@ -53,7 +54,7 @@ async function load() {
   submitError.value = ''
   let response
   try {
-    response = await fetchWithTimeout(base(), { credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' } })
+    response = await fetchWithTimeout(base(), { credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' } }, undefined, props.request || fetch)
   } catch {
     failure.value = CONNECTION_TEXT
     state.value = 'FAILED'
@@ -101,7 +102,7 @@ async function confirm() {
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...props.csrfHeaders() },
       body: '{}'
-    })
+    }, undefined, props.request || fetch)
     const payload = await readJson(response)
     if (response.ok) {
       state.value = 'DONE'

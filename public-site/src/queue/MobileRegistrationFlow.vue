@@ -52,7 +52,8 @@ const props = defineProps({
   // terminal's join flow. It checks in the signed-in player's online registration, or opens a
   // session for the code's machine or for a machine chosen here.
   onSiteCode: { type: String, default: '' },
-  onSiteMachine: { type: String, default: '' }
+  onSiteMachine: { type: String, default: '' },
+  request: { type: Function, default: null }
 })
 
 const QUEUE_API_URL = import.meta.env.VITE_QUEUE_STATUS_API_URL ||
@@ -443,7 +444,7 @@ async function requestJson(url, options = {}) {
     cache: 'no-store',
     headers: { Accept: 'application/json', ...(options.headers || {}) },
     ...options
-  })
+  }, undefined, props.request || fetch)
   const payload = await response.json().catch(() => ({}))
   if (!response.ok) {
     const error = new Error(payload.error || '请求暂时无法完成。')
@@ -494,7 +495,7 @@ async function initialize() {
       applyCommandResult(result)
       return
     }
-    const kept = await readKeptProfile()
+    const kept = await readKeptProfile(props.request || fetch)
     profileKept.value = Boolean(kept?.kept?.profile?.profile_id)
     keptProfileId.value = kept?.kept?.profile?.profile_id || ''
     if (profileKept.value) rememberProfile(kept.kept.profile.profile_id)
@@ -550,7 +551,7 @@ async function continueWithProfiles() {
     }
     // A kept profile already in the queue is told where, as a signed-in one is.
     if (!accountProfile && profileKept.value) {
-      const keptQueue = await readKeptQueue()
+      const keptQueue = await readKeptQueue(props.request || fetch)
       const keptRegistration = keptQueue.queue?.registrations?.[0] || null
       keptCheckInShown.value = !keptQueue.queue || Boolean(keptRegistration)
       if (keptRegistration) {
@@ -1038,7 +1039,7 @@ async function openOnSiteCode(syncAttempt = 0) {
   errorDetail.value = ''
   onSiteSyncing.value = syncAttempt > 0
   // Whether to offer 登录并签到 or to say how a kept profile checks in.
-  if (syncAttempt === 0) profileKept.value = Boolean((await readKeptProfile())?.kept?.profile?.profile_id)
+  if (syncAttempt === 0) profileKept.value = Boolean((await readKeptProfile(props.request || fetch))?.kept?.profile?.profile_id)
   let payload
   try {
     payload = await retryWhileConnectionLost(() => requestJson(ON_SITE_API_URL, {
@@ -1086,7 +1087,7 @@ async function openOnSiteCode(syncAttempt = 0) {
       return
     }
     errorDetail.value = error?.message || '暂时无法读取这张二维码的信息。'
-    const keptRegistrations = profileKept.value ? (await readKeptQueue()).queue?.registrations : null
+    const keptRegistrations = profileKept.value ? (await readKeptQueue(props.request || fetch)).queue?.registrations : null
     keptCheckInShown.value = !Array.isArray(keptRegistrations) || keptRegistrations.some((item) => item.online_registration_pending_check_in)
     // Nobody signed in and no new registration possible: the code still checks in (server
     // 1.2.0, CHECK_IN_ONLY), so the page offers 登录并签到 under the reason.

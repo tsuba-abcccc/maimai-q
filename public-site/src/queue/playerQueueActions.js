@@ -989,8 +989,8 @@ class ActionRefused extends Error {
   }
 }
 
-async function requestJson(url, options, fallback) {
-  const response = await fetchWithTimeout(url, { credentials: 'include', cache: 'no-store', ...options })
+async function requestJson(url, options, fallback, request = fetch) {
+  const response = await fetchWithTimeout(url, { credentials: 'include', cache: 'no-store', ...options }, undefined, request)
   const payload = await response.json().catch(() => null)
   if (response.ok) return payload || {}
   // An answer of the server itself (TERMINAL_OFFLINE is a 503) is a refusal; a 5xx without one
@@ -1018,7 +1018,7 @@ function publish(outcome) {
  * playerQueueActionOutcome. [title] is the green banner's title. The same request is sent again
  * unchanged while it gets no answer (commandDelivery.js).
  */
-export async function sendPlayerQueueAction({ accountApiUrl, commandApiBase, csrfHeaders, body, title }) {
+export async function sendPlayerQueueAction({ accountApiUrl, commandApiBase, csrfHeaders, body, title, request = fetch }) {
   if (playerQueueActionRun.value) return null
   const run = { action: body.action, confirming: false }
   playerQueueActionRun.value = run
@@ -1032,7 +1032,7 @@ export async function sendPlayerQueueAction({ accountApiUrl, commandApiBase, csr
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...csrfHeaders() },
         body: JSON.stringify(body)
-      }, '暂时无法提交这次操作。'), delivery)
+      }, '暂时无法提交这次操作。', request), delivery)
     } catch (error) {
       if (isConnectionLost(error)) return publish({ kind: 'unknown', title: UNKNOWN_OPERATION_TITLE, detail: UNKNOWN_OPERATION_DETAIL })
       if (error.code === 'ACCOUNT_LOGIN_REQUIRED' || error.httpStatus === 401) {
@@ -1050,7 +1050,8 @@ export async function sendPlayerQueueAction({ accountApiUrl, commandApiBase, csr
         const payload = await retryWhileConnectionLost(() => requestJson(
           `${commandApiBase}/${encodeURIComponent(commandId)}`,
           { headers: { Accept: 'application/json' } },
-          '暂时无法读取现场处理结果。'
+          '暂时无法读取现场处理结果。',
+          request
         ), delivery)
         playerQueueActionRun.value = { ...run, confirming: false }
         status = String(payload.status || 'PENDING').toUpperCase()

@@ -17,7 +17,8 @@ const props = defineProps({
   // Where the server's push key is read: the account API's, for both.
   keyUrl: { type: String, default: '' },
   // The cookie of the CSRF token the API checks.
-  csrfCookie: { type: String, default: 'maimai_q_session_csrf' }
+  csrfCookie: { type: String, default: 'maimai_q_session_csrf' },
+  request: { type: Function, default: null }
 })
 
 const PUSH_LINES = {
@@ -56,7 +57,7 @@ function csrfHeaders() {
 
 async function request(path, options = {}) {
   const base = path === '/public-key' && props.keyUrl ? props.keyUrl : props.apiUrl
-  const response = await fetch(`${base}/push${path}`, {
+  const response = await (props.request || fetch)(`${base}/push${path}`, {
     credentials: 'include',
     cache: 'no-store',
     ...options,

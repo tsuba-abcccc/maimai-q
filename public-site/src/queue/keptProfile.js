@@ -85,14 +85,14 @@ export function keptCsrfHeaders(token = '') {
   return value ? { 'X-CSRF-Token': value } : {}
 }
 
-async function request(path = '', options = {}) {
+async function request(path = '', options = {}, fetcher = fetch) {
   const { headers = {}, ...rest } = options
   const response = await fetchApiResponse(`${PROFILE_MEMORY_API_URL}${path}`, {
     credentials: 'include',
     cache: 'no-store',
     ...rest,
     headers: { Accept: 'application/json', ...(rest.body ? { 'Content-Type': 'application/json' } : {}), ...headers }
-  })
+  }, fetcher)
   const payload = response.status === 204 ? {} : await response.json().catch(() => ({}))
   return { response, payload }
 }
@@ -116,9 +116,9 @@ function refusal(response, payload) {
 }
 
 // GET: { kept } (the profile, its venue and the CSRF token), or what refusal() says, or null.
-export async function readKeptProfile() {
+export async function readKeptProfile(fetcher = fetch) {
   try {
-    const { response, payload } = await request()
+    const { response, payload } = await request('', {}, fetcher)
     if (response.ok && payload?.profile) return { kept: payload }
     return refusal(response, payload)
   } catch {
@@ -127,9 +127,9 @@ export async function readKeptProfile() {
 }
 
 // The kept profile's registrations, as /api/player-account/queue for an account.
-export async function readKeptQueue() {
+export async function readKeptQueue(fetcher = fetch) {
   try {
-    const { response, payload } = await request('/queue')
+    const { response, payload } = await request('/queue', {}, fetcher)
     if (response.ok) return { queue: payload }
     if (response.status !== 401) return { failed: true }
     return refusal(response, payload) || { gone: true }
@@ -139,8 +139,8 @@ export async function readKeptQueue() {
 }
 
 // POST: keeps the profile of `qq`. Throws with the server's sentence when it cannot.
-export async function rememberProfile(qq) {
-  const { response, payload } = await request('', { method: 'POST', body: JSON.stringify({ qq }) })
+export async function rememberProfile(qq, fetcher = fetch) {
+  const { response, payload } = await request('', { method: 'POST', body: JSON.stringify({ qq }) }, fetcher)
   if (!response.ok) {
     const failure = new Error(payload.error || '暂时无法连接服务端，请稍后重试。')
     failure.code = payload.code || null
@@ -150,8 +150,8 @@ export async function rememberProfile(qq) {
 }
 
 // DELETE: 取消记住 on this browser.
-export async function forgetKeptProfile(csrfToken = '') {
-  const { response, payload } = await request('', { method: 'DELETE', headers: keptCsrfHeaders(csrfToken) })
+export async function forgetKeptProfile(csrfToken = '', fetcher = fetch) {
+  const { response, payload } = await request('', { method: 'DELETE', headers: keptCsrfHeaders(csrfToken) }, fetcher)
   if (!response.ok && response.status !== 401) {
     throw new Error(payload.error || '暂时无法连接服务端，请稍后重试。')
   }

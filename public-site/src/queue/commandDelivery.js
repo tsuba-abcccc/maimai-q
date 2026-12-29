@@ -48,11 +48,11 @@ export function isConnectionLost(error) {
 }
 
 // fetch, with a time limit; a request that gets no response throws ConnectionLostError.
-export async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+export async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS, request = fetch) {
   const controller = typeof AbortController === 'function' ? new AbortController() : null
   const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null
   try {
-    return await fetch(url, controller ? { ...options, signal: controller.signal } : options)
+    return await request(url, controller ? { ...options, signal: controller.signal } : options)
   } catch (error) {
     throw new ConnectionLostError(error)
   } finally {

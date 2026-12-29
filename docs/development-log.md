@@ -557,3 +557,10 @@
 - 队列、账户队列、账户会话、日志列表和日志详情在流程开始时捕获目标请求函数，日志 HTML 重试复用同一目标，避免切厅期间串到另一机厅。
 - 未改可见界面和用户文案。`public-site/node --test scripts/*.test.mjs` 40 项通过，`public-site/pnpm build` 构建成功。
 - 交接见 [`docs/handoff/2026-12-29-multi-venue-stage5.md`](handoff/2026-12-29-multi-venue-stage5.md) 的“5D-2 目录错误边界与日志请求固定目标”。
+
+## 2026-12-29 · 多机厅阶段 5D-3 玩家网页操作请求固定目标
+
+- 玩家账户弹窗、记住资料、推送订阅、移动登记、操作确认、线上登记和现场队列操作均接收固定机厅请求函数。命令提交、状态轮询和多步操作中间的账户队列读取沿用同一目标。
+- `fetchWithTimeout` 支持注入请求函数。未改可见界面和用户文案，未把二维码中的公开编号直接当作切厅同意。
+- `public-site/node --test scripts/*.test.mjs` 40 项通过，`public-site/pnpm build` 构建成功。未部署、未做浏览器双厅界面验收。
+- 交接见 [`docs/handoff/2026-12-29-multi-venue-stage5.md`](handoff/2026-12-29-multi-venue-stage5.md) 的“5D-3 玩家网页操作请求固定目标”。

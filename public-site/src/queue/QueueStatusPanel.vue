@@ -1318,7 +1318,7 @@ function handlePlayerAccountQueueState(state) {
 
 function playerVenueRequestFor(targetVenue) {
   if (!targetVenue && ['WAITING', 'ERROR'].includes(playerVenueDirectoryState.value)) {
-    throw new Error('Player venue is not selected')
+    return () => { throw new Error('Player venue is not selected') }
   }
   return playerVenueFetch(targetVenue, (...args) => fetch(...args))
 }
@@ -1379,7 +1379,7 @@ function handleKeptProfileEnded(ended) {
 
 async function refreshKeptQueue() {
   if (!keptProfile.value) return
-  const result = await readKeptQueue()
+  const result = await readKeptQueue(playerVenueRequestFor(playerVenue.value))
   if (!keptProfile.value) return
   if (result.queue) {
     keptQueueState.value = result.queue
@@ -1445,7 +1445,7 @@ async function refreshLoggedInPlayerSession() {
 
 // Nobody is signed in: the profile this browser keeps, if any, or why it no longer does.
 async function refreshKeptProfile() {
-  const result = await readKeptProfile()
+  const result = await readKeptProfile(playerVenueRequestFor(playerVenue.value))
   if (result?.kept) handleKeptProfile(result.kept)
   else if (result?.ended) handleKeptProfileEnded(result.ended)
   else if (result && !result.unavailable && !result.failed) handleKeptProfile(null)
@@ -2459,7 +2459,8 @@ function submitDetailQueueCommands(accountRegistration, commands, pairedMachineN
     queueOperations: capabilities.value?.queue_operations,
     accountApiUrl: PLAYER_ACCOUNT_API_URL,
     commandApiBase: QUEUE_ONLINE_COMMAND_API_BASE,
-    csrfHeaders: detailAccountCsrfHeaders
+    csrfHeaders: detailAccountCsrfHeaders,
+    request: playerVenueRequestFor(playerVenue.value)
   })
 }
 
@@ -3080,7 +3081,8 @@ async function queryOnlineProfile() {
   onlineJoinLoading.value = true
   onlineJoinError.value = ''
   try {
-    const response = await fetch(QUEUE_ONLINE_PROFILE_API_URL, {
+    const request = playerVenueRequestFor(playerVenue.value)
+    const response = await request(QUEUE_ONLINE_PROFILE_API_URL, {
       method: 'POST',
       cache: 'no-store',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
@@ -3322,11 +3324,12 @@ function findAppliedOnlineRegistration(command) {
 async function pollOnlineJoinCommand() {
   const commandId = onlineJoinCommandId.value
   if (!commandId) return
+  const request = playerVenueRequestFor(playerVenue.value)
   try {
     const response = await fetchWithTimeout(`${QUEUE_ONLINE_COMMAND_API_BASE}/${encodeURIComponent(commandId)}`, {
       cache: 'no-store',
       headers: { Accept: 'application/json' }
-    })
+    }, undefined, request)
     const command = await readJsonResponse(response)
     if (commandId !== onlineJoinCommandId.value) return
     onlineJoinPollFailures = 0
@@ -3453,6 +3456,7 @@ async function deliverOnlineJoin(requestId, requestPayload, resending = false) {
   onlineJoinConfirming.value = resending
   onlineJoinLoading.value = true
   onlineJoinError.value = ''
+  const request = playerVenueRequestFor(playerVenue.value)
   const following = () => onlineJoinCommandId.value === requestId
   const sendRequest = (payload) => {
     onlineJoinPendingRequest = { requestId, payload }
@@ -3461,7 +3465,7 @@ async function deliverOnlineJoin(requestId, requestPayload, resending = false) {
       cache: 'no-store',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
-    })), {
+    }, undefined, request)), {
       isActive: following,
       onConnectionLost: () => {
         onlineJoinConfirming.value = true
@@ -4464,6 +4468,7 @@ function submitPlayerQueueAction({ action, resolution = null }) {
     accountApiUrl: PLAYER_ACCOUNT_API_URL,
     commandApiBase: QUEUE_ONLINE_COMMAND_API_BASE,
     csrfHeaders: detailAccountCsrfHeaders,
+    request: playerVenueRequestFor(playerVenue.value),
     body: playerQueueActionBody({
       action,
       machine: view.machine,
@@ -5027,7 +5032,8 @@ onBeforeUnmount(() => {
 
 <template>
   <MobileRegistrationFlow v-if="mobileRegistrationToken || onSiteCode" :token="mobileRegistrationToken"
-    :on-site-code="onSiteCode" :on-site-machine="onSiteMachine" />
+    :on-site-code="onSiteCode" :on-site-machine="onSiteMachine"
+    :request="playerVenueRequestFor(playerVenue)" />
   <MobileProfileCreationFlow v-else-if="mobileProfileCreationToken" :token="mobileProfileCreationToken" />
   <div v-else class="q-app" :class="{ 'q-white': pageIsWhite }">
     <div class="q-shell">
@@ -5037,7 +5043,8 @@ onBeforeUnmount(() => {
       <!-- ============================================================ 确认在现场终端操作 -->
       <OperationConfirmationPage v-if="operationConfirmationToken && (pageRoute.name === 'home' || !knownPage)"
         :token="operationConfirmationToken" :account-api-url="PLAYER_ACCOUNT_API_URL" :signed-in="accountSessionActive"
-        :csrf-headers="detailAccountCsrfHeaders" @login="openPage('account')" @leave="leaveOperationConfirmation" />
+        :csrf-headers="detailAccountCsrfHeaders" :request="playerVenueRequestFor(playerVenue)"
+        @login="openPage('account')" @leave="leaveOperationConfirmation" />
 
       <!-- ============================================================ 首页 -->
       <template v-else-if="pageRoute.name === 'home' || !knownPage">
@@ -5600,6 +5607,7 @@ onBeforeUnmount(() => {
         :testing="testData"
         :marked-self-name="markedSelf?.displayId || ''"
         :login-qq="keptProfileEnded?.bound ? keptProfileEnded.qq : ''"
+        :request="playerVenueRequestFor(playerVenue)"
         @close="closeAccountPage"
         @bound="handlePlayerAccountBound"
         @session="handlePlayerAccountSession"
@@ -5609,8 +5617,9 @@ onBeforeUnmount(() => {
         <!-- A kept profile's browser is notified through the memory's own subscriptions. -->
         <template #push="{ kept }">
           <PushSwitch v-if="kept" key="kept" :api-url="PROFILE_MEMORY_API_URL" :key-url="PLAYER_ACCOUNT_API_URL"
-            :csrf-cookie="PROFILE_MEMORY_CSRF_COOKIE" />
-          <PushSwitch v-else key="account" :api-url="PLAYER_ACCOUNT_API_URL" />
+            :csrf-cookie="PROFILE_MEMORY_CSRF_COOKIE" :request="playerVenueRequestFor(playerVenue)" />
+          <PushSwitch v-else key="account" :api-url="PLAYER_ACCOUNT_API_URL"
+            :request="playerVenueRequestFor(playerVenue)" />
         </template>
       </PlayerAccountDialog>
       <QueueLogPage v-else-if="pageRoute.name === 'log'"

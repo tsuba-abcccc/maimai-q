@@ -163,8 +163,8 @@ class QueueCommandError extends Error {
 class QueueCommandResultUnknown extends Error {}
 
 // A request without a response throws ConnectionLostError (commandDelivery.js).
-async function requestJson(url, options, fallbackMessage) {
-  const response = await fetchWithTimeout(url, { credentials: 'include', cache: 'no-store', ...options })
+async function requestJson(url, options, fallbackMessage, request = fetch) {
+  const response = await fetchWithTimeout(url, { credentials: 'include', cache: 'no-store', ...options }, undefined, request)
   const payload = await response.json().catch(() => ({}))
   if (!response.ok) {
     // A 5xx with a code is the server's own refusal (TERMINAL_OFFLINE is a 503): nothing was
@@ -180,7 +180,7 @@ async function requestJson(url, options, fallbackMessage) {
 // Waits for the terminal's answer to one command: { status: 'APPLIED' | 'REJECTED' | 'PENDING',
 // detail }. Reading the result again after a failed read, as the pages always did; a reading
 // that gets no answer is made again, a little later each time, without counting as a reading.
-async function pollCommand(commandApiBase, commandId, delivery) {
+async function pollCommand(commandApiBase, commandId, delivery, request = fetch) {
   let lastError = null
   for (let attempt = 0; attempt <= POLL_ATTEMPTS; attempt += 1) {
     if (attempt > 0) await wait(POLL_INTERVAL_MS)
@@ -188,7 +188,8 @@ async function pollCommand(commandApiBase, commandId, delivery) {
       const payload = await retryWhileConnectionLost(() => requestJson(
         `${commandApiBase}/${encodeURIComponent(commandId)}`,
         { headers: { Accept: 'application/json' } },
-        '暂时无法读取现场处理结果。'
+        '暂时无法读取现场处理结果。',
+        request
       ), delivery)
       delivery.onAnswer()
       if (payload.status === 'PENDING' && attempt < POLL_ATTEMPTS) continue
@@ -213,7 +214,7 @@ async function pollCommand(commandApiBase, commandId, delivery) {
 // Sends one command and waits for its result. The request is made once, with its request_id,
 // and sent again unchanged while it gets no answer: the server then returns the command it
 // already holds.
-async function sendCommand({ accountApiUrl, commandApiBase, csrfHeaders }, state, registration, command, delivery) {
+async function sendCommand({ accountApiUrl, commandApiBase, csrfHeaders, request = fetch }, state, registration, command, delivery) {
   const payload = queueOperationPayload(state, registration, command.operation, command.extra)
   const body = JSON.stringify(payload)
   let response
@@ -222,23 +223,24 @@ async function sendCommand({ accountApiUrl, commandApiBase, csrfHeaders }, state
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
       body
-    }, '暂时无法提交这次操作。'), delivery)
+    }, '暂时无法提交这次操作。', request), delivery)
   } catch (error) {
     if (isConnectionLost(error)) throw new QueueCommandResultUnknown()
     throw error
   }
   delivery.onAnswer()
   // The server takes the request_id as the command's id.
-  return pollCommand(commandApiBase, response.command_id || payload.request_id, delivery)
+  return pollCommand(commandApiBase, response.command_id || payload.request_id, delivery, request)
 }
 
 // The account's queue as the server has it after the terminal applied the command before. A
 // reading that gets no answer is made again; the next command is sent only after it.
-async function readAccountQueue(accountApiUrl, delivery) {
+async function readAccountQueue(accountApiUrl, delivery, request = fetch) {
   const queue = await retryWhileConnectionLost(() => requestJson(
     accountApiUrl + '/queue',
     { headers: { Accept: 'application/json' } },
-    QUEUE_CHANGED_REFUSAL
+    QUEUE_CHANGED_REFUSAL,
+    request
   ), delivery)
   delivery.onAnswer()
   return queue
@@ -264,12 +266,13 @@ export async function runQueueCommands({
   queueOperations = null,
   accountApiUrl,
   commandApiBase,
-  csrfHeaders = () => ({})
+  csrfHeaders = () => ({}),
+  request = fetch
 }) {
   if (queueCommandRun.value || !registration || !state?.queue || !commands?.length) return null
   const registrationId = registration.registration_id
   queueCommandRun.value = { registrationId, source, confirming: false }
-  const connection = { accountApiUrl, commandApiBase, csrfHeaders }
+  const connection = { accountApiUrl, commandApiBase, csrfHeaders, request }
   // Marks the run while a request without an answer is sent again, and clears the mark once
   // the server answers.
   const setConfirming = (confirming) => {
@@ -326,7 +329,7 @@ export async function runQueueCommands({
   try {
     for (const [index, command] of commands.entries()) {
       if (index > 0) {
-        currentState = await readAccountQueue(accountApiUrl, delivery)
+        currentState = await readAccountQueue(accountApiUrl, delivery, request)
         current = currentState?.registrations?.find((candidate) => (
           candidate.registration_id === registrationId
         ))
