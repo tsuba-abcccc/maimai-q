@@ -90,6 +90,8 @@ data class PlayerProfile(
      */
     val terminalOperationAllowed: Boolean = true,
     val visitedVenuesPublic: Boolean = true,
+    /** Field-level clocks are added by the schema-9 profile sync protocol. */
+    val fieldClocks: Map<String, PlayerProfileFieldClock> = emptyMap(),
     val webProfileRevision: Long = 0L,
     val setupVersion: Int = 0,
     val revision: Long = 1L,

@@ -198,6 +198,21 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
                 terminalEditingAllowed = item.optBoolean("terminalEditingAllowed", true),
                 terminalOperationAllowed = item.optBoolean("terminalOperationAllowed", true),
                 visitedVenuesPublic = item.optBoolean("visitedVenuesPublic", true),
+                fieldClocks = item.optJSONObject("fieldClocks")?.let { clocks ->
+                    buildMap {
+                        clocks.keys().forEach { field ->
+                            val value = clocks.optJSONObject(field) ?: return@forEach
+                            val clock = runCatching {
+                                PlayerProfileFieldClock(
+                                    counter = value.optLong("counter"),
+                                    writerId = value.optString("writerId"),
+                                    changeId = value.optString("changeId")
+                                )
+                            }.getOrNull()
+                            if (clock != null) put(field, clock)
+                        }
+                    }
+                }.orEmpty(),
                 webProfileRevision = item.optLong("webProfileRevision", 0L)
                     .coerceAtLeast(0L),
                 setupVersion = item.optInt("setupVersion", 0).coerceAtLeast(0),
@@ -261,6 +276,20 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
                     put("terminalEditingAllowed", profile.terminalEditingAllowed)
                     put("terminalOperationAllowed", profile.terminalOperationAllowed)
                     put("visitedVenuesPublic", profile.visitedVenuesPublic)
+                    put(
+                        "fieldClocks",
+                        JSONObject().apply {
+                            profile.fieldClocks.forEach { (field, clock) ->
+                                put(
+                                    field,
+                                    JSONObject()
+                                        .put("counter", clock.counter)
+                                        .put("writerId", clock.writerId)
+                                        .put("changeId", clock.changeId)
+                                )
+                            }
+                        }
+                    )
                     put("webProfileRevision", profile.webProfileRevision)
                     put("setupVersion", profile.setupVersion)
                     put("revision", profile.revision)
