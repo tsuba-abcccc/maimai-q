@@ -407,14 +407,21 @@ internal fun RegistrationApp() {
     val playerProfilePersistence = remember(playerProfileRepository) {
         PlayerProfilePersistenceCoordinator(playerProfileRepository)
     }
+    val terminalInstallationRepository = remember(context) {
+        LocalTerminalInstallationRepository(context)
+    }
     val terminalCommandReceiptRepository = remember(context) {
         LocalTerminalCommandReceiptRepository(context)
     }
     val terminalCommandReceiptsPendingPersistence = remember(terminalCommandReceiptRepository) {
         mutableMapOf<String, TerminalCommandReceipt>()
     }
-    val auditLogRepository = remember(context) { LocalAuditLogRepository(context) }
-    val queueStateRepository = remember(context) { LocalQueueStateRepository(context) }
+    val auditLogRepository = remember(context) {
+        LocalAuditLogRepository(context, terminalInstallationRepository)
+    }
+    val queueStateRepository = remember(context) {
+        LocalQueueStateRepository(context, terminalInstallationRepository)
+    }
     // 回溯排队状态: the queue after each queue entry of the log (management additions 六).
     val terminalRollback = remember(context) { TerminalRollbackStore(rollbackStateDirectory(context)) }
     val queueRuleSettingsRepository = remember(context) {
@@ -423,9 +430,6 @@ internal fun RegistrationApp() {
             defaultQueueSyncEndpoint = BuildConfig.QUEUE_SYNC_URL,
             defaultQueueSyncToken = BuildConfig.QUEUE_SYNC_TOKEN
         )
-    }
-    val terminalInstallationRepository = remember(context) {
-        LocalTerminalInstallationRepository(context)
     }
     val initialQueueRuleSettings = remember(queueRuleSettingsRepository) {
         normalizeQueueRuleSettingsForRuntime(

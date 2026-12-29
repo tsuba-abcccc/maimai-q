@@ -119,16 +119,23 @@ internal fun machineCountNeededToRestore(
         .coerceIn(1, MachineId.entries.size)
 }
 
-class LocalQueueStateRepository(context: Context) : QueueStateRepository {
+internal class LocalQueueStateRepository(
+    context: Context,
+    installationRepository: LocalTerminalInstallationRepository =
+        LocalTerminalInstallationRepository(context)
+) : QueueStateRepository {
     private data class StoredQueueState(
         val serialized: String,
         val state: PersistedQueueState
     )
 
     private val saveMutex = Mutex()
-    private val preferences = context.applicationContext.getSharedPreferences(
-        "queue_state",
-        Context.MODE_PRIVATE
+    private val preferences = VenueScopedPreferences(
+        context = context,
+        legacyName = "queue_state",
+        scopedPrefix = "queue_state",
+        legacyKeys = setOf(KEY_STATE, KEY_BACKUP_STATE),
+        installationRepository = installationRepository
     )
 
     override suspend fun getState(): PersistedQueueState? = withContext(Dispatchers.IO) {
@@ -155,7 +162,7 @@ class LocalQueueStateRepository(context: Context) : QueueStateRepository {
             val serialized = Codec.encodeState(state).toString()
             val previousValidSnapshot = persistedState?.serialized ?: serialized
             val saved = runCatching {
-                preferences.edit()
+                preferences.current().edit()
                     .putString(KEY_BACKUP_STATE, previousValidSnapshot)
                     .putString(KEY_STATE, serialized)
                     .commit()
@@ -165,7 +172,7 @@ class LocalQueueStateRepository(context: Context) : QueueStateRepository {
     }
 
     private fun readStoredState(key: String): StoredQueueState? {
-        val serialized = preferences.getString(key, null) ?: return null
+        val serialized = preferences.current().getString(key, null) ?: return null
         val state = Codec.decodeState(serialized) ?: return null
         return StoredQueueState(serialized, state)
     }

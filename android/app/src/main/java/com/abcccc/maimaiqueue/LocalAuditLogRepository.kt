@@ -16,11 +16,18 @@ interface AuditLogRepository {
     )
 }
 
-class LocalAuditLogRepository(context: Context) : AuditLogRepository {
+internal class LocalAuditLogRepository(
+    context: Context,
+    installationRepository: LocalTerminalInstallationRepository =
+        LocalTerminalInstallationRepository(context)
+) : AuditLogRepository {
     private val writeMutex = Mutex()
-    private val preferences = context.applicationContext.getSharedPreferences(
-        "audit_logs",
-        Context.MODE_PRIVATE
+    private val preferences = VenueScopedPreferences(
+        context = context,
+        legacyName = "audit_logs",
+        scopedPrefix = "audit_logs",
+        legacyKeys = setOf(KEY_LOGS),
+        installationRepository = installationRepository
     )
 
     override suspend fun getLogs(): List<AuditLogEntry> = withContext(Dispatchers.IO) {
@@ -46,17 +53,17 @@ class LocalAuditLogRepository(context: Context) : AuditLogRepository {
     }
 
     private fun loadLogs(): List<AuditLogEntry> {
-        val serialized = preferences.getString(KEY_LOGS, null) ?: return emptyList()
+        val serialized = preferences.current().getString(KEY_LOGS, null) ?: return emptyList()
         val result = deserializeAuditLogsWithCanonicalSerialization(serialized, MAX_LOGS)
             ?: return emptyList()
         if (result.canonicalSerialization != serialized) {
-            preferences.edit().putString(KEY_LOGS, result.canonicalSerialization).commit()
+            preferences.current().edit().putString(KEY_LOGS, result.canonicalSerialization).commit()
         }
         return result.logs
     }
 
     private fun saveLogs(logs: List<AuditLogEntry>) {
-        preferences.edit().putString(KEY_LOGS, serializeAuditLogs(logs)).commit()
+        preferences.current().edit().putString(KEY_LOGS, serializeAuditLogs(logs)).commit()
     }
 
     private companion object {
