@@ -715,6 +715,7 @@ internal fun RegistrationApp() {
     var cloudSyncInfoVisible by remember { mutableStateOf(false) }
     var appDetailsVisible by remember { mutableStateOf(false) }
     var versionHistoryVisible by remember { mutableStateOf(false) }
+    var terminalVenueRegistrationVisible by remember { mutableStateOf(false) }
     var editMachineChoiceVisible by remember { mutableStateOf(false) }
     var stopMachineChoiceVisible by remember { mutableStateOf(false) }
     var stopReasonTarget by remember { mutableStateOf<MachineId?>(null) }
@@ -1180,12 +1181,17 @@ internal fun RegistrationApp() {
         queueRuleSettings.queueSyncEndpoint,
         queueRuleSettings.queueSyncToken,
         queueRuleSettings.websiteSyncEnabled,
-        cloudSyncAvailable
+        cloudSyncAvailable,
+        terminalVenueRegistrationVisible
     ) {
         if (!terminalInstallation.onboardingCompleted ||
             !cloudSyncAvailable ||
             !queueRuleSettings.websiteSyncEnabled ||
             !terminalInstallationClient.isConfigured ||
+            terminalVenueRegistrationVisible ||
+            (terminalInstallation.onboardingCompleted &&
+                terminalInstallation.pendingServerNameUpdate &&
+                terminalInstallation.expectedServerVenueId == null) ||
             terminalInstallation.registrationState ==
                 TerminalInstallationRegistrationState.VENUE_MISMATCH
         ) return@LaunchedEffect
@@ -2443,6 +2449,7 @@ internal fun RegistrationApp() {
         if (!terminalInstallationRepository.save(pending)) return false
         cloudSyncController.setEnabled(false)
         terminalInstallation = pending
+        terminalVenueRegistrationVisible = true
         appendAuditLog(
             createAuditLogEntry(
                 category = AuditLogCategory.SYSTEM,
@@ -8076,6 +8083,7 @@ internal fun RegistrationApp() {
                             onSettingsChange = ::updateQueueRuleSettings,
                             onInstallationNamesChange = ::updateTerminalInstallationNames,
                             onRebindInstallation = ::rebindTerminalInstallationToCurrentServer,
+                            onChooseVenue = { terminalVenueRegistrationVisible = true },
                             settingsSync = settingsSync.takeIf { cloudSyncAvailable },
                             testSync = testSyncControls.takeIf { cloudSyncAvailable },
                             onBack = { screen = Screen.HOME }
@@ -10019,6 +10027,30 @@ internal fun RegistrationApp() {
                         identity = terminalInstallation,
                         queueStatusEndpoint = queueRuleSettings.queueSyncEndpoint,
                         onDismiss = { venueIdentityDetailsVisible = false }
+                    )
+                }
+
+                if (terminalVenueRegistrationVisible) {
+                    TerminalVenueRegistrationDialog(
+                        identity = terminalInstallation,
+                        installationClient = terminalInstallationClient,
+                        onDismiss = { terminalVenueRegistrationVisible = false },
+                        onRegistered = { remote ->
+                            val current = terminalInstallation
+                            val registered = remote.copy(
+                                onboardingCompleted = current.onboardingCompleted,
+                                onboardingStep = current.onboardingStep,
+                                venueName = remote.venueName.ifBlank { current.venueName },
+                                terminalName = remote.terminalName.ifBlank { current.terminalName },
+                                venueBindingServerEndpoint = queueRuleSettings.queueSyncEndpoint,
+                                verifiedServerEndpoint = queueRuleSettings.queueSyncEndpoint,
+                                pendingServerNameUpdate = false
+                            )
+                            if (terminalInstallationRepository.save(registered)) {
+                                terminalInstallation = registered
+                                terminalVenueRegistrationVisible = false
+                            }
+                        }
                     )
                 }
 
@@ -12088,6 +12120,7 @@ private fun QueueRuleSettingsScreen(
     onSettingsChange: (QueueRuleSettings) -> Boolean,
     onInstallationNamesChange: (venueName: String, terminalName: String) -> Boolean,
     onRebindInstallation: () -> Boolean,
+    onChooseVenue: () -> Unit,
     settingsSync: SettingsSyncController?,
     /** Null where there is no server to test with. */
     testSync: TestSyncControls?,
@@ -12348,6 +12381,24 @@ private fun QueueRuleSettingsScreen(
                             persistedSettings.websiteSyncEnabled && queueConnectionConfigured,
                         disabledReason = when {
                             registrationOpen -> "请先关闭登记排队，再重新绑定机厅。"
+                            settingsChanged -> "请先保存或放弃当前页面中的其他修改。"
+                            else -> "请先保存连接设置并开启与服务端同步。"
+                        }
+                    )
+                } else if (
+                    terminalInstallation.registrationState ==
+                    TerminalInstallationRegistrationState.WAITING_FOR_SERVER &&
+                    terminalInstallation.expectedServerVenueId == null
+                ) {
+                    Spacer(Modifier.height(12.dp))
+                    SecondaryButton(
+                        text = "选择机厅",
+                        onClick = onChooseVenue,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !registrationOpen && !settingsChanged &&
+                            persistedSettings.websiteSyncEnabled && queueConnectionConfigured,
+                        disabledReason = when {
+                            registrationOpen -> "请先关闭登记排队，再选择机厅。"
                             settingsChanged -> "请先保存或放弃当前页面中的其他修改。"
                             else -> "请先保存连接设置并开启与服务端同步。"
                         }
@@ -12981,7 +13032,7 @@ private fun QueueRuleSettingsScreen(
     if (showVenueRebindConfirmation) {
         RemoveRegistrationConfirmation(
             title = "重新绑定当前服务端？",
-            message = "确认后，终端会放弃原有的机厅 ID，并在当前服务端重新注册本终端所属的机厅。核对成功后，本机现有队列和玩家资料会同步到服务端；本机的队列、玩家资料和历史记录不会被清除。请仅在已经核对服务端地址与现场归属后继续。",
+            message = "确认后，终端会放弃原有的机厅 ID，并在当前服务端重新选择本终端所属的机厅。核对成功后，本机现有队列和玩家资料会同步到服务端；本机的队列、玩家资料和历史记录不会被清除。请仅在已经核对服务端地址与现场归属后继续。",
             confirmText = "确认重新绑定",
             onDismiss = { showVenueRebindConfirmation = false },
             onConfirm = {
@@ -24844,6 +24895,144 @@ internal fun AppDetailRowLink(text: String, enabled: Boolean, onClick: () -> Uni
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 4.dp)
     )
+}
+
+@Composable
+private fun TerminalVenueRegistrationDialog(
+    identity: TerminalInstallationIdentity,
+    installationClient: HttpTerminalInstallationClient,
+    onDismiss: () -> Unit,
+    onRegistered: (TerminalInstallationIdentity) -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+    var directory by remember { mutableStateOf<TerminalInstallationDirectory?>(null) }
+    var selectedVenueId by remember { mutableStateOf<String?>(identity.venueId) }
+    var registrationToken by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var submitting by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(installationClient, identity.instanceId, identity.venueId) {
+        loading = true
+        failure = null
+        when (val result = installationClient.fetch()) {
+            is TerminalInstallationFetchResult.Success -> {
+                directory = result.directory
+                val active = result.directory.venues.filter {
+                    it.status.equals("ACTIVE", ignoreCase = true)
+                }
+                selectedVenueId = when {
+                    result.identity.venueId != null &&
+                        active.any { it.id == result.identity.venueId } -> result.identity.venueId
+                    selectedVenueId != null && active.any { it.id == selectedVenueId } ->
+                        selectedVenueId
+                    active.size == 1 -> active.single().id
+                    else -> null
+                }
+            }
+            TerminalInstallationFetchResult.UnsupportedServer -> {
+                directory = null
+                failure = "当前服务端不支持机厅选择。"
+            }
+            is TerminalInstallationFetchResult.Failure -> {
+                directory = null
+                failure = result.detail
+            }
+        }
+        loading = false
+    }
+    val venues = directory?.venues
+        ?.filter { it.status.equals("ACTIVE", ignoreCase = true) }
+        .orEmpty()
+    val selectedVenue = venues.firstOrNull { it.id == selectedVenueId }
+    val tokenRequired = directory?.registrationTokenRequired == true
+    val tokenValid = !tokenRequired || registrationToken.length == 8
+    val canSubmit = !loading && !submitting && selectedVenue != null && tokenValid
+    ModalSurface(onDismiss, width = 560.dp, contentPadding = SheetDialogPadding) {
+        DialogTopArea {
+            DialogTitle("选择机厅")
+            DialogLead("请选择这台终端所属的机厅。")
+        }
+        DialogBody {
+            if (loading) {
+                DialogNote("正在读取机厅列表。", top = 4.dp)
+            } else if (failure != null) {
+                DialogNote(failure.orEmpty(), color = Destructive, top = 4.dp)
+            } else if (venues.size > 1) {
+                FlowListGroup {
+                    venues.forEachIndexed { index, venue ->
+                        FlowListRow(
+                            title = venue.name,
+                            description = "机厅 ID　${venue.code}",
+                            onClick = {
+                                selectedVenueId = venue.id
+                                failure = null
+                            },
+                            leading = { RadioDot(selectedVenueId == venue.id) },
+                            selected = selectedVenueId == venue.id,
+                            dividerInset = FlowTextDividerInset.takeIf { index > 0 }
+                        )
+                    }
+                }
+            } else if (selectedVenue != null) {
+                DialogFacts(
+                    listOf(
+                        DialogFact("机厅", selectedVenue.name),
+                        DialogFact("机厅 ID", selectedVenue.code)
+                    )
+                )
+            }
+            if (tokenRequired) {
+                FlowSectionLabel("重新注册凭证", top = 18.dp)
+                FlowNote("请向管理员获取 8 位凭证。")
+                Spacer(Modifier.height(8.dp))
+                FlowTextField(
+                    value = registrationToken,
+                    onValueChange = {
+                        registrationToken = it.filter(Char::isDigit).take(8)
+                        failure = null
+                    },
+                    placeholder = "输入 8 位凭证",
+                    isError = registrationToken.isNotEmpty() && !tokenValid,
+                    keyboardType = KeyboardType.Number
+                )
+            }
+            DialogActions(
+                confirmText = if (submitting) "正在注册…" else "注册到这个机厅",
+                onConfirm = {
+                    if (!canSubmit) return@DialogActions
+                    val venue = selectedVenue ?: return@DialogActions
+                    submitting = true
+                    failure = null
+                    coroutineScope.launch {
+                        when (
+                            val result = installationClient.register(
+                                venueName = identity.venueName,
+                                terminalName = identity.terminalName,
+                                expectedVenueId = venue.id,
+                                registrationToken = registrationToken.takeIf { tokenRequired }
+                            )
+                        ) {
+                            is TerminalInstallationFetchResult.Success -> onRegistered(result.identity)
+                            TerminalInstallationFetchResult.UnsupportedServer ->
+                                failure = "当前服务端不支持机厅注册。"
+                            is TerminalInstallationFetchResult.Failure -> failure = result.detail
+                        }
+                        submitting = false
+                    }
+                },
+                onCancel = onDismiss,
+                kind = if (canSubmit) ConfirmKind.PRIMARY else ConfirmKind.DISABLED,
+                disabledReason = when {
+                    loading -> "正在读取机厅列表。"
+                    failure != null && venues.isEmpty() -> failure
+                    selectedVenue == null -> "请选择机厅。"
+                    !tokenValid -> "请输入 8 位重新注册凭证。"
+                    submitting -> "正在注册机厅。"
+                    else -> null
+                }
+            )
+        }
+    }
 }
 
 @Composable
