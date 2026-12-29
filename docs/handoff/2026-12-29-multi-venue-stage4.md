@@ -57,7 +57,7 @@
 3. 二维码统一加入 `venue=<公开编号>`，覆盖服务端生成链接、现场终端出码、安卓解析器和网页解析器。客户端只使用编号选择和提示，服务端继续负责最终归属校验。
 4. 玩家移动端和网页端使用服务端实例与机厅的稳定键。同一实例账户可以共享登录，队列、提醒、离线通知、操作会话和机厅级状态按厅隔离。账户接口当前仍有默认机厅硬编码，阶段 5 必须一并修正并补非默认机厅测试。
 
-当前已开始阶段 4A 的协议基础实现。`TerminalInstallationIdentity.kt` 已能解析未绑定多厅返回的 `venue: null`、实例信息、启用机厅目录和 `registration_token_required`，安装 POST 已能携带一次性凭证，新增 Android 单元测试覆盖这些情况。该基础尚未接入 UI，所以多厅终端仍不能完成注册。
+当前已开始阶段 4A 的协议基础实现。`TerminalInstallationIdentity.kt` 已能解析未绑定多厅返回的 `venue: null`、实例信息、启用机厅目录和 `registration_token_required`，安装 POST 已能携带一次性凭证，`TerminalInstallationIdentity` 还保存了服务端 `instance_id` 并提供 `TerminalVenueContext` 稳定键，新增 Android 单元测试覆盖这些情况。该基础尚未接入 UI，也尚未迁移所有本地仓库，所以多厅终端仍不能完成注册。
 
 ## 外部模型核对
 

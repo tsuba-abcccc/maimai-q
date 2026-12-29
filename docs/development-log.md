@@ -8,7 +8,7 @@
 
 - **阶段 3 提交**：`9b45a9a` 完成安卓管理端与网页管理端的机厅列表、创建、启用、停用、切换、详情、解绑和一次性重新注册凭证接入，同时收紧服务端删除保护、终端回执处理和管理端通知路由。没有部署，也没有启用线上第二家机厅。
 - **阶段 4 调研**：交接文档、开发文档、玩家端方案和现有代码已核对。服务端安装接口已有实例、启用机厅列表、当前绑定机厅和重新注册凭证契约。终端本地队列、日志、命令回执、设置和布局去重仍未按机厅隔离。字段级 LWW、二维码 `venue` 参数和同源玩家端切换只有方向性设计，详细方案见 [`plans/multi-venue-stage4-implementation-2026-12.md`](plans/multi-venue-stage4-implementation-2026-12.md)。
-- **阶段 4A 协议基础**：`TerminalInstallationIdentity.kt` 增加安装目录模型和 `venue: null` 解析，POST 安装请求支持 `registration_token`，单元测试覆盖未绑定多厅目录、绑定机厅目录和凭证标记。该基础尚未接入终端 UI。
+- **阶段 4A 协议基础**：`TerminalInstallationIdentity.kt` 增加安装目录模型和 `venue: null` 解析，POST 安装请求支持 `registration_token`，并保存服务端 `instance_id`，新增 `TerminalVenueContext` 稳定键。单元测试覆盖未绑定多厅目录、绑定机厅目录、凭证标记和跨实例拒绝。该基础尚未接入终端 UI，也尚未迁移所有本地仓库。
 - **验证**：安卓 `TerminalInstallationIdentityTest` 31 项通过。阶段 3 的服务端、网页和安卓完整验证结果保留在 [`handoff/2026-12-29-multi-venue-stage4.md`](handoff/2026-12-29-multi-venue-stage4.md)。
 - **边界**：终端、移动端和网页端 UX、按钮名称和提示语等待维护者确认。没有真实双终端、真实推送和生产环境多机厅验收。
 

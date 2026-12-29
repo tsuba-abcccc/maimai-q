@@ -17,6 +17,8 @@ internal enum class TerminalInstallationRegistrationState {
 }
 
 internal data class TerminalInstallationIdentity(
+    /** Stable service-instance identity used as the first half of local venue storage keys. */
+    val instanceId: String? = null,
     val venueId: String? = null,
     val venueCode: String? = null,
     val venueName: String = "",
@@ -127,6 +129,7 @@ internal class LocalTerminalInstallationRepository(context: Context) {
     )
 
     fun getIdentity(): TerminalInstallationIdentity = TerminalInstallationIdentity(
+        instanceId = preferences.getString(KEY_INSTANCE_ID, null)?.takeIf(::isValidUuid),
         venueId = preferences.getString(KEY_VENUE_ID, null)?.takeIf(::isValidUuid),
         venueCode = preferences.getString(KEY_VENUE_CODE, null)
             ?.trim()?.takeIf { it.matches(VENUE_CODE_PATTERN) },
@@ -162,6 +165,7 @@ internal class LocalTerminalInstallationRepository(context: Context) {
     )
 
     fun save(identity: TerminalInstallationIdentity): Boolean = preferences.edit()
+        .putString(KEY_INSTANCE_ID, identity.instanceId)
         .putString(KEY_VENUE_ID, identity.venueId)
         .putString(KEY_VENUE_CODE, identity.venueCode)
         .putString(KEY_VENUE_NAME, identity.venueName.trim())
@@ -274,6 +278,7 @@ internal class LocalTerminalInstallationRepository(context: Context) {
 
     private companion object {
         const val PREFERENCES_NAME = "terminal_installation_identity"
+        const val KEY_INSTANCE_ID = "instance_id"
         const val KEY_VENUE_ID = "venue_id"
         const val KEY_VENUE_CODE = "venue_code"
         const val KEY_VENUE_NAME = "venue_name"
@@ -604,6 +609,8 @@ internal fun parseTerminalInstallationIdentity(payload: JSONObject): TerminalIns
     val terminal = payload.optJSONObject("terminal")
         ?: throw IllegalArgumentException("服务端返回的终端信息无效")
     return TerminalInstallationIdentity(
+        instanceId = payload.optJSONObject("instance")?.optString("instance_id")
+            ?.trim()?.takeIf { runCatching { UUID.fromString(it) }.isSuccess },
         venueId = venue?.id,
         venueCode = venue?.code,
         venueName = venue?.name.orEmpty(),
@@ -679,6 +686,15 @@ internal fun reconcileTerminalInstallationIdentity(
             lastUpdatedAtMillis = System.currentTimeMillis()
         )
     }
+    if (current.instanceId != null && remote.instanceId != null &&
+        current.instanceId != remote.instanceId
+    ) {
+        return current.copy(
+            registrationState = TerminalInstallationRegistrationState.VENUE_MISMATCH,
+            lastError = "当前服务端属于另一服务实例。为防止覆盖其他机厅的数据，与服务端同步和远程操作已暂停。",
+            lastUpdatedAtMillis = System.currentTimeMillis()
+        )
+    }
     return remote.copy(
         // A first read from an upgraded server can legitimately find an old
         // installation before it has ever published display names. Missing
@@ -715,6 +731,7 @@ internal fun markLegacyInstallationEndpointVerified(
             sameQueueSyncEndpoint(it, normalizedEndpoint)
         } == true
     return current.copy(
+        instanceId = current.instanceId.takeIf { sameBinding },
         venueId = current.venueId.takeIf { sameBinding },
         venueCode = current.venueCode.takeIf { sameBinding },
         venueBindingServerEndpoint = current.venueBindingServerEndpoint
@@ -744,7 +761,12 @@ internal fun prepareTerminalInstallationForEndpointChange(
 ): TerminalInstallationIdentity {
     val normalizedEndpoint = normalizeQueueSyncEndpoint(queueStatusEndpoint)
     val hasServerBinding = current.hasServerVenueBinding
+    val returningToSameServer = normalizedEndpoint != null &&
+        current.venueBindingServerEndpoint?.let {
+            sameQueueSyncEndpoint(it, normalizedEndpoint)
+        } == true
     return current.copy(
+        instanceId = current.instanceId.takeIf { returningToSameServer },
         venueId = current.venueId.takeIf { hasServerBinding },
         venueCode = current.venueCode.takeIf { hasServerBinding },
         registrationState = if (normalizedEndpoint == null) {
@@ -867,6 +889,7 @@ internal fun prepareOnboardingIdentityForConnectionChoice(
         // another address, do not send the former server's venue ID to the new
         // server. Keeping it is still important for an idempotent retry against
         // the same endpoint.
+        instanceId = current.instanceId.takeIf { returningToSameServer },
         venueId = current.venueId.takeIf { returningToSameServer },
         venueCode = current.venueCode.takeIf { returningToSameServer },
         venueBindingServerEndpoint = current.venueBindingServerEndpoint
@@ -878,6 +901,7 @@ internal fun prepareOnboardingIdentityForConnectionChoice(
     )
 } else {
     current.copy(
+        instanceId = null,
         venueId = null,
         venueCode = null,
         venueBindingServerEndpoint = null,
@@ -901,6 +925,7 @@ internal fun prepareTerminalInstallationForExplicitVenueRebind(
 ): TerminalInstallationIdentity {
     require(normalizeQueueSyncEndpoint(queueStatusEndpoint) != null)
     return current.copy(
+        instanceId = null,
         venueId = null,
         venueCode = null,
         venueBindingServerEndpoint = null,

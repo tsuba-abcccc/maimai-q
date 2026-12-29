@@ -552,6 +552,38 @@ class TerminalInstallationIdentityTest {
     }
 
     @Test
+    fun venueContextUsesInstanceAndVenueIdsAndRejectsLegacyIdentity() {
+        val identity = TerminalInstallationIdentity(
+            instanceId = "00000000-0000-0000-0000-000000000031",
+            venueId = "00000000-0000-0000-0000-000000000032",
+            venueCode = "ABCD2345"
+        )
+
+        assertEquals(
+            "00000000-0000-0000-0000-000000000031:00000000-0000-0000-0000-000000000032",
+            identity.venueContextOrNull()?.storageKey
+        )
+        assertNull(identity.copy(instanceId = null).venueContextOrNull())
+        assertNull(identity.copy(venueId = null).venueContextOrNull())
+    }
+
+    @Test
+    fun `reconciliation rejects a different service instance`() {
+        val current = registeredIdentity().copy(
+            instanceId = "00000000-0000-0000-0000-000000000041"
+        )
+        val remote = registeredIdentity().copy(
+            instanceId = "00000000-0000-0000-0000-000000000042"
+        )
+
+        val result = reconcileTerminalInstallationIdentity(current, remote, endpoint)
+
+        assertEquals(TerminalInstallationRegistrationState.VENUE_MISMATCH, result.registrationState)
+        assertTrue(result.lastError.orEmpty().contains("服务实例"))
+        assertEquals(current.venueId, result.venueId)
+    }
+
+    @Test
     fun choosingLocalUseAfterRegistrationClearsTheServerVenueBinding() {
         val local = prepareOnboardingIdentityForConnectionChoice(
             current = registeredIdentity().copy(

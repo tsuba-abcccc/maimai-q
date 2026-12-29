@@ -32,8 +32,9 @@
 - `parseTerminalInstallationIdentity` 接受 `venue: null`，这表示终端尚未选择归属，不能被当成已注册。
 - `HttpTerminalInstallationClient` 支持在 POST 安装请求中携带 `registration_token`。
 - 目录解析会校验 UUID 和公开编号，并按机厅 UUID 去重。
+- `TerminalInstallationIdentity` 现在保存服务端 `instance_id`，并提供 `TerminalVenueContext` 作为实例与机厅的稳定存储键。不同服务实例的已绑定身份会被运行时核对拒绝。
 
-当前基础只被单元测试覆盖，尚未接入 `QueueTerminalUi`。因此多厅未绑定终端仍不能完成注册，现有界面也不会显示机厅选择器或凭证输入框。
+当前基础只被单元测试覆盖，尚未接入 `QueueTerminalUi`，也尚未把所有本地仓库迁移到上下文键。因此多厅未绑定终端仍不能完成注册，现有界面也不会显示机厅选择器或凭证输入框。
 
 ### 已确认的服务端能力
 
