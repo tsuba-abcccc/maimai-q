@@ -12,7 +12,6 @@ const directoryPath = '/api/queue-venues'
 const queue = '/api/queue-status'
 const accountQueue = '/api/player-account/queue'
 const storageKey = 'maimai-q:player-venue'
-const token = 't'.repeat(43)
 const endpoint = (resource) => new URL(resource.url()).pathname
 const target = (request) => request.headers()['x-queue-venue-id']
 const title = '切换到这个机厅？'
@@ -23,13 +22,12 @@ async function exercise(browser) {
   await page.addInitScript(() => { delete Navigator.prototype.serviceWorker })
   const errors = []
   const calls = []
-  let directoryOverride, holdAccount
+  let directoryOverride, holdAccount, legacySnapshot
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route('**/*', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
     if (url.origin !== base) return route.abort()
-    if (request.isNavigationRequest()) calls.length = 0
     if (url.pathname.startsWith('/api/')) {
       calls.push({ url: url.pathname, venue: target(request), method: request.method() })
       if (url.pathname === accountQueue && holdAccount && target(request) === a.id) {
@@ -40,6 +38,10 @@ async function exercise(browser) {
         return route.fulfill({ response })
       }
       if (url.pathname === directoryPath && directoryOverride) return route.fulfill(directoryOverride)
+      if (directoryOverride?.status === 404) {
+        if (url.pathname === queue) return route.fulfill({ json: legacySnapshot })
+        return route.fulfill({ status: 401, json: {} })
+      }
       if (url.pathname.endsWith('versions')) return route.fulfill({ status: 404 })
       return route.continue()
     }
@@ -62,6 +64,10 @@ async function exercise(browser) {
   const waitFor = (url, venue) => page.waitForResponse((r) =>
     endpoint(r) === url && target(r.request()) === venue?.id)
   const open = async (search = '') => {
+    // Unload the previous document first so a final account or log read from it cannot
+    // be counted as a request made by the new link before confirmation.
+    await page.goto('about:blank')
+    calls.length = 0
     await page.goto(base + '/' + search)
   }
   const onlyDirectory = () => {
@@ -147,7 +153,7 @@ async function exercise(browser) {
   const [onSite] = await Promise.all([waitFor('/api/queue-mobile/on-site', b), button('确认并切换机厅').click()])
   assert.ok(onSite.ok(), await onSite.text())
   assert.equal(onSite.request().postDataJSON().machine_id, 'B')
-  const session = (await onSite.json()).session_token
+  const { session_token: session, registration_url: registrationUrl } = await onSite.json()
   assert.ok(session)
   await page.waitForURL((url) => url.searchParams.get('mobile_registration') === session)
   assert.equal(new URL(page.url()).searchParams.get('venue'), b.code)
@@ -158,26 +164,40 @@ async function exercise(browser) {
   assert.equal(await dialog.count(), 0)
   console.log('PASS real on-site code, machine B, session reload in the same venue')
 
-  // A live registration session and three expired tokens exercise entry into each flow.
-  for (const [parameter, value, url] of [
-    ['mobile_registration', session, mobile],
-    ['player_profile_creation', token, '/api/player-profile-creation/sessions/' + token],
-    ['account_binding', token, '/api/player-account/bindings/' + token],
-    ['operation_confirmation', token, '/api/player-account/operation-confirmations/' + token],
+  // Preserve each server-issued query string. Only replace the fixture's public host with
+  // the loopback host at which this test serves the built site.
+  const issued = await page.request.post(base + '/__fixture__/qr-links')
+  assert.equal(issued.status(), 200)
+  const links = { ...(await issued.json()), mobile_registration: registrationUrl }
+  for (const [parameter, destination, pathPrefix, visible] of [
+    ['mobile_registration', b, '/api/queue-mobile/sessions/', null],
+    ['player_profile_creation', b, '/api/player-profile-creation/sessions/', '#creation-password-again'],
+    ['account_binding', b, '/api/player-account/bindings/', 'text=待绑定玩家'],
+    ['operation_confirmation', a, '/api/player-account/operation-confirmations/', '.oc-confirm'],
   ]) {
-    await page.evaluate(([k, v]) => localStorage.setItem(k, v), [storageKey, key(a)])
-    await open('?venue=' + b.code + '&' + parameter + '=' + value)
+    const url = new URL(links[parameter])
+    const value = url.searchParams.get(parameter)
+    assert.ok(value)
+    assert.equal(url.searchParams.get('venue'), destination.code)
+    const original = destination.id === b.id ? a : b
+    await page.evaluate(([k, v]) => localStorage.setItem(k, v), [storageKey, key(original)])
+    await open(url.search)
     await dialog.waitFor()
+    assert.ok((await dialog.innerText()).includes(destination.code))
     onlyDirectory()
-    await Promise.all([waitFor(url, b), button('确认并切换机厅').click()])
-    assert.equal(await saved(), key(b))
-    scoped(b)
-    console.log('PASS ' + parameter)
+    const [result] = await Promise.all([waitFor(pathPrefix + value, destination), button('确认并切换机厅').click()])
+    assert.equal(result.status(), 200, parameter)
+    if (visible) await page.locator(visible).first().waitFor()
+    else assert.equal((await result.json()).session.machine_id, 'B')
+    assert.equal(await saved(), key(destination))
+    scoped(destination)
+    assert.ok(calls.every((call) => call.method === 'GET'))
+    console.log('PASS ' + parameter + ' with a live link')
   }
 
   await open(link + '&venue=' + a.code)
   await page.getByRole('alert').waitFor()
-  assert.equal(calls.length, 0)
+  assert.deepEqual(calls, [])
   await page.evaluate((k) => localStorage.removeItem(k), storageKey)
   await open('?mobile_registration=' + session)
   await row(b).waitFor()
@@ -196,9 +216,14 @@ async function exercise(browser) {
   await row(a).waitFor()
   assert.ok(calls.every((call) => call.url === directoryPath))
   await page.evaluate((k) => localStorage.removeItem(k), storageKey)
-  await Promise.all([waitFor(queue, a), open()])
+  const [single] = await Promise.all([waitFor(queue, a), open()])
+  legacySnapshot = await single.json()
+  await page.context().clearCookies()
   directoryOverride = { status: 404 }
-  await Promise.all([waitFor(queue, null), open()])
+  const [legacy] = await Promise.all([waitFor(queue, null), open()])
+  assert.equal(legacy.status(), 200)
+  await page.locator('.q-top h1').filter({ hasText: a.name }).waitFor()
+  assert.equal(await page.locator('.q-venue-title').count(), 0)
   assert.deepEqual(errors, [])
   console.log('PASS invalid and legacy links, retry, removed target, single venue and directory 404')
 }
