@@ -485,7 +485,8 @@ INSTANCE_CODE_LENGTH = 8
 # The database layout of this server (not the terminal protocol, PUBLIC_SCHEMA_VERSION).
 # 9: one service instance with several venues (service_instance, venue list, one queue snapshot
 # per venue, venue usage statistics). Recorded in schema_migrations.
-DATABASE_SCHEMA_VERSION = 9
+# 10: venue-scoped sessions, blocks, terminal release and idempotent venue creation.
+DATABASE_SCHEMA_VERSION = 10
 VENUE_STATUS_ACTIVE = "ACTIVE"
 VENUE_STATUS_DISABLED = "DISABLED"
 VENUE_STATUSES = {VENUE_STATUS_ACTIVE, VENUE_STATUS_DISABLED}
@@ -609,7 +610,12 @@ REQUIRED_DATABASE_COLUMNS = {
         "recorded_at",
     },
     "schema_migrations": {"version", "applied_at"},
+    "venue_creation": {"request_id", "venue_id", "parameters"},
+    "terminal_release": {"terminal_id", "previous_venue_id", "token_hash", "expires_at"},
+    "venue_current_profile": {"venue_id", "profile_id"},
+    "test_session": {"venue_id"},
     "registered_terminal": {
+        "requires_venue_id",
         "terminal_id",
         "venue_id",
         "display_name",
@@ -658,6 +664,7 @@ REQUIRED_DATABASE_COLUMNS = {
         "client",
     },
     "player_binding_session": {
+        "venue_id",
         "binding_id",
         "profile_scope_id",
         "profile_id",
@@ -670,6 +677,7 @@ REQUIRED_DATABASE_COLUMNS = {
         "check_in",
     },
     "player_profile_creation_session": {
+        "venue_id",
         "session_id",
         "session_token",
         "profile_scope_id",
@@ -772,9 +780,9 @@ REQUIRED_DATABASE_COLUMNS = {
         "revision",
         "updated_at",
     },
-    "player_queue_action_block": {"profile_scope_id", "profile_id", "added_at"},
+    "player_queue_action_block": {"venue_id", "profile_scope_id", "profile_id", "added_at"},
     "player_on_site_confirmation": {"queue_id", "registration_id", "confirmed_at"},
-    "operation_confirmation": {"confirmation_id", "token_hash", "status", "expires_at", "consumed_at"},
+    "operation_confirmation": {"venue_id", "confirmation_id", "token_hash", "status", "expires_at", "consumed_at"},
     "queue_event_recipient": {"stored_at", "for_bot", "for_app"},
     "queue_event_notice": {"stored_at", "pushed_at"},
     "queue_push_reminder": {"queue_id", "registration_id", "kind", "occasion", "reminded_at"},
@@ -806,7 +814,7 @@ REQUIRED_DATABASE_COLUMNS = {
         "last_success_at",
         "failure_count",
     },
-    "mobile_registration_session": {"machine_stable_id"},
+    "mobile_registration_session": {"venue_id", "machine_stable_id"},
     "service_identity": {
         "bot_version",
         "bot_version_updated_at",
@@ -1436,8 +1444,17 @@ def request_belongs_to_test(session: sqlite3.Row) -> bool:
         return not session["named"] or (
             request.headers.get(TEST_SESSION_HEADER, "").strip() == session["session_id"]
         )
-    # Players see the test from the terminal's first upload on.
-    return bool(session["visible"])
+    # Public requests to another venue always use the official database.
+    if not session["visible"]:
+        return False
+    with open_official_database() as connection:
+        if len(instance_venues(connection)) == 1:
+            return True
+        if "venue" in request.args or "venue_id" in request.args or "X-Queue-Venue-ID" in request.headers:
+            return read_active_venue(connection)["venue_id"] == session["venue_id"]
+        # The sole enabled venue also owns the legacy public queue URL.
+        enabled = instance_venues(connection, active_only=True)
+        return len(enabled) == 1 and enabled[0]["venue_id"] == session["venue_id"]
 
 
 def start_test_session(device_id: str, *, named: bool) -> sqlite3.Row | None:
@@ -1451,6 +1468,7 @@ def start_test_session(device_id: str, *, named: bool) -> sqlite3.Row | None:
     replaced: str | None = None
     with open_official_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
+        venue_id = read_active_venue(connection)["venue_id"]
         current = connection.execute("SELECT * FROM test_session WHERE id = 1").fetchone()
         if current is not None:
             if current["expires_at"] > now and current["device_id"] != device_id:
@@ -1467,9 +1485,10 @@ def start_test_session(device_id: str, *, named: bool) -> sqlite3.Row | None:
         connection.execute(
             """
             INSERT INTO test_session
-                (id, session_id, device_id, named, started_at, expires_at, visible)
-            VALUES (1, ?, ?, ?, ?, ?, 0)
+                (venue_id, id, session_id, device_id, named, started_at, expires_at, visible)
+            VALUES (?, 1, ?, ?, ?, ?, ?, 0)
             ON CONFLICT(id) DO UPDATE SET
+                venue_id = excluded.venue_id,
                 session_id = excluded.session_id,
                 device_id = excluded.device_id,
                 named = excluded.named,
@@ -1478,6 +1497,7 @@ def start_test_session(device_id: str, *, named: bool) -> sqlite3.Row | None:
                 visible = 0
             """,
             (
+                venue_id,
                 session_id,
                 device_id,
                 int(named),
@@ -1646,7 +1666,8 @@ def read_or_change_test_session():
         session = active_test_session()
     with open_official_database() as connection:
         row = connection.execute(
-            "SELECT device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
     official = None
     if row is not None:
@@ -3259,21 +3280,117 @@ def initialize_database(
             """,
             (profile_scope_id,),
         ).fetchone()
-        if default_venue_row is not None:
-            default_venue_id = default_venue_row[0]
+        default_venue_id = default_venue_row[0]
+        # v9 did a one-time backfill, but kept writing later uploads only to
+        # player_profile. Refresh on upgrade, never on a v10 restart.
+        if migration_needed and connection.execute(
+            "SELECT COUNT(*) FROM venue WHERE profile_scope_id = ?", (profile_scope_id,)
+        ).fetchone()[0] == 1:
             now = int(time.time())
             connection.execute(
                 """
-                INSERT OR IGNORE INTO player_venue_usage
+                INSERT OR REPLACE INTO player_venue_usage
                     (profile_scope_id, profile_id, venue_id, usage_count, last_used_at,
                      recent_usage_at, updated_at)
                 SELECT device_id, profile_id, ?, usage_count, last_used_at,
                        recent_usage_at, ?
                 FROM player_profile
-                WHERE usage_count > 0 OR last_used_at IS NOT NULL
-                   OR (recent_usage_at IS NOT NULL AND recent_usage_at != '[]')
+                WHERE device_id = ? AND (usage_count > 0 OR last_used_at IS NOT NULL
+                   OR (recent_usage_at IS NOT NULL AND recent_usage_at != '[]'))
                 """,
-                (default_venue_id, now),
+                (default_venue_id, now, profile_scope_id),
+            )
+        # v9 had no distinction between installed terminals and the current owner.
+        # After reassignment a legacy upload without any venue identity is unsafe.
+        if "requires_venue_id" not in {
+            r[1] for r in connection.execute("PRAGMA table_info(registered_terminal)")
+        }:
+            connection.execute(
+                "ALTER TABLE registered_terminal ADD COLUMN requires_venue_id INTEGER NOT NULL DEFAULT 0"
+            )
+            connection.execute(
+                """UPDATE registered_terminal SET role = CASE WHEN terminal_id = COALESCE(
+                    (SELECT device_id FROM queue_snapshot q WHERE q.venue_id = registered_terminal.venue_id),
+                    (SELECT t.terminal_id FROM registered_terminal t WHERE t.venue_id = registered_terminal.venue_id
+                     ORDER BY t.created_at, t.terminal_id LIMIT 1)
+                ) THEN 'AUTHORITATIVE' ELSE 'STANDBY' END"""
+            )
+        # v10. The original player block list was global. Keep legacy inserts
+        # working, assigning an omitted venue to the original venue only.
+        if "venue_id" not in {
+            r[1] for r in connection.execute("PRAGMA table_info(player_queue_action_block)")
+        }:
+            connection.execute("ALTER TABLE player_queue_action_block RENAME TO legacy_action_block")
+            connection.execute(
+                """
+                CREATE TABLE player_queue_action_block (
+                    profile_scope_id TEXT NOT NULL, profile_id TEXT NOT NULL,
+                    added_at INTEGER NOT NULL, venue_id TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY(profile_scope_id, profile_id, venue_id)
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO player_queue_action_block
+                SELECT profile_scope_id, profile_id, added_at, ? FROM legacy_action_block
+                """,
+                (default_venue_id,),
+            )
+            connection.execute("DROP TABLE legacy_action_block")
+        for table in ("player_queue_action_block", "terminal_command"):
+            connection.execute(
+                f"""
+                CREATE TRIGGER IF NOT EXISTS {table}_legacy_venue
+                AFTER INSERT ON {table} WHEN COALESCE(NEW.venue_id, '') = ''
+                BEGIN
+                    UPDATE {table} SET venue_id = (SELECT venue_id FROM venue WHERE is_default = 1)
+                    WHERE rowid = NEW.rowid;
+                END
+                """
+            )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS command_by_venue ON terminal_command(venue_id, status, device_id)"
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS venue_creation (
+                request_id TEXT PRIMARY KEY, venue_id TEXT NOT NULL, parameters TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS terminal_release (
+                terminal_id TEXT PRIMARY KEY, previous_venue_id TEXT NOT NULL,
+                token_hash TEXT NOT NULL, expires_at INTEGER NOT NULL
+            )
+            """
+        )
+        # Tokens are bound at issuance. A terminal may move before a scan completes.
+        for table in (
+            "test_session",
+            "mobile_registration_session",
+            "player_binding_session",
+            "player_profile_creation_session",
+            "operation_confirmation",
+        ):
+            if "venue_id" not in {r[1] for r in connection.execute(f"PRAGMA table_info({table})")}:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN venue_id TEXT")
+                connection.execute(f"UPDATE {table} SET venue_id = ?", (default_venue_id,))
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS venue_current_profile (
+                venue_id TEXT NOT NULL, profile_id TEXT NOT NULL,
+                PRIMARY KEY(venue_id, profile_id)
+            )
+            """
+        )
+        if migration_needed:
+            connection.execute(
+                """INSERT OR IGNORE INTO venue_current_profile
+                   SELECT ?, profile_id FROM current_player_profile WHERE profile_scope_id = ?""",
+                (default_venue_id, profile_scope_id),
             )
         connection.execute(
             """
@@ -3353,6 +3470,86 @@ def register_routes(app: Flask) -> None:
     @app.errorhandler(UnstorableRequestJson)
     def unstorable_request_json(_error):
         return jsonify({"ok": False, "error": UNSTORABLE_REQUEST_JSON_DETAIL}), 400
+
+    @app.errorhandler(VenueError)
+    def handle_venue_error(error):
+        return jsonify(ok=False, code=error.code, error=str(error)), error.status
+
+    @app.get("/api/queue-instance")
+    def queue_instance():
+        with open_database() as connection:
+            return jsonify(instance=instance_info(connection))
+
+    @app.get("/api/queue-venues")
+    def queue_venues():
+        with open_database() as connection:
+            return jsonify(
+                venues=[serialize_venue(v) for v in instance_venues(connection, active_only=True)]
+            )
+
+    @app.patch("/api/queue-management/instance")
+    def queue_management_instance():
+        error = authorize_management()
+        if error is not None:
+            return error
+        source = venue_body({"instance_name"})
+        name = venue_text(
+            source, "instance_name", "服务端名称", MAX_INSTANCE_NAME_CHARACTERS, required=True
+        )
+        with open_database() as connection:
+            connection.execute(
+                "UPDATE service_instance SET instance_name = ?, updated_at = ? WHERE id = 1",
+                (name, int(time.time())),
+            )
+            info = instance_info(connection)
+            connection.commit()
+            return jsonify(instance=info)
+
+    @app.route("/api/queue-management/venues", methods=["GET", "POST"])
+    def queue_management_venues():
+        error = authorize_management()
+        if error is not None:
+            return error
+        with open_database() as connection:
+            if request.method == "POST":
+                return create_venue(connection)
+            return jsonify(venues=[management_venue(connection, v) for v in instance_venues(connection)])
+
+    @app.route("/api/queue-management/venues/<venue_id>", methods=["GET", "PATCH"])
+    @app.post("/api/queue-management/venues/<venue_id>/disable", defaults={"action": "disable"})
+    @app.post("/api/queue-management/venues/<venue_id>/enable", defaults={"action": "enable"})
+    @app.delete("/api/queue-management/venues/<venue_id>/terminals/<terminal_id>")
+    def queue_management_venue(venue_id, action=None, terminal_id=None):
+        error = authorize_management()
+        if error is not None:
+            return error
+        with open_database() as connection:
+            connection.execute("BEGIN" if request.method in {"GET", "HEAD"} else "BEGIN IMMEDIATE")
+            venue = venue_by_id(connection, request_venue_id(venue_id))
+            test = request_test_session()
+            if test and test["venue_id"] and test["venue_id"] != venue["venue_id"]:
+                raise VenueError("VENUE_MISMATCH", "指定的机厅与正在测试同步的机厅不一致。")
+            if "venue" in request.args and request.args.getlist("venue") != [venue["venue_code"]]:
+                raise VenueError("VENUE_MISMATCH", "指定的机厅不一致。", 400)
+            if terminal_id is not None:
+                return release_terminal(connection, venue, terminal_id)
+            if action:
+                change_venue_status(connection, venue, action)
+            elif request.method == "PATCH":
+                edit_venue(connection, venue)
+            result = management_venue(
+                connection, venue_by_id(connection, venue["venue_id"]), detail=True
+            )
+            connection.commit()
+            return jsonify(venue=result)
+
+    @app.get("/api/queue-management/profiles/<profile_id>/venue-usage")
+    def queue_management_venue_usage(profile_id):
+        error = authorize_management()
+        if error is not None:
+            return error
+        with open_database() as connection:
+            return profile_venue_usage(connection, profile_id)
 
     @app.get("/healthz")
     def health():
@@ -4676,8 +4873,9 @@ def create_player_binding_session():
         snapshot = connection.execute(
             """
             SELECT device_id, instance_id, instance_generation, payload
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if not terminal_instance_matches(
             snapshot, device_id, instance_id, instance_generation
@@ -4750,20 +4948,21 @@ def create_player_binding_session():
         connection.execute(
             """
             UPDATE player_binding_session SET invalidated_at = ?
-            WHERE profile_scope_id = ? AND profile_id = ?
+            WHERE venue_id = ? AND profile_scope_id = ? AND profile_id = ?
               AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > ?
             """,
-            (now, venue["profile_scope_id"], profile_id, now),
+            (now, venue["venue_id"], venue["profile_scope_id"], profile_id, now),
         )
         connection.execute(
             """
             INSERT INTO player_binding_session
-                (binding_id, profile_scope_id, profile_id, token_hash,
+                (venue_id, binding_id, profile_scope_id, profile_id, token_hash,
                  created_by_terminal, created_at, expires_at, consumed_at,
                  invalidated_at, check_in)
-            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
             """,
             (
+                read_active_venue(connection)["venue_id"],
                 binding_id,
                 venue["profile_scope_id"],
                 profile_id,
@@ -4802,7 +5001,7 @@ def read_player_binding_row(
 ) -> sqlite3.Row | None:
     if not MOBILE_SESSION_TOKEN_PATTERN.fullmatch(binding_token):
         return None
-    return connection.execute(
+    row = connection.execute(
         """
         SELECT binding.*, profile.public_player_id, profile.nickname,
                profile.qq_number, profile.setup_version, venue.venue_id,
@@ -4812,7 +5011,7 @@ def read_player_binding_row(
         JOIN player_profile AS profile
           ON profile.device_id = binding.profile_scope_id
          AND profile.profile_id = binding.profile_id
-        JOIN (SELECT venue_id, venue_code, display_name, profile_scope_id FROM venue WHERE is_default = 1) AS venue ON venue.profile_scope_id = binding.profile_scope_id
+        JOIN venue ON venue.venue_id = binding.venue_id AND venue.profile_scope_id = binding.profile_scope_id
         LEFT JOIN player_account AS account
           ON account.profile_scope_id = binding.profile_scope_id
          AND account.profile_id = binding.profile_id
@@ -4821,6 +5020,9 @@ def read_player_binding_row(
         """,
         (player_account_token_hash(binding_token),),
     ).fetchone()
+    if row is not None:
+        use_token_venue(connection, row)
+    return row
 
 
 def player_binding_state_error(binding: sqlite3.Row | None, now: int):
@@ -5039,7 +5241,8 @@ def check_in_after_binding(
     binding stood on the terminal, so whoever completes it stands in front of it. None when the
     registration no longer waits for a check-in; the binding itself is done either way."""
     snapshot_row = connection.execute(
-        "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+        "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+        (read_active_venue(connection)["venue_id"],),
     ).fetchone()
     if snapshot_row is None:
         return None
@@ -5117,17 +5320,20 @@ def find_player_profile_creation_session(
 ) -> sqlite3.Row | None:
     if MOBILE_SESSION_TOKEN_PATTERN.fullmatch(session_token) is None:
         return None
-    return connection.execute(
+    row = connection.execute(
         """
         SELECT session.*,
                venue.venue_id, venue.venue_code,
                venue.display_name AS venue_name
         FROM player_profile_creation_session AS session
-        JOIN (SELECT venue_id, venue_code, display_name, profile_scope_id FROM venue WHERE is_default = 1) AS venue ON venue.profile_scope_id = session.profile_scope_id
+        JOIN venue ON venue.venue_id = session.venue_id AND venue.profile_scope_id = session.profile_scope_id
         WHERE session.session_token = ?
         """,
         (session_token,),
     ).fetchone()
+    if row is not None:
+        use_token_venue(connection, row)
+    return row
 
 
 def serialize_player_profile_creation_session(
@@ -5198,7 +5404,8 @@ def create_player_profile_creation_session():
         ).fetchone()
         if existing is not None:
             if (
-                existing["created_by_terminal"] != device_id
+                existing["venue_id"] != read_active_venue(connection)["venue_id"]
+                or existing["created_by_terminal"] != device_id
                 or existing["created_instance_id"] != instance_id
                 or existing["created_instance_generation"] != instance_generation
             ):
@@ -5220,8 +5427,9 @@ def create_player_profile_creation_session():
             """
             SELECT queue_id, device_id, instance_id, instance_generation,
                    payload, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.rollback()
@@ -5260,13 +5468,14 @@ def create_player_profile_creation_session():
         connection.execute(
             """
             INSERT INTO player_profile_creation_session
-                (session_id, session_token, profile_scope_id,
+                (venue_id, session_id, session_token, profile_scope_id,
                  created_by_terminal, created_instance_id,
                  created_instance_generation, created_at, expires_at, status,
                  consumed_at, profile_id, account_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', NULL, NULL, NULL)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', NULL, NULL, NULL)
             """,
             (
+                read_active_venue(connection)["venue_id"],
                 session_id,
                 session_token,
                 profile_scope_id,
@@ -5367,8 +5576,9 @@ def complete_player_profile_creation_session(session_token: str):
             """
             SELECT queue_id, device_id, instance_id, instance_generation,
                    payload, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None or snapshot_row["device_id"] != session[
             "created_by_terminal"
@@ -6024,10 +6234,9 @@ def update_current_player_account_profile():
                 (account["profile_scope_id"], account["profile_id"], nickname),
             ).fetchone()
             queue_conflict = False
-            snapshot_row = connection.execute(
-                "SELECT device_id, queue_id, payload FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
-            ).fetchone()
-            if snapshot_row is not None:
+            for snapshot_row in connection.execute(
+                "SELECT device_id, queue_id, payload FROM queue_snapshot"
+            ):
                 snapshot_payload = json.loads(snapshot_row["payload"])
                 queue_storage_id = queue_storage_id_for_snapshot(
                     snapshot_row["queue_id"], snapshot_payload, snapshot_row["device_id"]
@@ -6393,8 +6602,9 @@ def read_player_queue(reader: str):
         snapshot_row = connection.execute(
             """
             SELECT queue_id, revision, payload, device_id, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.commit()
@@ -6674,7 +6884,8 @@ def read_player_status(reader: str):
             connection.commit()
             return refusal
         latest_cursor_row = connection.execute(
-            "SELECT COALESCE(MAX(id), 0) AS latest FROM queue_event"
+            "SELECT COALESCE(MAX(id), 0) AS latest FROM queue_event WHERE queue_id GLOB ?",
+            (venue_queue_pattern(read_active_venue(connection)),),
         ).fetchone()
         latest_cursor = int(latest_cursor_row["latest"])
         events: list[dict[str, Any]] = []
@@ -6690,12 +6901,12 @@ def read_player_status(reader: str):
                 JOIN queue_event_recipient AS recipient
                   ON recipient.queue_id = event.queue_id
                  AND recipient.event_id = event.event_id
-                WHERE recipient.profile_id = ? AND recipient.for_app = 1 AND event.id > ?
+                WHERE recipient.profile_id = ? AND recipient.for_app = 1 AND event.id > ? AND event.queue_id GLOB ?
                   AND event.visibility = 'PUBLIC'
                 ORDER BY event.id ASC
                 LIMIT ?
                 """,
-                (profile_id, after, MAX_LOG_PAGE_SIZE),
+                (profile_id, after, venue_queue_pattern(read_active_venue(connection)), MAX_LOG_PAGE_SIZE),
             ).fetchall()
             seen: set[str] = set()
             for row in rows:
@@ -6728,7 +6939,8 @@ def read_player_status(reader: str):
             else []
         )
         snapshot_row = connection.execute(
-            "SELECT queue_id, revision, device_id, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, revision, device_id, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.commit()
@@ -6746,7 +6958,8 @@ def read_player_status(reader: str):
                     "latest_event_cursor": latest_cursor,
                 }
             )
-        version = f"{snapshot_row['queue_id']}:{snapshot_row['revision']}"
+        storage_id = venue_queue_id(read_active_venue(connection), snapshot_row["queue_id"])
+        version = f"{storage_id}:{snapshot_row['revision']}"
         terminal_online = player_terminal_online(snapshot_row, now)
         if since == version:
             connection.commit()
@@ -6765,8 +6978,9 @@ def read_player_status(reader: str):
         full_row = connection.execute(
             """
             SELECT queue_id, revision, payload, device_id, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         snapshot = json.loads(full_row["payload"])
         queue_storage_id, _ = snapshot_storage_context(full_row, snapshot)
@@ -6777,7 +6991,7 @@ def read_player_status(reader: str):
     return jsonify(
         {
             "ok": True,
-            "version": f"{full_row['queue_id']}:{full_row['revision']}",
+            "version": version,
             "changed": True,
             "terminal_online": player_terminal_online(full_row, now),
             # A test sync is shown: what the app does is not kept, and its reminders end with it.
@@ -8456,7 +8670,9 @@ def take_up_reminders(
     """
     contexts = index_snapshot_registrations(snapshot)
     next_group_given = set()
-    for row in connection.execute("SELECT * FROM queue_push_reminder").fetchall():
+    for row in connection.execute(
+        "SELECT * FROM queue_push_reminder WHERE queue_id = ?", (queue_storage_id,),
+    ).fetchall():
         if row["queue_id"] == queue_storage_id and row["registration_id"] in contexts:
             if row["kind"] == REMINDER_NEXT_GROUP:
                 next_group_given.add(row["registration_id"])
@@ -8566,6 +8782,7 @@ def push_reminders(
     now: int,
     *,
     turns: bool,
+    venue_id: str | None = None,
     no_show_registration_ids: set[str] = frozenset(),
     told: set[tuple[str, str]] = frozenset(),
 ) -> None:
@@ -8579,33 +8796,27 @@ def push_reminders(
             return
         with open_connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            snapshot_row = connection.execute(
-                "SELECT * FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
-            ).fetchone()
-            if snapshot_row is None:
-                connection.rollback()
-                return
-            snapshot = json.loads(snapshot_row["payload"])
-            queue_storage_id, profile_scope_id = snapshot_storage_context(snapshot_row, snapshot)
-            terminal_now = snapshot["captured_at"] + (now - snapshot_row["received_at"]) * 1000
-            reminders = take_up_reminders(
-                connection,
-                queue_storage_id=queue_storage_id,
-                profile_scope_id=profile_scope_id,
-                snapshot=snapshot,
-                terminal_now=terminal_now,
-                now=now,
-                turns=turns,
-                no_show_registration_ids=no_show_registration_ids,
-                told=told,
-            )
+            rows = connection.execute(
+                """SELECT q.* FROM queue_snapshot AS q JOIN venue AS v ON q.venue_id = v.venue_id
+                   WHERE v.status = 'ACTIVE' AND (? IS NULL OR q.venue_id = ?)""",
+                (venue_id, venue_id),
+            ).fetchall()
+            jobs = []
+            for row in rows:
+                snapshot = json.loads(row["payload"])
+                queue_storage_id, scope = snapshot_storage_context(row, snapshot)
+                terminal_now = snapshot["captured_at"] + (now - row["received_at"]) * 1000
+                reminders = take_up_reminders(
+                    connection, queue_storage_id=queue_storage_id, profile_scope_id=scope,
+                    snapshot=snapshot, terminal_now=terminal_now, now=now, turns=turns,
+                    no_show_registration_ids=no_show_registration_ids, told=told,
+                )
+                jobs.append((reminders, scope, terminal_now))
             connection.commit()
-        start_notice_pushes(
-            reminders,
-            profile_scope_id=profile_scope_id,
-            captured_at=terminal_now,
-            job_class=ReminderPushJob,
-        )
+        for reminders, scope, terminal_now in jobs:
+            start_notice_pushes(
+                reminders, profile_scope_id=scope, captured_at=terminal_now, job_class=ReminderPushJob,
+            )
     except Exception:
         PUSH_LOGGER.exception("The players' reminders could not be sent")
 
@@ -8849,9 +9060,13 @@ def publish_snapshot():
             """,
             (venue["venue_id"],),
         ).fetchone()
+        connection.execute(
+            """UPDATE registered_terminal SET role = CASE WHEN terminal_id = ? THEN 'AUTHORITATIVE'
+               ELSE 'STANDBY' END WHERE venue_id = ?""", (device_id, venue["venue_id"]),
+        )
         current_payload = json.loads(current["payload"]) if current is not None else None
         primary_device_id = current_app.config["PRIMARY_DEVICE_ID"]
-        incoming_is_primary = bool(primary_device_id) and device_id == primary_device_id
+        incoming_is_primary = bool(venue["is_default"] and primary_device_id and device_id == primary_device_id)
         current_is_online = bool(
             current
             and now - current["received_at"]
@@ -8923,6 +9138,8 @@ def publish_snapshot():
             if current is not None
             else None
         )
+        if current_queue_storage_id and current_queue_storage_id != queue_storage_id:
+            connection.execute("DELETE FROM queue_push_reminder WHERE queue_id = ?", (current_queue_storage_id,))
         deleted_profile_ids = {
             row["profile_id"]
             for row in connection.execute(
@@ -9043,13 +9260,14 @@ def publish_snapshot():
                     UPDATE terminal_command
                     SET status = 'REJECTED', completed_at = ?, result_detail = ?,
                         result_source = ?
-                    WHERE status = 'PENDING' AND device_id = ?
+                    WHERE venue_id = ? AND status = 'PENDING' AND device_id = ?
                       AND command_type IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         now,
                         TAKEOVER_QUEUE_CONTEXT_CHANGED_DETAIL,
                         RESULT_SOURCE_SERVER_MIGRATION,
+                        venue["venue_id"],
                         device_id,
                         QUEUE_OPERATION_COMMAND,
                         MANAGEMENT_QUEUE_ACTION_COMMAND,
@@ -9068,10 +9286,10 @@ def publish_snapshot():
                 """
                 UPDATE terminal_command
                 SET claimed_at = NULL, claimed_terminal = NULL, claimed_instance = NULL
-                WHERE status = 'PENDING' AND device_id = ?
+                WHERE venue_id = ? AND status = 'PENDING' AND device_id = ?
                   AND claimed_instance IS NOT NULL AND claimed_instance != ?
                 """,
-                (device_id, instance_id),
+                (venue["venue_id"], device_id, instance_id),
             )
         if (
             current is not None
@@ -9120,6 +9338,9 @@ def publish_snapshot():
             for contact in private_contacts
             if contact["profile_id"] not in deleted_profile_ids
         }
+        check_snapshot_registrations(connection, venue, normalized, incoming_contacts, now)
+        if not current_is_online:
+            reject_conflicting_joins(connection, venue["venue_id"], now)
         all_contacts = dict(stored_contacts)
         all_contacts.update(incoming_contacts)
         event_contacts = {
@@ -9197,7 +9418,7 @@ def publish_snapshot():
                 UPDATE terminal_command
                 SET status = 'REJECTED', completed_at = ?,
                     result_detail = ?, result_source = ?
-                WHERE status = 'PENDING' AND claimed_at IS NULL AND device_id = ? AND (
+                WHERE venue_id = ? AND status = 'PENDING' AND claimed_at IS NULL AND device_id = ? AND (
                     command_type IN ({",".join("?" * len(SYNC_DISABLED_COMMAND_TYPES))})
                     OR json_extract(payload, '$.operation_source') = 'WEBSITE_REMOTE'
                 )
@@ -9206,6 +9427,7 @@ def publish_snapshot():
                     now,
                     SYNC_DISABLED_DETAIL,
                     RESULT_SOURCE_SYNC_DISABLED,
+                    venue["venue_id"],
                     device_id,
                     *SYNC_DISABLED_COMMAND_TYPES,
                 ),
@@ -9231,7 +9453,7 @@ def publish_snapshot():
                 UPDATE terminal_command
                 SET status = 'REJECTED', completed_at = ?,
                     result_detail = ?, result_source = ?
-                WHERE status = 'PENDING' AND claimed_at IS NULL AND device_id = ? AND (
+                WHERE venue_id = ? AND status = 'PENDING' AND claimed_at IS NULL AND device_id = ? AND (
                     command_type = ?
                     OR json_extract(payload, '$.operation_source') = 'QQ_BOT'
                 )
@@ -9240,6 +9462,7 @@ def publish_snapshot():
                     now,
                     BOT_DISABLED_DETAIL,
                     RESULT_SOURCE_BOT_DISABLED,
+                    venue["venue_id"],
                     device_id,
                     PROFILE_UPDATE_COMMAND,
                 ),
@@ -9463,13 +9686,14 @@ def publish_snapshot():
                     UPDATE terminal_command
                     SET status = 'REJECTED', completed_at = ?, result_detail = ?,
                         result_source = ?
-                    WHERE status = 'PENDING'
+                    WHERE venue_id = ? AND status = 'PENDING'
                       AND command_type IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         now,
                         TAKEOVER_QUEUE_CONTEXT_CHANGED_DETAIL,
                         RESULT_SOURCE_SERVER_MIGRATION,
+                        venue["venue_id"],
                         QUEUE_OPERATION_COMMAND,
                         MANAGEMENT_QUEUE_ACTION_COMMAND,
                         PLAYER_QUEUE_ACTION_COMMAND,
@@ -9488,9 +9712,9 @@ def publish_snapshot():
                 UPDATE terminal_command
                 SET device_id = ?, claimed_at = NULL, claimed_terminal = NULL,
                     claimed_instance = NULL
-                WHERE status = 'PENDING'
+                WHERE venue_id = ? AND status = 'PENDING'
                 """,
-                (device_id,),
+                (device_id, venue["venue_id"],),
             )
         connection.commit()
 
@@ -9521,6 +9745,7 @@ def publish_snapshot():
         open_database,
         now,
         turns=True,
+        venue_id=venue["venue_id"],
         no_show_registration_ids=no_show_registration_ids,
         told={
             (notice["registration_id"], notice["topic"])
@@ -9543,13 +9768,14 @@ def applied_bot_profile_update_matches(
     rows = connection.execute(
         """
         SELECT payload FROM terminal_command
-        WHERE device_id = ? AND command_type = ? AND status = 'APPLIED'
+        WHERE venue_id = ? AND device_id = ? AND command_type = ? AND status = 'APPLIED'
           AND json_extract(payload, '$.profile_id') = ?
           AND json_extract(payload, '$.expected_profile_revision') = ?
         ORDER BY completed_at DESC
         LIMIT 5
         """,
         (
+            read_active_venue(connection)["venue_id"],
             terminal_device_id,
             PROFILE_UPDATE_COMMAND,
             incoming["profile_id"],
@@ -9616,6 +9842,190 @@ def confirmed_terminal_profile_edit(
     return None
 
 
+def record_venue_usage(connection, scope, venue_id, profile, now):
+    """Terminal usage counters are cumulative within a venue. A retry adds nothing."""
+    previous = connection.execute(
+        """SELECT * FROM player_venue_usage
+           WHERE profile_scope_id = ? AND profile_id = ? AND venue_id = ?""",
+        (scope, profile["profile_id"], venue_id),
+    ).fetchone()
+    count = profile["usage_count"]
+    last = profile["last_used_at"]
+    history = profile["recent_usage_at"]
+    if not (count or last or history) and previous is None:
+        return
+    if previous:
+        count = max(count, previous["usage_count"])
+        history = merge_recent_usage_history(
+            history, previous["recent_usage_at"], last, previous["last_used_at"]
+        )
+        last = max(last or 0, previous["last_used_at"] or 0) or None
+        if (count, last, history) == (
+            previous["usage_count"],
+            previous["last_used_at"],
+            decode_recent_usage_history(previous["recent_usage_at"]),
+        ):
+            return
+    connection.execute(
+        """INSERT INTO player_venue_usage
+           (profile_scope_id, profile_id, venue_id, usage_count, last_used_at, recent_usage_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(profile_scope_id, profile_id, venue_id) DO UPDATE SET
+              usage_count=excluded.usage_count, last_used_at=excluded.last_used_at,
+              recent_usage_at=excluded.recent_usage_at, updated_at=excluded.updated_at""",
+        (scope, profile["profile_id"], venue_id, count, last, encode_recent_usage_history(history), now),
+    )
+
+
+def profile_venue_usage(connection, profile_id):
+    scope = current_app.config["PROFILE_SCOPE_ID"]
+    profile_id = parse_uuid_text(profile_id)
+    if not connection.execute(
+        "SELECT 1 FROM player_profile WHERE device_id = ? AND profile_id = ?", (scope, profile_id)
+    ).fetchone():
+        raise VenueError("PROFILE_NOT_FOUND", "没有找到这份玩家资料。", 404)
+    rows = connection.execute(
+        """
+        SELECT v.*, u.usage_count, u.last_used_at, u.recent_usage_at, visits.last_visit
+        FROM venue v LEFT JOIN player_venue_usage u
+          ON u.venue_id = v.venue_id AND u.profile_scope_id = v.profile_scope_id AND u.profile_id = ?
+        LEFT JOIN (SELECT venue_id, MAX(used_at) AS last_visit FROM player_venue_visit
+                   WHERE profile_scope_id = ? AND profile_id = ? GROUP BY venue_id) visits
+          ON visits.venue_id = v.venue_id
+        WHERE v.profile_scope_id = ? AND (u.venue_id IS NOT NULL OR visits.last_visit IS NOT NULL)
+        ORDER BY COALESCE(u.usage_count, 0) DESC, visits.last_visit DESC, u.last_used_at DESC, v.venue_id
+        """,
+        (profile_id, scope, profile_id, scope),
+    ).fetchall()
+    usage = [
+        {
+            "venue": serialize_venue(row),
+            "usage_count": row["usage_count"] or 0,
+            "last_used_at": row["last_used_at"],
+            "recent_usage_at": decode_recent_usage_history(row["recent_usage_at"]),
+            "last_visit_at": row["last_visit"],
+        }
+        for row in rows
+    ]
+    visits = [
+        dict(row)
+        for row in connection.execute(
+            """SELECT venue_id, used_at, source FROM player_venue_visit
+               WHERE profile_scope_id = ? AND profile_id = ? ORDER BY used_at DESC, visit_id LIMIT 50""",
+            (scope, profile_id),
+        )
+    ]
+    return jsonify(
+        profile_id=profile_id,
+        usage=usage,
+        recent_visits=visits,
+        frequent_venue=usage[0]["venue"] if usage and usage[0]["usage_count"] else None,
+    )
+
+
+def joining_profile_id(command_type, payload):
+    if command_type == MOBILE_REGISTRATION_COMMAND:
+        return (payload.get("profile") or {}).get("profile_id")
+    if command_type == QUEUE_OPERATION_COMMAND and payload.get("operation") in {
+        "JOIN_QUEUE",
+        "CREATE_REGISTRATION",
+    }:
+        return payload.get("profile_id")
+    return None
+
+
+def other_venue_registrations(connection, venue_id, now):
+    """Only a fresh accepted snapshot reserves a player. Include pending joins and
+    the short gap between a successful command and its next snapshot. Call under
+    BEGIN IMMEDIATE so two venues cannot both reserve a player."""
+    active = {}
+    timeout = max(1, current_app.config["COMMAND_TIMEOUT_SECONDS"])
+    for row in connection.execute(
+        """SELECT q.*, v.display_name, v.venue_code FROM queue_snapshot q JOIN venue v USING(venue_id)
+           WHERE q.venue_id <> ? AND v.status = 'ACTIVE' AND q.received_at >= ?""",
+        (venue_id, now - current_app.config["ONLINE_TIMEOUT_SECONDS"]),
+    ).fetchall():
+        snapshot = json.loads(row["payload"])
+        storage_id = snapshot_storage_context(row, snapshot)[0]
+        ids = set(snapshot_registration_ids(snapshot))
+        label = row["display_name"] or row["venue_code"]
+        for contact in connection.execute(
+            "SELECT player_id, registration_id FROM queue_private_contact WHERE queue_id = ?",
+            (storage_id,),
+        ):
+            if contact["registration_id"] in ids:
+                active[contact["player_id"]] = label
+        for command in connection.execute(
+            """SELECT command_type, payload FROM terminal_command
+               WHERE venue_id = ? AND command_type IN (?, ?)
+                 AND ((status = 'PENDING' AND created_at > ?)
+                      OR (status = 'APPLIED' AND completed_at >= ? AND completed_at > ?))""",
+            (
+                row["venue_id"],
+                QUEUE_OPERATION_COMMAND,
+                MOBILE_REGISTRATION_COMMAND,
+                now - timeout,
+                row["received_at"],
+                now - APPLIED_JOIN_SYNC_GUARD_SECONDS,
+            ),
+        ):
+            player = joining_profile_id(command["command_type"], json.loads(command["payload"]))
+            if player:
+                active[player] = label
+    return active
+
+
+def check_other_venues(connection, venue_id, players, now):
+    if not players:
+        return
+    active = other_venue_registrations(connection, venue_id, now)
+    for player_id, display_name in players.items():
+        if player_id in active:
+            # A public QQ lookup must not disclose where somebody else is playing.
+            if is_terminal_request() or is_management_request():
+                message = f"“{display_name}”在{active[player_id]}已有登记或正在登记，请先处理重复登记。"
+            else:
+                message = "这名玩家已在其他机厅排队或正在登记，请先取消原机厅的登记。"
+            raise VenueError("PLAYER_IN_OTHER_VENUE", message)
+
+
+def check_snapshot_registrations(connection, venue, snapshot, contacts, now):
+    players = {}
+    visits = []
+    for machine in snapshot["machines"].values():
+        for registration in all_machine_registrations(machine):
+            registration_id = registration["registration_id"]
+            contact = contacts.get(registration_id)
+            if not contact:
+                continue
+            profile_id = contact["player_id"]
+            players[profile_id] = registration["display_id"]
+            # A remote registration still awaiting check-in is not evidence of a visit.
+            if registration.get("online_registration_pending_check_in") or not registration.get(
+                "created_at"
+            ):
+                continue
+            visit_id = f"{venue['venue_id']}:{snapshot['queue_id']}:{registration_id}:{profile_id}"
+            visits.append(
+                (
+                    visit_id,
+                    venue["profile_scope_id"],
+                    profile_id,
+                    venue["venue_id"],
+                    registration["created_at"],
+                    "REGISTRATION",
+                    now,
+                )
+            )
+    check_other_venues(connection, venue["venue_id"], players, now)
+    connection.executemany(
+        """INSERT OR IGNORE INTO player_venue_visit
+           (visit_id, profile_scope_id, profile_id, venue_id, used_at, source, recorded_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        visits,
+    )
+
+
 def upsert_player_profiles(
     connection: sqlite3.Connection,
     *,
@@ -9624,6 +10034,8 @@ def upsert_player_profiles(
     profiles: list[dict[str, Any]],
     received_at: int,
 ) -> None:
+    venue_id = read_active_venue(connection)["venue_id"]
+    multiple = len(instance_venues(connection)) > 1
     for profile in profiles:
         deleted = connection.execute(
             """
@@ -9643,6 +10055,23 @@ def upsert_player_profiles(
                 (profile_scope_id, profile["profile_id"]),
             )
             continue
+        record_venue_usage(connection, profile_scope_id, venue_id, profile, received_at)
+        if multiple:
+            # Only local counters are sent back to terminals. Preserve the instance
+            # totals for existing account and profile readers without counting retries.
+            counters = connection.execute(
+                """SELECT usage_count, last_used_at, recent_usage_at FROM player_venue_usage
+                   WHERE profile_scope_id = ? AND profile_id = ?""",
+                (profile_scope_id, profile["profile_id"]),
+            ).fetchall()
+            profile = {
+                **profile,
+                "usage_count": min(SQLITE_INTEGER_MAXIMUM, sum(row["usage_count"] for row in counters)),
+                "last_used_at": max((row["last_used_at"] or 0 for row in counters), default=0) or None,
+                "recent_usage_at": first_usage_of_each_day(
+                    timestamp for row in counters for timestamp in decode_recent_usage_history(row["recent_usage_at"])
+                ),
+            }
         # A web-created profile may not be present in the terminal's next
         # snapshot yet. Once the terminal sends this profile back, it has
         # observed the row and the temporary current-index protection can be
@@ -10179,7 +10608,18 @@ def replace_current_player_profile_ids(
             (profile_scope_id,),
         ).fetchall()
     }
-    effective_profile_ids = (set(profile_ids) | pending_ids) - deleted_ids
+    # Replacing B's library must not remove profiles currently reported by A.
+    venue_id = read_active_venue(connection)["venue_id"]
+    connection.execute("DELETE FROM venue_current_profile WHERE venue_id = ?", (venue_id,))
+    connection.executemany(
+        "INSERT INTO venue_current_profile VALUES (?, ?)",
+        [(venue_id, player) for player in profile_ids - deleted_ids],
+    )
+    current_ids = {r[0] for r in connection.execute(
+        """SELECT profile_id FROM venue_current_profile JOIN venue USING(venue_id)
+           WHERE profile_scope_id = ?""", (profile_scope_id,)
+    )}
+    effective_profile_ids = (current_ids | pending_ids) - deleted_ids
     connection.execute(
         "DELETE FROM current_player_profile WHERE profile_scope_id = ?",
         (profile_scope_id,),
@@ -10228,9 +10668,358 @@ def read_default_venue(connection: sqlite3.Connection, profile_scope_id: str) ->
     return venue
 
 
+class VenueError(Exception):
+    """A request could not be attributed safely. Let open_database roll back first."""
+
+    def __init__(self, code: str, message: str, status: int = 409):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+def instance_venues(connection: sqlite3.Connection, *, active_only: bool = False) -> list[sqlite3.Row]:
+    return connection.execute(
+        """
+        SELECT * FROM venue WHERE profile_scope_id = ? AND (? = 0 OR status = 'ACTIVE')
+        ORDER BY is_default DESC, sort_order, created_at, venue_id
+        """,
+        (current_app.config["PROFILE_SCOPE_ID"], int(active_only)),
+    ).fetchall()
+
+
+def venue_by_id(connection: sqlite3.Connection, venue_id: str) -> sqlite3.Row:
+    venue = connection.execute(
+        "SELECT * FROM venue WHERE profile_scope_id = ? AND venue_id = ?",
+        (current_app.config["PROFILE_SCOPE_ID"], venue_id),
+    ).fetchone()
+    if venue is None:
+        raise VenueError("VENUE_NOT_FOUND", "没有找到这个机厅。", 404)
+    return venue
+
+
+def require_enabled_venue(venue: sqlite3.Row) -> sqlite3.Row:
+    if venue["status"] != VENUE_STATUS_ACTIVE:
+        raise VenueError("VENUE_DISABLED", "这个机厅已停用。")
+    return venue
+
+
+def terminal_binding(connection: sqlite3.Connection, device_id: str) -> sqlite3.Row | None:
+    return connection.execute(
+        "SELECT * FROM registered_terminal WHERE terminal_id = ?", (device_id,)
+    ).fetchone()
+
+
+def single_venue(venues: list[sqlite3.Row]) -> sqlite3.Row:
+    if not venues:
+        raise VenueError("NO_ACTIVE_VENUES", "暂无可用的机厅。")
+    if len(venues) != 1:
+        raise VenueError("VENUE_ID_REQUIRED", "请先选择机厅。")
+    return venues[0]
+
+
+def request_venue_id(path_id: str | None = None) -> str | None:
+    values = request.args.getlist("venue_id")
+    if "X-Queue-Venue-ID" in request.headers:
+        values.append(request.headers["X-Queue-Venue-ID"])
+    if path_id is not None:
+        values.append(path_id)
+    if not values:
+        return None
+    ids = {parse_uuid_text(value.strip()) for value in values}
+    if None in ids:
+        raise VenueError("VENUE_ID_INVALID", "机厅 ID 无效。", 400)
+    if len(ids) != 1:
+        raise VenueError("VENUE_MISMATCH", "指定的机厅不一致。", 400)
+    return ids.pop()
+
+
 def read_active_venue(connection: sqlite3.Connection) -> sqlite3.Row:
-    # Stage 1: the default venue; stage 2 resolves the venue of the request.
-    return read_default_venue(connection, current_app.config["PROFILE_SCOPE_ID"])
+    """Resolve again inside the caller's transaction, including after authentication."""
+    if not has_request_context():
+        return read_default_venue(connection, current_app.config["PROFILE_SCOPE_ID"])
+    venue = resolve_request_venue(connection)
+    # A request can open several connections. Concurrent activation, deactivation
+    # or reassignment must never move its later reads or writes to another venue.
+    if request.environ.setdefault("maimai_q.venue_id", venue["venue_id"]) != venue["venue_id"]:
+        raise VenueError("VENUE_MISMATCH", "机厅信息已更改，请重新选择机厅。")
+    return venue
+
+
+def resolve_request_venue(connection: sqlite3.Connection) -> sqlite3.Row:
+    if is_terminal_request():
+        terminal_id = request.headers.get("X-Device-ID", "").strip()
+        binding = terminal_binding(connection, terminal_id)
+        if binding is None:
+            if connection.execute(
+                "SELECT 1 FROM terminal_release WHERE terminal_id = ?", (terminal_id,)
+            ).fetchone():
+                raise VenueError("TERMINAL_RELEASED", "终端已解除绑定，请重新注册。")
+            # Never let an old unregistered device pick a venue by supplying its ID.
+            venue = single_venue(instance_venues(connection))
+        else:
+            venue = venue_by_id(connection, binding["venue_id"])
+        submitted = request.headers.get("X-Queue-Venue-ID", "").strip()
+        if binding and binding["requires_venue_id"] and not submitted:
+            raise VenueError("VENUE_ID_REQUIRED", "终端已重新注册，请先核对机厅信息。")
+        if (
+            (submitted and parse_uuid_text(submitted) != venue["venue_id"])
+            or any(parse_uuid_text(v) != venue["venue_id"] for v in request.args.getlist("venue_id"))
+            or any(v.strip().upper() != venue["venue_code"] for v in request.args.getlist("venue"))
+        ):
+            raise VenueError("VENUE_MISMATCH", "终端绑定的机厅与指定的机厅不一致。")
+        return require_enabled_venue(venue)
+
+    management = is_management_request()
+    venue_id = request_venue_id()
+    token_venue = request.environ.get("maimai_q.token_venue_id")
+    if token_venue and venue_id and token_venue != venue_id:
+        raise VenueError("VENUE_MISMATCH", "指定的机厅与二维码所属的机厅不一致。")
+    venue_id = venue_id or token_venue
+    if "venue" in request.args:
+        codes = {value.strip().upper() for value in request.args.getlist("venue")}
+        if len(codes) != 1 or "" in codes:
+            raise VenueError("VENUE_CODE_INVALID", "机厅编号无效。", 400)
+        row = connection.execute(
+            "SELECT venue_id FROM venue WHERE profile_scope_id = ? AND venue_code = ?",
+            (current_app.config["PROFILE_SCOPE_ID"], codes.pop()),
+        ).fetchone()
+        if row is None:
+            raise VenueError("VENUE_NOT_FOUND", "没有找到这个机厅。", 404)
+        if venue_id and venue_id != row["venue_id"]:
+            raise VenueError("VENUE_MISMATCH", "指定的机厅不一致。", 400)
+        venue_id = row["venue_id"]
+    if venue_id:
+        venue = venue_by_id(connection, venue_id)
+    elif request.path.startswith("/api/queue-bot/"):
+        venue = read_default_venue(connection, current_app.config["PROFILE_SCOPE_ID"])
+    else:
+        venue = single_venue(instance_venues(connection, active_only=not management))
+    if management:
+        test = request_test_session()
+        if test and test["venue_id"] and test["venue_id"] != venue["venue_id"]:
+            raise VenueError("VENUE_MISMATCH", "指定的机厅与正在测试同步的机厅不一致。")
+    if management and request.method in {"GET", "HEAD"}:
+        return venue
+    return require_enabled_venue(venue)
+
+
+def use_token_venue(connection: sqlite3.Connection, row: sqlite3.Row) -> None:
+    if not is_terminal_request():
+        request.environ["maimai_q.token_venue_id"] = row["venue_id"]
+    if read_active_venue(connection)["venue_id"] != row["venue_id"]:
+        raise VenueError("VENUE_MISMATCH", "二维码所属的机厅与当前机厅不一致。")
+
+
+def instance_info(connection: sqlite3.Connection) -> dict[str, Any]:
+    row = connection.execute("SELECT * FROM service_instance WHERE id = 1").fetchone()
+    return {
+        "instance_id": row["instance_id"],
+        "code": row["instance_code"],
+        "name": row["instance_name"],
+        "public_url": current_app.config["PUBLIC_SITE_URL"],
+    }
+
+
+def venue_body(fields: set[str]) -> dict[str, Any]:
+    source = request.get_json(silent=True)
+    if not isinstance(source, dict) or set(source) - fields:
+        raise VenueError("INVALID_REQUEST", "请求内容无效。", 400)
+    return source
+
+
+def venue_text(source, key, label, limit, *, required=False):
+    value = source.get(key)
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or contains_control_characters(value) or len(value.strip()) > limit:
+        raise VenueError("INVALID_FIELD", f"{label}无效，最多可填写 {limit} 个字符。", 400)
+    if required and not value.strip():
+        raise VenueError("INVALID_FIELD", f"请填写{label}。", 400)
+    return value.strip() or None
+
+
+def management_venue(connection, venue, *, detail=False):
+    venue_id = venue["venue_id"]
+    row = connection.execute("SELECT * FROM queue_snapshot WHERE venue_id = ?", (venue_id,)).fetchone()
+    snapshot = json.loads(row["payload"]) if row else None
+    status = connection.execute(
+        "SELECT * FROM terminal_status WHERE venue_id = ?", (venue_id,)
+    ).fetchone()
+    last_contact = max(status["last_contact_at"] if status else 0, row["received_at"] if row else 0)
+    summary = {
+        **serialize_venue(venue),
+        "sort_order": venue["sort_order"],
+        "created_at": venue["created_at"] * 1000,
+        "updated_at": venue["updated_at"] * 1000,
+        "terminal_online": bool(
+            last_contact
+            and int(time.time()) - last_contact <= current_app.config["ONLINE_TIMEOUT_SECONDS"]
+        ),
+        "snapshot_online": bool(row and snapshot_is_online(row)),
+        "registration_count": len(snapshot_registration_ids(snapshot)) if snapshot else 0,
+        "pending_commands": connection.execute(
+            "SELECT COUNT(*) FROM terminal_command WHERE venue_id = ? AND status = 'PENDING'",
+            (venue_id,),
+        ).fetchone()[0],
+    }
+    if detail:
+        synced = read_synced_settings(connection, venue_id)
+        summary.update(
+            business_hours=read_stored_venue_business_hours(venue),
+            synced_settings_revision=synced["revision"] if synced else 0,
+            player_queue_action_settings=read_player_queue_action_settings(
+                connection, venue_id=venue_id
+            ),
+            terminals=[
+                {
+                    "id": t["terminal_id"],
+                    "name": t["display_name"],
+                    "role": t["role"],
+                    "last_seen_at": optional_epoch_millis(t["last_seen_at"]),
+                }
+                for t in connection.execute(
+                    "SELECT * FROM registered_terminal WHERE venue_id = ? ORDER BY created_at, terminal_id",
+                    (venue_id,),
+                )
+            ],
+            recent_logs=[
+                queue_log_entry(event, True)
+                for event in connection.execute(
+                    f"SELECT {QUEUE_LOG_COLUMNS} FROM queue_event WHERE queue_id GLOB ? "
+                    "ORDER BY occurred_at DESC, id DESC LIMIT 5",
+                    (venue_queue_pattern(venue),),
+                )
+            ],
+        )
+    return summary
+
+
+def create_venue(connection):
+    source = venue_body({"request_id", "name", "city", "description", "initial_settings", "copy_from"})
+    request_id = parse_uuid_text(source.get("request_id"))
+    if not request_id:
+        raise VenueError("INVALID_REQUEST_ID", "请求编号无效。", 400)
+    name = venue_text(source, "name", "机厅名称", MAX_VENUE_NAME_CHARACTERS, required=True)
+    city = venue_text(source, "city", "城市", MAX_VENUE_CITY_CHARACTERS)
+    description = venue_text(source, "description", "机厅简介", MAX_VENUE_DESCRIPTION_CHARACTERS)
+    mode = source.get("initial_settings", "copy_from" if "copy_from" in source else "default")
+    copy_id = parse_uuid_text(source.get("copy_from"))
+    if not (mode == "default" and "copy_from" not in source or mode == "copy_from" and copy_id):
+        raise VenueError("INVALID_SETTINGS", "请选择默认设置或指定要复制设置的机厅。", 400)
+    parameters = json.dumps([name, city, description, copy_id])
+    connection.execute("BEGIN IMMEDIATE")
+    previous = connection.execute(
+        "SELECT * FROM venue_creation WHERE request_id = ?", (request_id,)
+    ).fetchone()
+    if previous:
+        if previous["parameters"] != parameters:
+            raise VenueError("REQUEST_ID_CONFLICT", "这个请求编号已用于其他操作。")
+        return jsonify(venue=management_venue(connection, venue_by_id(connection, previous["venue_id"])))
+    original = venue_by_id(connection, copy_id) if copy_id else None
+    venue_id = str(uuid4())
+    now = int(time.time())
+    connection.execute(
+        """
+        INSERT INTO venue (venue_id, venue_code, profile_scope_id, display_name, city, description,
+                           business_hours_json, status, is_default, sort_order, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, (SELECT MAX(sort_order) + 1 FROM venue), ?, ?)
+        """,
+        (
+            venue_id,
+            generate_venue_code(connection),
+            current_app.config["PROFILE_SCOPE_ID"],
+            name,
+            city,
+            description,
+            original["business_hours_json"] if original else None,
+            now,
+            now,
+        ),
+    )
+    if original:
+        settings = read_synced_settings(connection, copy_id)
+        if settings:
+            if settings["settings"] is None:
+                raise VenueError("SETTINGS_UNREADABLE", "无法读取这个机厅的设置，请先检查原机厅的设置。")
+            save_synced_settings(connection, venue_id, settings["settings"], 1, "", now)
+        connection.execute(
+            """
+            INSERT INTO player_queue_action_settings (venue_id, enabled, validity, revision, updated_at)
+            SELECT ?, enabled, validity, 1, ? FROM player_queue_action_settings WHERE venue_id = ?
+            """,
+            (venue_id, now, copy_id),
+        )
+    connection.execute("INSERT INTO venue_creation VALUES (?, ?, ?)", (request_id, venue_id, parameters))
+    result = management_venue(connection, venue_by_id(connection, venue_id))
+    connection.commit()
+    return jsonify(venue=result), 201
+
+
+def edit_venue(connection, venue):
+    source = venue_body({"name", "city", "description", "sort_order"})
+    if not source:
+        raise VenueError("INVALID_REQUEST", "请选择要修改的机厅信息。", 400)
+    name = (
+        venue_text(source, "name", "机厅名称", MAX_VENUE_NAME_CHARACTERS, required=True)
+        if "name" in source
+        else venue["display_name"]
+    )
+    city = (
+        venue_text(source, "city", "城市", MAX_VENUE_CITY_CHARACTERS)
+        if "city" in source
+        else venue["city"]
+    )
+    description = (
+        venue_text(source, "description", "机厅简介", MAX_VENUE_DESCRIPTION_CHARACTERS)
+        if "description" in source
+        else venue["description"]
+    )
+    order = source.get("sort_order", venue["sort_order"])
+    if type(order) is not int or not 0 <= order <= 2**31 - 1:
+        raise VenueError("INVALID_SORT_ORDER", "机厅排序无效。", 400)
+    connection.execute(
+        """UPDATE venue SET display_name = ?, city = ?, description = ?, sort_order = ?, updated_at = ?
+           WHERE venue_id = ?""",
+        (name, city, description, order, int(time.time()), venue["venue_id"]),
+    )
+
+
+def require_idle_venue(connection, venue):
+    state = management_venue(connection, venue)
+    if state["registration_count"]:
+        raise VenueError("VENUE_HAS_REGISTRATIONS", "机厅仍有排队或游玩中的登记，请先处理这些登记。")
+    if state["terminal_online"]:
+        raise VenueError("TERMINAL_ONLINE", "现场终端仍在线，请先停止同步。")
+    if state["pending_commands"]:
+        raise VenueError("COMMANDS_PENDING", "仍有操作等待现场终端处理，请稍后重试。")
+    if connection.execute(
+        """SELECT 1 FROM test_session WHERE venue_id = ? AND expires_at > ?
+           UNION ALL SELECT 1 FROM terminal_status WHERE venue_id = ?
+           AND (last_successful_sync_at IS NULL OR json_extract(status_json, '$.last_sync_error') != '')
+           UNION ALL SELECT 1 FROM terminal_command AS cmd JOIN queue_snapshot AS q USING(venue_id)
+           WHERE cmd.venue_id = ? AND cmd.status = 'APPLIED' AND cmd.completed_at > q.received_at""",
+        (venue["venue_id"], int(time.time()), venue["venue_id"], venue["venue_id"]),
+    ).fetchone():
+        raise VenueError("SYNC_INCOMPLETE", "机厅尚未完成同步，请先检查现场终端。")
+
+
+def change_venue_status(connection, venue, action):
+    if request.get_data():
+        venue_body(set())
+    status = VENUE_STATUS_DISABLED if action == "disable" else VENUE_STATUS_ACTIVE
+    if status == venue["status"]:
+        return
+    now = int(time.time())
+    if status == VENUE_STATUS_DISABLED:
+        require_idle_venue(connection, venue)
+        connection.execute(
+            "UPDATE terminal_connection SET offline_until = ? WHERE venue_id = ? AND offline_until IS NULL",
+            (now, venue["venue_id"]),
+        )
+    connection.execute(
+        "UPDATE venue SET status = ?, updated_at = ? WHERE venue_id = ?",
+        (status, now, venue["venue_id"]),
+    )
 
 
 def read_stored_venue_business_hours(venue: sqlite3.Row) -> dict[str, Any] | None:
@@ -10352,7 +11141,7 @@ def read_synced_settings(
         SELECT kept.settings_json, kept.revision, kept.updated_at, kept.terminal_id,
                terminal.display_name
         FROM venue_synced_settings AS kept
-        LEFT JOIN registered_terminal AS terminal ON terminal.terminal_id = kept.terminal_id
+        LEFT JOIN registered_terminal AS terminal ON terminal.terminal_id = kept.terminal_id AND terminal.venue_id = kept.venue_id
         WHERE kept.venue_id = ?
         """,
         (venue_id,),
@@ -10449,7 +11238,8 @@ def read_or_update_synced_settings():
 def is_official_terminal(connection: sqlite3.Connection, terminal_id: str) -> bool:
     """Whether the queue shown to everyone is [terminal_id]'s, and not test data."""
     row = connection.execute(
-        "SELECT device_id, payload FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+        "SELECT device_id, payload FROM queue_snapshot WHERE venue_id = ?",
+        (read_active_venue(connection)["venue_id"],),
     ).fetchone()
     return (
         row is not None
@@ -10512,6 +11302,10 @@ def serialize_venue(venue: sqlite3.Row) -> dict[str, Any]:
         "id": venue["venue_id"],
         "code": venue["venue_code"],
         "name": venue["display_name"],
+        "city": venue["city"],
+        "description": venue["description"],
+        "status": venue["status"],
+        "is_default": bool(venue["is_default"]),
         "registered": True,
     }
 
@@ -10524,6 +11318,11 @@ def upsert_registered_terminal(
     display_name: str | None,
     seen_at: int,
 ) -> None:
+    owner = connection.execute(
+        "SELECT terminal_id FROM registered_terminal WHERE venue_id = ? AND role = 'AUTHORITATIVE' LIMIT 1",
+        (venue_id,),
+    ).fetchone()
+    role = "STANDBY" if owner and owner[0] != terminal_id else "AUTHORITATIVE"
     normalized_name = display_name.strip() if isinstance(display_name, str) else None
     if normalized_name == "":
         normalized_name = None
@@ -10541,7 +11340,7 @@ def upsert_registered_terminal(
         INSERT INTO registered_terminal
             (terminal_id, venue_id, display_name, role, created_at, updated_at,
              last_seen_at)
-        VALUES (?, ?, ?, 'AUTHORITATIVE', ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(terminal_id) DO UPDATE SET
             display_name = COALESCE(excluded.display_name, registered_terminal.display_name),
             updated_at = excluded.updated_at,
@@ -10551,6 +11350,7 @@ def upsert_registered_terminal(
             terminal_id,
             venue_id,
             normalized_name,
+            role,
             seen_at,
             seen_at,
             seen_at,
@@ -10566,7 +11366,7 @@ def read_or_update_terminal_installation():
     if request.method == "POST":
         if not isinstance(source, dict):
             return jsonify({"ok": False, "error": "请求内容必须是 JSON 对象。"}), 400
-        if set(source) - {"venue_name", "terminal_name", "venue_id"}:
+        if set(source) - {"venue_name", "terminal_name", "venue_id", "registration_token"}:
             return jsonify({"ok": False, "error": "请求包含不支持的安装信息字段。"}), 400
         venue_name = source.get("venue_name")
         terminal_name = source.get("terminal_name")
@@ -10591,61 +11391,134 @@ def read_or_update_terminal_installation():
     now = int(time.time())
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        venue = read_active_venue(connection)
-        if request.method == "POST" and submitted_venue_id is not None and (
-            submitted_venue_id != venue["venue_id"]
-        ):
-            connection.rollback()
-            return jsonify(
-                {
-                    "ok": False,
-                    "code": "VENUE_MISMATCH",
-                    "error": "当前服务端属于另一机厅，请核对服务端地址后再继续。",
-                }
-            ), 409
-        if request.method == "POST" and venue_name is not None:
-            connection.execute(
-                "UPDATE venue SET display_name = ?, updated_at = ? WHERE venue_id = ?",
-                (venue_name.strip(), now, venue["venue_id"]),
-            )
-            venue = read_active_venue(connection)
-        try:
+        venues = instance_venues(connection)
+        active = [v for v in venues if v["status"] == VENUE_STATUS_ACTIVE]
+        terminal = terminal_binding(connection, terminal_id)
+        release = connection.execute(
+            "SELECT * FROM terminal_release WHERE terminal_id = ?", (terminal_id,)
+        ).fetchone()
+        venue = None
+        if terminal:
+            venue = venue_by_id(connection, terminal["venue_id"])
+        elif len(venues) == 1 and active and release is None:
+            # Legacy single-venue discovery also registers the terminal.
+            venue = active[0]
+        if request.method == "POST":
+            if not active and not submitted_venue_id:
+                raise VenueError("NO_ACTIVE_VENUES", "暂无可用的机厅。")
+            if release:
+                token = source.get("registration_token")
+                if (
+                    not isinstance(token, str)
+                    or release["expires_at"] <= now
+                    or not hmac.compare_digest(release["token_hash"], player_account_token_hash(token))
+                ):
+                    raise VenueError("REGISTRATION_TOKEN_REQUIRED", "请向管理员获取有效的重新注册凭证。")
+            if venue is None and not submitted_venue_id:
+                raise VenueError("VENUE_ID_REQUIRED", "请先选择机厅。")
+            if submitted_venue_id:
+                if venue is None:
+                    venue = next((v for v in venues if v["venue_id"] == submitted_venue_id), None)
+                if venue is None or submitted_venue_id != venue["venue_id"]:
+                    raise VenueError("VENUE_MISMATCH", "终端绑定的机厅与指定的机厅不一致。")
+            require_enabled_venue(venue)
+            if venue_name is not None:
+                connection.execute(
+                    "UPDATE venue SET display_name = ?, updated_at = ? WHERE venue_id = ?",
+                    (venue_name.strip(), now, venue["venue_id"]),
+                )
+                venue = venue_by_id(connection, venue["venue_id"])
+                active = instance_venues(connection, active_only=True)
+            if release:
+                connection.execute("DELETE FROM terminal_release WHERE terminal_id = ?", (terminal_id,))
+        if venue and venue["status"] == VENUE_STATUS_ACTIVE:
             upsert_registered_terminal(
                 connection,
                 terminal_id=terminal_id,
                 venue_id=venue["venue_id"],
-                display_name=terminal_name if request.method == "POST" else None,
+                display_name=terminal_name if source else None,
                 seen_at=now,
             )
-        except ValidationError as error:
-            connection.rollback()
-            return jsonify(validation_error_payload(error)), 409
-        terminal = connection.execute(
-            """
-            SELECT terminal_id, display_name, role, created_at, updated_at,
-                   last_seen_at
-            FROM registered_terminal WHERE terminal_id = ?
-            """,
-            (terminal_id,),
-        ).fetchone()
+            if release:
+                connection.execute(
+                    "UPDATE registered_terminal SET requires_venue_id = 1 WHERE terminal_id = ?",
+                    (terminal_id,),
+                )
+            terminal = terminal_binding(connection, terminal_id)
+        instance = instance_info(connection)
         connection.commit()
     return jsonify(
-        {
-            "ok": True,
-            "venue": serialize_venue(venue),
-            "terminal": {
-                "id": terminal["terminal_id"],
-                "name": terminal["display_name"],
-                "role": terminal["role"],
-                "last_seen_at": optional_epoch_millis(terminal["last_seen_at"]),
-            },
-            "capabilities": {
-                "schema_version": PUBLIC_SCHEMA_VERSION,
-                "multiple_venues": False,
-                "multiple_terminals": False,
-            },
-        }
+        ok=True,
+        instance=instance,
+        venue=serialize_venue(venue) if venue else None,
+        venues=[serialize_venue(v) for v in active],
+        registration_token_required=release is not None and request.method != "POST",
+        terminal={
+            "id": terminal_id,
+            "name": terminal["display_name"] if terminal else None,
+            "role": terminal["role"] if terminal else None,
+            "last_seen_at": optional_epoch_millis(terminal["last_seen_at"]) if terminal else None,
+        },
+        capabilities={
+            "schema_version": PUBLIC_SCHEMA_VERSION,
+            "multiple_venues": len(active) > 1,
+            "multiple_terminals": False,
+        },
     )
+
+
+def release_terminal(connection, venue, terminal_id):
+    """Dropping a binding never reopens the legacy implicit registration path."""
+    venue_id = venue["venue_id"]
+    binding = terminal_binding(connection, terminal_id)
+    if binding is None:
+        # A lost or expired one-use token can be reissued by the same administrator route.
+        if not connection.execute(
+            "SELECT 1 FROM terminal_release WHERE terminal_id = ? AND previous_venue_id = ?",
+            (terminal_id, venue_id),
+        ).fetchone():
+            raise VenueError("TERMINAL_NOT_FOUND", "没有找到这台终端。", 404)
+    elif binding["venue_id"] != venue_id:
+        raise VenueError("TERMINAL_NOT_FOUND", "没有找到这台终端。", 404)
+    now = int(time.time())
+    if connection.execute(
+        "SELECT 1 FROM queue_snapshot WHERE venue_id = ? AND device_id = ?", (venue_id, terminal_id)
+    ).fetchone():
+        require_idle_venue(connection, venue)
+    if connection.execute(
+        "SELECT 1 FROM test_session WHERE device_id = ? AND expires_at > ?", (terminal_id, now)
+    ).fetchone():
+        raise VenueError("SYNC_INCOMPLETE", "请先结束测试同步。")
+    connection.execute("DELETE FROM registered_terminal WHERE terminal_id = ?", (terminal_id,))
+    connection.execute(
+        "DELETE FROM terminal_status WHERE venue_id = ? AND device_id = ?", (venue_id, terminal_id)
+    )
+    connection.execute(
+        """UPDATE terminal_connection SET offline_until = ?
+           WHERE venue_id = ? AND device_id = ? AND offline_until IS NULL""",
+        (now, venue_id, terminal_id),
+    )
+    connection.execute(
+        "UPDATE mobile_registration_session SET status = 'INVALIDATED' WHERE device_id = ? AND status = 'OPEN'",
+        (terminal_id,),
+    )
+    connection.execute(
+        "UPDATE player_binding_session SET invalidated_at = ? WHERE created_by_terminal = ? AND consumed_at IS NULL",
+        (now, terminal_id),
+    )
+    connection.execute("DELETE FROM operation_confirmation WHERE device_id = ?", (terminal_id,))
+    connection.execute(
+        "DELETE FROM player_profile_creation_session WHERE created_by_terminal = ? AND status = 'OPEN'",
+        (terminal_id,),
+    )
+    token = secrets.token_urlsafe(24)
+    expires = now + 900
+    connection.execute(
+        "INSERT OR REPLACE INTO terminal_release VALUES (?, ?, ?, ?)",
+        (terminal_id, venue_id, player_account_token_hash(token), expires),
+    )
+    connection.commit()
+    return jsonify(ok=True, registration_token=token, expires_at=expires * 1000)
 
 
 def stored_profile_is_historical_alias(
@@ -10722,8 +11595,19 @@ def queue_storage_id_for_snapshot(
     snapshot: dict[str, Any] | None,
     device_id: str,
 ) -> str:
-    # Servers up to 1.1.2 kept the queues of a test sync under "test:<device>:<queue_id>".
-    return queue_id
+    # The original venue keeps raw UUIDs, including pre-v10 history. Other venues
+    # have separate logs, reminders, contacts and retirements even for cloned queue IDs.
+    venue = (snapshot or {}).get("venue") or {}
+    return venue["id"] + ":" + queue_id if venue.get("is_default") is False else queue_id
+
+
+def venue_queue_pattern(venue: sqlite3.Row) -> str:
+    # UUIDs contain no colon or SQLite glob metacharacter.
+    return "?" * 36 if venue["is_default"] else venue["venue_id"] + ":*"
+
+
+def venue_queue_id(venue: sqlite3.Row, queue_id: str) -> str:
+    return queue_id if venue["is_default"] else venue["venue_id"] + ":" + queue_id
 
 
 def snapshot_storage_context(
@@ -10740,12 +11624,7 @@ def snapshot_storage_context(
 
 
 def active_profile_scope_id(connection: sqlite3.Connection) -> str:
-    snapshot_row = connection.execute(
-        "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
-    ).fetchone()
-    if snapshot_row is None:
-        return current_app.config["PROFILE_SCOPE_ID"]
-    return snapshot_storage_context(snapshot_row)[1]
+    return current_app.config["PROFILE_SCOPE_ID"]
 
 
 def read_snapshot():
@@ -10783,7 +11662,8 @@ def read_snapshot():
 def read_queue_versions():
     with open_database() as connection:
         snapshot_row = connection.execute(
-            "SELECT payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         identity = connection.execute(
             """
@@ -11108,7 +11988,8 @@ def read_versions():
     """
     with open_database() as connection:
         snapshot_row = connection.execute(
-            "SELECT payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         identity = connection.execute(
             """
@@ -11402,7 +12283,8 @@ def read_queue_logs(management: bool = False):
 
     with open_database() as connection:
         current = connection.execute(
-            "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if day_range is not None:
             # One day of every queue: queue_id is not asked, and each entry says its own.
@@ -11421,13 +12303,13 @@ def read_queue_logs(management: bool = False):
         parameters: list[Any] = []
         if day_range is not None:
             # Test data of servers up to 1.1.2 (queue ids test:…) is not the venue's.
-            query += " WHERE occurred_at >= ? AND occurred_at < ? AND queue_id NOT LIKE 'test:%'"
-            parameters += [day_range[0], day_range[1]]
+            query += " WHERE occurred_at >= ? AND occurred_at < ? AND queue_id GLOB ?"
+            parameters += [day_range[0], day_range[1], venue_queue_pattern(read_active_venue(connection))]
         else:
             queue_storage_id = (
                 snapshot_storage_context(current)[0]
                 if current is not None and current["queue_id"] == queue_id
-                else queue_id
+                else venue_queue_id(read_active_venue(connection), queue_id)
             )
             query += " WHERE queue_id = ?"
             parameters.append(queue_storage_id)
@@ -11439,7 +12321,8 @@ def read_queue_logs(management: bool = False):
             # of them at once on a server that kept none before. The cursor stays the last row's
             # id; one no longer kept goes by arrival as before.
             cursor_row = connection.execute(
-                "SELECT occurred_at FROM queue_event WHERE id = ?", (before,)
+                "SELECT occurred_at FROM queue_event WHERE id = ? AND queue_id GLOB ?",
+                (before, venue_queue_pattern(read_active_venue(connection))),
             ).fetchone()
             if cursor_row is None:
                 query += " AND id < ?"
@@ -11522,10 +12405,12 @@ def read_queue_log(event_id: str, management: bool = False):
     queue_id = request.args.get("queue_id", "").strip()
     with open_database() as connection:
         current = connection.execute(
-            "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         query = f"SELECT {QUEUE_LOG_COLUMNS} FROM queue_event WHERE event_id = ?"
-        parameters: list[Any] = [event_id]
+        query += " AND queue_id GLOB ?"
+        parameters: list[Any] = [event_id, venue_queue_pattern(read_active_venue(connection))]
         if queue_id:
             try:
                 queue_id = str(UUID(queue_id))
@@ -11535,7 +12420,7 @@ def read_queue_log(event_id: str, management: bool = False):
             parameters.append(
                 snapshot_storage_context(current)[0]
                 if current is not None and current["queue_id"] == queue_id
-                else queue_id
+                else venue_queue_id(read_active_venue(connection), queue_id)
             )
         elif not management:
             if current is None:
@@ -11569,7 +12454,8 @@ def read_bot_players():
     with open_database() as connection:
         snapshot_row = connection.execute(
             "SELECT queue_id, revision, payload, device_id, received_at "
-            "FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
@@ -11741,7 +12627,8 @@ def read_bot_events():
         cleanup_expired_event_recipients(connection, int(time.time()))
         snapshot_row = connection.execute(
             "SELECT queue_id, revision, payload, device_id "
-            "FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.commit()
@@ -11972,8 +12859,9 @@ def read_synced_profiles(*, allow_qq_filter: bool):
         snapshot_row = connection.execute(
             """
             SELECT device_id, queue_id, revision, payload, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
@@ -12035,6 +12923,17 @@ def read_synced_profiles(*, allow_qq_filter: bool):
                 row
                 for row in canonical_rows
                 if row["profile_id"] in matching_profile_ids
+            ]
+        if len(instance_venues(connection)) > 1:
+            usage = {u["profile_id"]: u for u in connection.execute(
+                "SELECT * FROM player_venue_usage WHERE profile_scope_id = ? AND venue_id = ?",
+                (profile_scope_id, read_active_venue(connection)["venue_id"]),
+            )}
+            canonical_rows = [
+                {**dict(row), **{
+                    key: usage[row["profile_id"]][key] if row["profile_id"] in usage else default
+                    for key, default in (("usage_count", 0), ("last_used_at", None), ("recent_usage_at", "[]"))
+                }} for row in canonical_rows
             ]
         identity = connection.execute(
             """
@@ -12142,7 +13041,8 @@ def read_online_profile():
     with open_database() as connection:
         snapshot_row = connection.execute(
             "SELECT queue_id, device_id, payload, received_at "
-            "FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
@@ -12611,9 +13511,7 @@ def create_management_terminal_queue_action():
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expire_pending_commands(connection, now)
-        existing_command = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        existing_command = venue_command(connection, command_id)
         if existing_command is not None:
             existing_payload = json.loads(existing_command["payload"])
             if (
@@ -12628,8 +13526,9 @@ def create_management_terminal_queue_action():
         snapshot_row = connection.execute(
             """
             SELECT queue_id, device_id, revision, payload, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.rollback()
@@ -12761,12 +13660,12 @@ def create_management_terminal_queue_action():
         pending = connection.execute(
             """
             SELECT 1 FROM terminal_command
-            WHERE status = 'PENDING' AND device_id = ?
+            WHERE venue_id = ? AND status = 'PENDING' AND device_id = ?
               AND command_type = ?
               AND json_extract(payload, '$.machine_id') = ?
             LIMIT 1
             """,
-            (snapshot_row["device_id"], MANAGEMENT_QUEUE_ACTION_COMMAND, machine_id),
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], MANAGEMENT_QUEUE_ACTION_COMMAND, machine_id),
         ).fetchone()
         if pending is not None:
             connection.rollback()
@@ -12777,12 +13676,12 @@ def create_management_terminal_queue_action():
         if profile_id is not None and connection.execute(
             """
             SELECT 1 FROM terminal_command
-            WHERE status = 'PENDING' AND device_id = ?
+            WHERE venue_id = ? AND status = 'PENDING' AND device_id = ?
               AND command_type = ?
               AND json_extract(payload, '$.profile_id') = ?
             LIMIT 1
             """,
-            (snapshot_row["device_id"], MANAGEMENT_QUEUE_ACTION_COMMAND, profile_id),
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], MANAGEMENT_QUEUE_ACTION_COMMAND, profile_id),
         ).fetchone() is not None:
             connection.rollback()
             return jsonify({"ok": False, "error": "这名玩家已有一项操作正在等待现场终端处理。"}), 409
@@ -12832,9 +13731,7 @@ def create_management_terminal_queue_action():
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        created = venue_command(connection, command_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -12981,9 +13878,7 @@ def create_management_queue_reorder_command():
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expire_pending_commands(connection, now)
-        existing_command = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        existing_command = venue_command(connection, command_id)
         if existing_command is not None:
             existing_payload = json.loads(existing_command["payload"])
             if (
@@ -12998,8 +13893,9 @@ def create_management_queue_reorder_command():
         snapshot_row = connection.execute(
             """
             SELECT queue_id, device_id, payload, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.rollback()
@@ -13058,13 +13954,13 @@ def create_management_queue_reorder_command():
         pending = connection.execute(
             """
             SELECT 1 FROM terminal_command
-            WHERE status = 'PENDING' AND device_id = ?
+            WHERE venue_id = ? AND status = 'PENDING' AND device_id = ?
               AND command_type = ?
               AND json_extract(payload, '$.operation') = 'REORDER_QUEUE'
               AND json_extract(payload, '$.machine_id') = ?
             LIMIT 1
             """,
-            (snapshot_row["device_id"], QUEUE_OPERATION_COMMAND, machine_id),
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], QUEUE_OPERATION_COMMAND, machine_id),
         ).fetchone()
         if pending is not None:
             connection.rollback()
@@ -13094,9 +13990,7 @@ def create_management_queue_reorder_command():
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        created = venue_command(connection, command_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -13170,9 +14064,7 @@ def create_management_terminal_policy_command():
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expire_pending_commands(connection, now)
-        existing_command = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (request_id,)
-        ).fetchone()
+        existing_command = venue_command(connection, request_id)
         if existing_command is not None:
             existing_payload = json.loads(existing_command["payload"])
             if (
@@ -13185,7 +14077,8 @@ def create_management_terminal_policy_command():
             return jsonify(serialize_command(existing_command)), 200
 
         snapshot_row = connection.execute(
-            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.rollback()
@@ -13215,11 +14108,11 @@ def create_management_terminal_policy_command():
         pending = connection.execute(
             """
             SELECT 1 FROM terminal_command
-            WHERE device_id = ? AND status = 'PENDING'
+            WHERE venue_id = ? AND device_id = ? AND status = 'PENDING'
               AND command_type = ?
             LIMIT 1
             """,
-            (snapshot_row["device_id"], TERMINAL_POLICY_COMMAND),
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], TERMINAL_POLICY_COMMAND),
         ).fetchone()
         if pending is not None:
             connection.rollback()
@@ -13247,9 +14140,7 @@ def create_management_terminal_policy_command():
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (request_id,)
-        ).fetchone()
+        created = venue_command(connection, request_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -13418,9 +14309,7 @@ def create_management_terminal_settings_command():
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expire_pending_commands(connection, now)
-        existing = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (request_id,)
-        ).fetchone()
+        existing = venue_command(connection, request_id)
         if existing is not None:
             payload = json.loads(existing["payload"])
             if (
@@ -13433,7 +14322,8 @@ def create_management_terminal_settings_command():
             return jsonify(serialize_command(existing)), 200
 
         snapshot_row = connection.execute(
-            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.rollback()
@@ -13504,8 +14394,8 @@ def create_management_terminal_settings_command():
             connection.rollback()
             return jsonify({"ok": False, "error": "请先清空并恢复要删除的机台，再减少机台数量。"}), 409
         pending = connection.execute(
-            "SELECT 1 FROM terminal_command WHERE device_id = ? AND status = 'PENDING' AND command_type = ? LIMIT 1",
-            (snapshot_row["device_id"], TERMINAL_SETTINGS_COMMAND),
+            "SELECT 1 FROM terminal_command WHERE venue_id = ? AND device_id = ? AND status = 'PENDING' AND command_type = ? LIMIT 1",
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], TERMINAL_SETTINGS_COMMAND),
         ).fetchone()
         if pending is not None:
             connection.rollback()
@@ -13524,9 +14414,7 @@ def create_management_terminal_settings_command():
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (request_id,)
-        ).fetchone()
+        created = venue_command(connection, request_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -13621,9 +14509,7 @@ def create_management_registration_availability_command():
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expire_pending_commands(connection, now)
-        existing = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (request_id,)
-        ).fetchone()
+        existing = venue_command(connection, request_id)
         if existing is not None:
             payload = json.loads(existing["payload"])
             if (
@@ -13635,7 +14521,8 @@ def create_management_registration_availability_command():
             connection.commit()
             return jsonify(serialize_command(existing)), 200
         snapshot_row = connection.execute(
-            "SELECT queue_id, revision, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, revision, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.rollback()
@@ -13678,8 +14565,8 @@ def create_management_registration_availability_command():
             connection.rollback()
             return jsonify({"ok": False, "error": "关闭状态下仍有队列登记，请先在现场确认并清空。"}), 409
         pending = connection.execute(
-            "SELECT 1 FROM terminal_command WHERE device_id = ? AND status = 'PENDING' AND command_type = ? LIMIT 1",
-            (snapshot_row["device_id"], REGISTRATION_AVAILABILITY_COMMAND),
+            "SELECT 1 FROM terminal_command WHERE venue_id = ? AND device_id = ? AND status = 'PENDING' AND command_type = ? LIMIT 1",
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], REGISTRATION_AVAILABILITY_COMMAND),
         ).fetchone()
         if pending is not None:
             connection.rollback()
@@ -13694,9 +14581,7 @@ def create_management_registration_availability_command():
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (request_id,)
-        ).fetchone()
+        created = venue_command(connection, request_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -13780,9 +14665,7 @@ def create_management_machine_status_command():
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expire_pending_commands(connection, now)
-        existing = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (request_id,)
-        ).fetchone()
+        existing = venue_command(connection, request_id)
         if existing is not None:
             payload = json.loads(existing["payload"])
             if (
@@ -13794,7 +14677,8 @@ def create_management_machine_status_command():
             connection.commit()
             return jsonify(serialize_command(existing)), 200
         snapshot_row = connection.execute(
-            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.rollback()
@@ -13830,8 +14714,8 @@ def create_management_machine_status_command():
             connection.rollback()
             return jsonify({"ok": False, "code": "QUEUE_CONTEXT_CHANGED", "error": "机台状态已经更新，请刷新后再提交。"}), 409
         pending = connection.execute(
-            "SELECT 1 FROM terminal_command WHERE device_id = ? AND status = 'PENDING' AND command_type = ? AND json_extract(payload, '$.machine_id') = ? LIMIT 1",
-            (snapshot_row["device_id"], MACHINE_STATUS_COMMAND, machine_id),
+            "SELECT 1 FROM terminal_command WHERE venue_id = ? AND device_id = ? AND status = 'PENDING' AND command_type = ? AND json_extract(payload, '$.machine_id') = ? LIMIT 1",
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], MACHINE_STATUS_COMMAND, machine_id),
         ).fetchone()
         if pending is not None:
             connection.rollback()
@@ -13846,9 +14730,7 @@ def create_management_machine_status_command():
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (request_id,)
-        ).fetchone()
+        created = venue_command(connection, request_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -13858,13 +14740,15 @@ def read_management_overview():
             """
             SELECT queue_id, revision, payload, device_id, venue_id, received_at,
                    handled_command_ids, rollback
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
         snapshot = json.loads(snapshot_row["payload"])
         venue = read_active_venue(connection)
+        snapshot["venue"] = serialize_venue(venue)
         queue_storage_id, profile_scope_id = snapshot_storage_context(
             snapshot_row, snapshot
         )
@@ -14070,13 +14954,16 @@ def read_management_overview():
     terminal_last_seen_at = snapshot_row["received_at"]
     terminal_online = snapshot_is_online(snapshot_row)
     testing = active_test_session()
+    if testing and testing["venue_id"] and testing["venue_id"] != venue["venue_id"]:
+        testing = None
     viewing_test = request_test_session() is not None
     venue_device_id = snapshot_row["device_id"]
     if viewing_test:
         # Answered from the test: whether the venue's own terminal is the one testing.
         with open_official_database() as official:
             venue_row = official.execute(
-                "SELECT device_id FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+                "SELECT device_id FROM queue_snapshot WHERE venue_id = ?",
+                (read_active_venue(official)["venue_id"],),
             ).fetchone()
         venue_device_id = venue_row["device_id"] if venue_row is not None else None
     additions = management_overview_additions(snapshot_row, snapshot)
@@ -14310,9 +15197,7 @@ def create_management_queue_command():
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expire_pending_commands(connection, now)
-        existing_command = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        existing_command = venue_command(connection, command_id)
         if existing_command is not None:
             existing_payload = json.loads(existing_command["payload"])
             if (
@@ -14326,8 +15211,9 @@ def create_management_queue_command():
         snapshot_row = connection.execute(
             """
             SELECT queue_id, device_id, payload, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
@@ -14398,7 +15284,7 @@ def create_management_queue_command():
         pending = connection.execute(
             """
             SELECT 1 FROM terminal_command
-            WHERE status = 'PENDING' AND device_id = ?
+            WHERE venue_id = ? AND status = 'PENDING' AND device_id = ?
               AND command_type = ?
               AND (
                   json_extract(payload, '$.registration_id') = ?
@@ -14407,6 +15293,7 @@ def create_management_queue_command():
             LIMIT 1
             """,
             (
+                read_active_venue(connection)["venue_id"],
                 snapshot_row["device_id"],
                 QUEUE_OPERATION_COMMAND,
                 registration_id,
@@ -14442,9 +15329,7 @@ def create_management_queue_command():
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        created = venue_command(connection, command_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -14456,9 +15341,7 @@ def read_management_command(command_id: str):
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
         expire_pending_commands(connection, int(time.time()))
-        row = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        row = venue_command(connection, command_id)
         connection.commit()
     if row is None:
         return jsonify({"ok": False, "error": "没有找到这条命令。"}), 404
@@ -14482,7 +15365,7 @@ def recently_applied_join_waiting_for_snapshot(
     row = connection.execute(
         """
         SELECT 1 FROM terminal_command
-        WHERE status = 'APPLIED' AND device_id = ?
+        WHERE venue_id = ? AND status = 'APPLIED' AND device_id = ?
           AND completed_at IS NOT NULL AND completed_at > ?
           AND completed_at >= ?
           AND (
@@ -14502,6 +15385,7 @@ def recently_applied_join_waiting_for_snapshot(
         LIMIT 1
         """,
         (
+            read_active_venue(connection)["venue_id"],
             device_id,
             now - APPLIED_JOIN_SYNC_GUARD_SECONDS,
             snapshot_received_at,
@@ -14752,9 +15636,7 @@ def create_queue_operation_command(
         connection.commit()
         connection.execute("BEGIN IMMEDIATE")
 
-        existing_command = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        existing_command = venue_command(connection, command_id)
         if existing_command is not None:
             existing_payload = json.loads(existing_command["payload"])
             if (
@@ -14765,7 +15647,8 @@ def create_queue_operation_command(
             return jsonify(serialize_command(existing_command)), 200
 
         snapshot_row = connection.execute(
-            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
@@ -14932,12 +15815,13 @@ def create_queue_operation_command(
             pending = connection.execute(
                 """
                 SELECT 1 FROM terminal_command
-                WHERE status = 'PENDING' AND device_id = ?
+                WHERE venue_id = ? AND status = 'PENDING' AND device_id = ?
                   AND command_type = ?
                   AND json_extract(payload, '$.registration_id') = ?
                 LIMIT 1
                 """,
                 (
+                    read_active_venue(connection)["venue_id"],
                     snapshot_row["device_id"],
                     QUEUE_OPERATION_COMMAND,
                     expected_context["registration_id"],
@@ -14997,9 +15881,7 @@ def create_queue_operation_command(
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        created = venue_command(connection, command_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -15033,10 +15915,10 @@ def pending_player_command(
     return connection.execute(
         f"""
         SELECT 1 FROM terminal_command
-        WHERE status = 'PENDING' AND device_id = ? AND ({" OR ".join(conditions)})
+        WHERE venue_id = ? AND status = 'PENDING' AND device_id = ? AND ({" OR ".join(conditions)})
         LIMIT 1
         """,
-        parameters,
+        (read_active_venue(connection)["venue_id"], *parameters),
     ).fetchone()
 
 
@@ -15490,9 +16372,7 @@ def read_website_command(command_id: str):
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
         expire_pending_commands(connection, int(time.time()))
-        row = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        row = venue_command(connection, command_id)
         connection.commit()
     if row is None:
         return jsonify({"ok": False, "error": "没有找到这条命令。"}), 404
@@ -15574,7 +16454,8 @@ def create_mobile_registration_session():
         ).fetchone()
         if existing is not None:
             if (
-                existing["queue_id"] != queue_id
+                existing["venue_id"] != read_active_venue(connection)["venue_id"]
+                or existing["queue_id"] != queue_id
                 or existing["device_id"] != device_id
                 or existing["machine_id"] != machine_id
                 or (
@@ -15587,7 +16468,8 @@ def create_mobile_registration_session():
             return jsonify(serialize_mobile_session(existing)), 200
 
         snapshot_row = connection.execute(
-            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
@@ -15628,11 +16510,12 @@ def create_mobile_registration_session():
         connection.execute(
             """
             INSERT INTO mobile_registration_session
-                (session_id, session_token, queue_id, device_id, machine_id,
+                (venue_id, session_id, session_token, queue_id, device_id, machine_id,
                  machine_stable_id, status, created_at, expires_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
             """,
             (
+                read_active_venue(connection)["venue_id"],
                 session_id,
                 session_token,
                 queue_id,
@@ -15700,9 +16583,12 @@ def on_site_code_is_current(
 def read_on_site_code_settings():
     """What the terminal needs to draw its on-site codes (GET /api/queue-terminal/on-site-code)."""
     site_url = current_app.config.get("PUBLIC_SITE_URL", "").strip()
+    with open_database() as connection:
+        venue = read_active_venue(connection)
     return jsonify(
         {
             "ok": True,
+            "venue": serialize_venue(venue),
             "version": 1,
             "site_url": site_url or None,
             "step_seconds": JOIN_CODE_STEP_SECONDS,
@@ -15864,13 +16750,14 @@ def own_online_registration_on_its_way(
     rows = connection.execute(
         """
         SELECT status, result_registration_id FROM terminal_command
-        WHERE device_id = ? AND command_type = ?
+        WHERE venue_id = ? AND device_id = ? AND command_type = ?
           AND json_extract(payload, '$.operation') = 'JOIN_QUEUE'
           AND json_extract(payload, '$.profile_id') = ?
           AND ((status = 'PENDING' AND created_at >= ?)
                OR (status = 'APPLIED' AND completed_at >= ?))
         """,
         (
+            read_active_venue(connection)["venue_id"],
             device_id,
             QUEUE_OPERATION_COMMAND,
             profile_id,
@@ -15897,9 +16784,7 @@ def on_site_check_in_sent_before(
 ):
     """The answer to a request sent again (the player app resends while it gets no answer) whose
     first sending checked the player in: the same command, or None for any other request id."""
-    row = connection.execute(
-        "SELECT * FROM terminal_command WHERE command_id = ?", (request_id,)
-    ).fetchone()
+    row = venue_command(connection, request_id)
     if row is None:
         return None
     payload = json.loads(row["payload"])
@@ -15954,6 +16839,8 @@ def open_on_site_code_once(
             (request_id,),
         ).fetchone()
         if existing is not None:
+            if existing["venue_id"] != read_active_venue(connection)["venue_id"]:
+                raise VenueError("REQUEST_ID_CONFLICT", "这个请求编号已用于其他操作。")
             connection.commit()
             return jsonify({"kind": "JOIN", **serialize_mobile_session(existing)}), 200
         current = current_player_account_session(connection)
@@ -15964,7 +16851,8 @@ def open_on_site_code_once(
             connection.commit()
             return sent_before
         snapshot_row = connection.execute(
-            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.commit()
@@ -16113,11 +17001,12 @@ def open_on_site_code_once(
         connection.execute(
             """
             INSERT INTO mobile_registration_session
-                (session_id, session_token, queue_id, device_id, machine_id,
+                (venue_id, session_id, session_token, queue_id, device_id, machine_id,
                  machine_stable_id, status, created_at, expires_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
             """,
             (
+                read_active_venue(connection)["venue_id"],
                 request_id,
                 session_token,
                 snapshot_row["queue_id"],
@@ -16223,12 +17112,12 @@ def create_on_site_check_in_command(
     pending = connection.execute(
         """
         SELECT 1 FROM terminal_command
-        WHERE status = 'PENDING' AND device_id = ? AND command_type = ?
+        WHERE venue_id = ? AND status = 'PENDING' AND device_id = ? AND command_type = ?
           AND (json_extract(payload, '$.registration_id') = ?
                OR json_extract(payload, '$.profile_id') = ?)
         LIMIT 1
         """,
-        (snapshot_row["device_id"], QUEUE_OPERATION_COMMAND, registration_id, profile["profile_id"]),
+        (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], QUEUE_OPERATION_COMMAND, registration_id, profile["profile_id"]),
     ).fetchone()
     if pending is not None:
         return {
@@ -16260,25 +17149,13 @@ def create_on_site_check_in_command(
     }
     if client == PLAYER_SESSION_CLIENT_MOBILE:
         payload["operation_client"] = "MOBILE"
-    connection.execute(
-        """
-        INSERT INTO terminal_command
-            (command_id, device_id, command_type, payload, status, created_at)
-        VALUES (?, ?, ?, ?, 'PENDING', ?)
-        """,
-        (
-            command_id,
-            snapshot_row["device_id"],
-            QUEUE_OPERATION_COMMAND,
-            json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-            int(now),
-        ),
+    insert_terminal_command(
+        connection, command_id=command_id, device_id=snapshot_row["device_id"],
+        command_type=QUEUE_OPERATION_COMMAND, payload=payload, created_at=int(now),
     )
     # The scan confirms the player at the venue (contract 三 4).
     record_on_site_confirmation(connection, queue_storage_id, registration_id, now)
-    command = connection.execute(
-        "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-    ).fetchone()
+    command = venue_command(connection, command_id)
     return {
         "kind": "CHECK_IN",
         "registration_id": registration_id,
@@ -16292,6 +17169,7 @@ def serialize_mobile_session(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "session_id": row["session_id"],
         "session_token": token,
+        "venue_id": row["venue_id"],
         "queue_id": row["queue_id"],
         # None: opened from the on-site code without a machine, chosen on the phone.
         "machine_id": row["machine_id"] or None,
@@ -16309,10 +17187,13 @@ def serialize_mobile_session(row: sqlite3.Row) -> dict[str, Any]:
 def find_mobile_session(connection: sqlite3.Connection, session_token: str):
     if MOBILE_SESSION_TOKEN_PATTERN.fullmatch(session_token) is None:
         return None
-    return connection.execute(
+    row = connection.execute(
         "SELECT * FROM mobile_registration_session WHERE session_token = ?",
         (session_token,),
     ).fetchone()
+    if row is not None:
+        use_token_venue(connection, row)
+    return row
 
 
 def validate_open_mobile_session(
@@ -16331,7 +17212,8 @@ def validate_open_mobile_session(
     if session["expires_at"] <= now:
         return "二维码已过期，请重新扫描现场终端上正在显示的二维码。", 410, "SESSION_EXPIRED"
     snapshot_row = connection.execute(
-        "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+        "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+        (read_active_venue(connection)["venue_id"],),
     ).fetchone()
     if snapshot_row is None:
         return "现场终端暂未同步。", 404, "TERMINAL_NOT_READY"
@@ -16860,7 +17742,8 @@ def submit_mobile_registration_session(session_token: str):
         if player_session_bearer_token() is not None:
             # The player app registers its own player only (see the session read).
             own_snapshot_row = connection.execute(
-                "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+                "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = ?",
+                (read_active_venue(connection)["venue_id"],),
             ).fetchone()
             own_scope_id = (
                 snapshot_storage_context(own_snapshot_row)[1]
@@ -16886,10 +17769,7 @@ def submit_mobile_registration_session(session_token: str):
             if session["command_id"] != command_id:
                 connection.commit()
                 return jsonify({"ok": False, "error": "这张二维码已经使用过。"}), 409
-            command = connection.execute(
-                "SELECT * FROM terminal_command WHERE command_id = ?",
-                (command_id,),
-            ).fetchone()
+            command = venue_command(connection, command_id)
             if command is None:
                 connection.commit()
                 return jsonify(
@@ -17169,13 +18049,13 @@ def submit_mobile_registration_session(session_token: str):
         pending = connection.execute(
             """
             SELECT 1 FROM terminal_command
-            WHERE status = 'PENDING' AND device_id = ? AND (
+            WHERE venue_id = ? AND status = 'PENDING' AND device_id = ? AND (
                 json_extract(payload, '$.actor_qq') = ?
                 OR json_extract(payload, '$.profile.profile_id') = ?
                 OR json_extract(payload, '$.profile_id') = ?
             )
             """,
-            (snapshot_row["device_id"], actor_qq, profile_id, profile_id),
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], actor_qq, profile_id, profile_id),
         ).fetchone()
         if pending is not None:
             return jsonify(
@@ -17227,19 +18107,9 @@ def submit_mobile_registration_session(session_token: str):
         if allows_passing is True and profile_id_value is not None:
             # The same for the explanation of letting others pass.
             mark_passing_introduced(connection, profile_scope_id, profile_id)
-        connection.execute(
-            """
-            INSERT INTO terminal_command
-                (command_id, device_id, command_type, payload, status, created_at)
-            VALUES (?, ?, ?, ?, 'PENDING', ?)
-            """,
-            (
-                command_id,
-                snapshot_row["device_id"],
-                MOBILE_REGISTRATION_COMMAND,
-                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-                now,
-            ),
+        insert_terminal_command(
+            connection, command_id=command_id, device_id=snapshot_row["device_id"],
+            command_type=MOBILE_REGISTRATION_COMMAND, payload=payload, created_at=now,
         )
         connection.execute(
             """
@@ -17251,9 +18121,7 @@ def submit_mobile_registration_session(session_token: str):
             (command_id, now, chosen_machine_id, chosen_machine_stable_id, session["session_id"]),
         )
         connection.commit()
-        command = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        command = venue_command(connection, command_id)
         submitted = connection.execute(
             "SELECT * FROM mobile_registration_session WHERE session_id = ?",
             (session["session_id"],),
@@ -17316,10 +18184,7 @@ def read_mobile_registration_result(session_token: str):
                     }
                 ), 410
             return jsonify({"status": "OPEN", "session_id": session["session_id"]})
-        command = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?",
-            (session["command_id"],),
-        ).fetchone()
+        command = venue_command(connection, session["command_id"])
         connection.commit()
     return jsonify(serialize_mobile_command_result(command, session))
 
@@ -17695,13 +18560,12 @@ def create_profile_update_command(
         connection.commit()
         connection.execute("BEGIN IMMEDIATE")
         snapshot = connection.execute(
-            "SELECT device_id, payload, received_at FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT device_id, payload, received_at FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot is None:
             return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
-        existing_command = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        existing_command = venue_command(connection, command_id)
         if existing_command is not None:
             existing_payload = json.loads(existing_command["payload"])
             if (
@@ -17842,9 +18706,7 @@ def create_profile_update_command(
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        created = venue_command(connection, command_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -17944,9 +18806,7 @@ def create_management_profile_delete_command(profile_id: str):
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expire_pending_commands(connection, now)
-        existing = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        existing = venue_command(connection, command_id)
         if existing is not None:
             payload = json.loads(existing["payload"])
             if (
@@ -17961,8 +18821,9 @@ def create_management_profile_delete_command(profile_id: str):
         snapshot_row = connection.execute(
             """
             SELECT queue_id, device_id, payload, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.rollback()
@@ -18019,11 +18880,11 @@ def create_management_profile_delete_command(profile_id: str):
         pending = connection.execute(
             """
             SELECT 1 FROM terminal_command
-            WHERE device_id = ? AND status = 'PENDING'
+            WHERE venue_id = ? AND device_id = ? AND status = 'PENDING'
               AND json_extract(payload, '$.profile_id') = ?
             LIMIT 1
             """,
-            (snapshot_row["device_id"], profile_id),
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], profile_id),
         ).fetchone()
         if pending is not None:
             connection.rollback()
@@ -18049,9 +18910,7 @@ def create_management_profile_delete_command(profile_id: str):
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        created = venue_command(connection, command_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -18112,9 +18971,7 @@ def create_management_registration_command():
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expire_pending_commands(connection, now)
-        existing_command = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        existing_command = venue_command(connection, command_id)
         if existing_command is not None:
             existing_payload = json.loads(existing_command["payload"])
             if (
@@ -18129,8 +18986,9 @@ def create_management_registration_command():
         snapshot_row = connection.execute(
             """
             SELECT queue_id, device_id, payload, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.rollback()
@@ -18198,11 +19056,11 @@ def create_management_registration_command():
         pending = connection.execute(
             """
             SELECT 1 FROM terminal_command
-            WHERE status = 'PENDING' AND device_id = ?
+            WHERE venue_id = ? AND status = 'PENDING' AND device_id = ?
               AND json_extract(payload, '$.profile_id') = ?
             LIMIT 1
             """,
-            (snapshot_row["device_id"], profile_id),
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], profile_id),
         ).fetchone()
         if pending is not None:
             connection.rollback()
@@ -18231,9 +19089,7 @@ def create_management_registration_command():
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        created = venue_command(connection, command_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -18325,13 +19181,35 @@ def read_bot_command(command_id: str):
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
         expire_pending_commands(connection, int(time.time()))
-        row = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        row = venue_command(connection, command_id)
         connection.commit()
     if row is None:
         return jsonify({"ok": False, "error": "没有找到这条命令。"}), 404
     return jsonify(serialize_command(row))
+
+
+def reject_conflicting_joins(connection, venue_id, now):
+    pending = connection.execute(
+        """SELECT command_id, command_type, payload FROM terminal_command
+           WHERE venue_id = ? AND status = 'PENDING' AND command_type IN (?, ?)""",
+        (venue_id, QUEUE_OPERATION_COMMAND, MOBILE_REGISTRATION_COMMAND),
+    ).fetchall()
+    if not pending:
+        return
+    active = other_venue_registrations(connection, venue_id, now)
+    for row in pending:
+        if joining_profile_id(row["command_type"], json.loads(row["payload"])) in active:
+            connection.execute(
+                """UPDATE terminal_command SET status = 'REJECTED', completed_at = ?,
+                   result_detail = ?, result_source = ? WHERE venue_id = ? AND command_id = ?""",
+                (
+                    now,
+                    "这名玩家已在其他机厅排队。",
+                    RESULT_SOURCE_SERVER_MIGRATION,
+                    venue_id,
+                    row["command_id"],
+                ),
+            )
 
 
 def read_terminal_commands():
@@ -18348,8 +19226,9 @@ def read_terminal_commands():
         current_terminal = connection.execute(
             """
             SELECT device_id, instance_id, instance_generation
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if not terminal_instance_matches(
             current_terminal,
@@ -18365,13 +19244,14 @@ def read_terminal_commands():
                     "error": TERMINAL_INSTANCE_CONFLICT_DETAIL,
                 }
             ), 409
+        reject_conflicting_joins(connection, read_active_venue(connection)["venue_id"], now)
         lease_seconds = max(1, current_app.config["COMMAND_CLAIM_LEASE_SECONDS"])
         command_ids = [
             row["command_id"]
             for row in connection.execute(
                 """
                 SELECT command_id FROM terminal_command
-                WHERE device_id = ? AND status = 'PENDING'
+                WHERE venue_id = ? AND device_id = ? AND status = 'PENDING'
                   AND (
                       claimed_at IS NULL OR claimed_instance IS NULL
                       OR claimed_at <= ?
@@ -18379,7 +19259,7 @@ def read_terminal_commands():
                 ORDER BY created_at, command_id
                 LIMIT 20
                 """,
-                (device_id, now - lease_seconds),
+                (read_active_venue(connection)["venue_id"], device_id, now - lease_seconds),
             ).fetchall()
         ]
         rows = []
@@ -18390,7 +19270,7 @@ def read_terminal_commands():
                 UPDATE terminal_command
                 SET claimed_at = ?, claimed_terminal = ?, claimed_instance = ?,
                     first_claimed_at = COALESCE(first_claimed_at, ?)
-                WHERE command_id IN ({placeholders})
+                WHERE venue_id = ? AND command_id IN ({placeholders})
                   AND device_id = ? AND status = 'PENDING'
                   AND (
                       claimed_at IS NULL OR claimed_instance IS NULL
@@ -18402,6 +19282,7 @@ def read_terminal_commands():
                     device_id,
                     instance_id,
                     now,
+                    read_active_venue(connection)["venue_id"],
                     *command_ids,
                     device_id,
                     now - lease_seconds,
@@ -18410,13 +19291,13 @@ def read_terminal_commands():
             rows = connection.execute(
                 f"""
                 SELECT * FROM terminal_command
-                WHERE command_id IN ({placeholders})
+                WHERE venue_id = ? AND command_id IN ({placeholders})
                   AND device_id = ? AND status = 'PENDING'
                   AND claimed_terminal = ? AND claimed_instance = ?
                   AND claimed_at = ?
                 ORDER BY created_at, command_id
                 """,
-                (*command_ids, device_id, device_id, instance_id, now),
+                (read_active_venue(connection)["venue_id"], *command_ids, device_id, device_id, instance_id, now),
             ).fetchall()
         connection.commit()
     return jsonify({"commands": [serialize_command(row) for row in rows]})
@@ -18500,6 +19381,12 @@ def finalize_player_profile_deletion(
         (profile_id,),
     )
     connection.execute("DELETE FROM queue_event_notice WHERE profile_id = ?", (profile_id,))
+    connection.execute("DELETE FROM venue_current_profile WHERE profile_id = ?", (profile_id,))
+    for table in ("player_venue_usage", "player_venue_visit"):
+        connection.execute(
+            f"DELETE FROM {table} WHERE profile_scope_id = ? AND profile_id = ?",
+            (profile_scope_id, profile_id),
+        )
     # 玩家操作现场队列 (contract 一): a deleted profile leaves the list of blocked players.
     connection.execute(
         """
@@ -18576,9 +19463,7 @@ def complete_terminal_command(command_id: str):
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
         expire_pending_commands(connection, int(time.time()))
-        row = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        row = venue_command(connection, command_id)
         if row is None:
             return jsonify({"ok": False, "error": "没有找到这条命令。"}), 404
         if row["device_id"] != device_id:
@@ -18587,8 +19472,9 @@ def complete_terminal_command(command_id: str):
         current_terminal = connection.execute(
             """
             SELECT device_id, instance_id, instance_generation
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if not terminal_instance_matches(
             current_terminal,
@@ -18627,7 +19513,7 @@ def complete_terminal_command(command_id: str):
                 UPDATE terminal_command
                 SET status = ?, completed_at = ?, result_detail = ?,
                     result_registration_id = ?, result_source = ?, result_payload = ?
-                WHERE command_id = ? AND device_id = ?
+                WHERE venue_id = ? AND command_id = ? AND device_id = ?
                   AND (
                       status = 'PENDING'
                       OR (
@@ -18644,6 +19530,7 @@ def complete_terminal_command(command_id: str):
                     result_registration_id,
                     RESULT_SOURCE_TERMINAL,
                     result_payload_text,
+                    read_active_venue(connection)["venue_id"],
                     command_id,
                     device_id,
                     RESULT_SOURCE_SERVER_TIMEOUT,
@@ -18670,9 +19557,7 @@ def complete_terminal_command(command_id: str):
             ):
                 record_mobile_registration_confirmation(connection, row, result_registration_id)
             connection.commit()
-            row = connection.execute(
-                "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-            ).fetchone()
+            row = venue_command(connection, command_id)
         else:
             connection.commit()
     if row["status"] == "REJECTED" and row["management_session_id"]:
@@ -19240,7 +20125,7 @@ def queue_log_entry(row: sqlite3.Row, management: bool) -> dict[str, Any]:
         "has_layout": row["layout"] is not None,
         **(
             {
-                "queue_id": row["queue_id"],
+                "queue_id": row["queue_id"].rsplit(":", 1)[-1],
                 "visibility": row["visibility"],
                 "kind": row["kind"],
                 # The player of a remote operation (1.4.0, contract 七); the management side
@@ -19506,6 +20391,8 @@ def authorize_terminal_venue():
     if schema_version not in SUPPORTED_SCHEMA_VERSIONS:
         return jsonify({"ok": False, "error": "不支持的队列协议版本"}), 400
     if schema_version < 8:
+        with open_database() as connection:
+            read_active_venue(connection)
         return None
 
     submitted_venue_id = request.headers.get("X-Queue-Venue-ID", "").strip()
@@ -19557,7 +20444,8 @@ def authorize_bot_link():
         return authorization_error
     with open_database() as connection:
         row = connection.execute(
-            "SELECT payload FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT payload FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
     if row is not None:
         snapshot = json.loads(row["payload"])
@@ -20979,12 +21867,12 @@ def read_player_notices(
             FROM queue_event AS event
             JOIN queue_event_notice AS notice
               ON notice.queue_id = event.queue_id AND notice.event_id = event.event_id
-            WHERE notice.profile_id = ? AND event.id > ? AND event.id <= ?
+            WHERE notice.profile_id = ? AND event.id > ? AND event.id <= ? AND event.queue_id GLOB ?
               AND event.visibility = 'PUBLIC'
             ORDER BY event.id ASC, notice.position ASC
             LIMIT ?
             """,
-            (profile_id, after, until, MAX_STORED_EVENTS_PER_QUEUE),
+            (profile_id, after, until, venue_queue_pattern(read_active_venue(connection)), MAX_STORED_EVENTS_PER_QUEUE),
         ).fetchall()
     ]
 
@@ -22314,6 +23202,13 @@ def venue_day_start(now: int) -> int:
 # ---- 命令的来源与命令队列 (一、二) ---------------------------------------------------------------------
 
 
+def venue_command(connection: sqlite3.Connection, command_id: str) -> sqlite3.Row | None:
+    return connection.execute(
+        "SELECT * FROM terminal_command WHERE venue_id = ? AND command_id = ?",
+        (read_active_venue(connection)["venue_id"], command_id),
+    ).fetchone()
+
+
 def insert_terminal_command(
     connection: sqlite3.Connection,
     *,
@@ -22328,6 +23223,17 @@ def insert_terminal_command(
     additions 一) says so to the terminal (operation_client WEB) and keeps the sign-in it came
     from; what the management app sends with its token stays as it was.
     """
+    venue_id = read_active_venue(connection)["venue_id"]
+    if connection.execute("SELECT 1 FROM terminal_command WHERE command_id = ?", (command_id,)).fetchone():
+        raise VenueError("REQUEST_ID_CONFLICT", "这个请求编号已用于其他操作。")
+    player_id = joining_profile_id(command_type, payload)
+    if player_id or command_type == PROFILE_DELETE_COMMAND:
+        player_id = player_id or payload["profile_id"]
+        profile = connection.execute(
+            "SELECT nickname FROM player_profile WHERE device_id = ? AND profile_id = ?",
+            (current_app.config["PROFILE_SCOPE_ID"], player_id),
+        ).fetchone()
+        check_other_venues(connection, venue_id, {player_id: profile[0] if profile else "这名玩家"}, created_at)
     session = current_management_web_session()
     management_session_id = None
     if session is not None and payload.get("operation_source") == "MANAGEMENT_APP":
@@ -22336,11 +23242,12 @@ def insert_terminal_command(
     connection.execute(
         """
         INSERT INTO terminal_command
-            (command_id, device_id, command_type, payload, status, created_at,
+            (venue_id, command_id, device_id, command_type, payload, status, created_at,
              management_session_id)
-        VALUES (?, ?, ?, ?, 'PENDING', ?, ?)
+        VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?)
         """,
         (
+            venue_id,
             command_id,
             device_id,
             command_type,
@@ -22449,7 +23356,7 @@ TERMINAL_SETTINGS_TITLES = {
 class CommandListContext:
     """What the titles and subjects of a list of commands are read from (the latest queue)."""
 
-    def __init__(self, connection: sqlite3.Connection, snapshot_row: sqlite3.Row | None):
+    def __init__(self, connection: sqlite3.Connection, snapshot_row: sqlite3.Row | None, target=None):
         self.snapshot = (
             json.loads(snapshot_row["payload"]) if snapshot_row is not None else {}
         )
@@ -22471,7 +23378,7 @@ class CommandListContext:
         venue = self.snapshot.get("venue")
         self.venue_name = (
             venue.get("name") if isinstance(venue, dict) and venue.get("name") else None
-        ) or read_active_venue(connection)["display_name"] or ""
+        ) or (target or read_active_venue(connection))["display_name"] or ""
         terminal = self.snapshot.get("terminal")
         self.terminal_name = (
             terminal.get("name") if isinstance(terminal, dict) and terminal.get("name") else None
@@ -22639,7 +23546,8 @@ def list_management_commands():
         expire_pending_commands(connection, now)
         connection.commit()
         snapshot_row = connection.execute(
-            "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             waiting_rows: list[sqlite3.Row] = []
@@ -22648,22 +23556,23 @@ def list_management_commands():
             waiting_rows = connection.execute(
                 f"""
                 SELECT * FROM terminal_command
-                WHERE device_id = ? AND status = 'PENDING'
+                WHERE venue_id = ? AND device_id = ? AND status = 'PENDING'
                   AND command_type NOT IN ({read_only})
                 ORDER BY created_at ASC, rowid ASC
                 """,
-                (snapshot_row["device_id"], *READ_ONLY_COMMAND_TYPES),
+                (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], *READ_ONLY_COMMAND_TYPES),
             ).fetchall()
             recent_rows = connection.execute(
                 f"""
                 SELECT * FROM terminal_command
-                WHERE device_id = ? AND status != 'PENDING'
+                WHERE venue_id = ? AND device_id = ? AND status != 'PENDING'
                   AND completed_at IS NOT NULL AND completed_at >= ?
                   AND command_type NOT IN ({read_only})
                 ORDER BY completed_at DESC, rowid DESC
                 LIMIT ?
                 """,
                 (
+                    read_active_venue(connection)["venue_id"],
                     snapshot_row["device_id"],
                     now - recent_seconds,
                     *READ_ONLY_COMMAND_TYPES,
@@ -22685,9 +23594,9 @@ def pending_command_count(connection: sqlite3.Connection, device_id: str) -> int
     return connection.execute(
         f"""
         SELECT COUNT(*) FROM terminal_command
-        WHERE device_id = ? AND status = 'PENDING' AND command_type NOT IN ({read_only})
+        WHERE venue_id = ? AND device_id = ? AND status = 'PENDING' AND command_type NOT IN ({read_only})
         """,
-        (device_id, *READ_ONLY_COMMAND_TYPES),
+        (read_active_venue(connection)["venue_id"], device_id, *READ_ONLY_COMMAND_TYPES),
     ).fetchone()[0]
 
 
@@ -22709,7 +23618,7 @@ def cancel_management_command(command_id: str):
             f"""
             UPDATE terminal_command
             SET status = 'CANCELLED', completed_at = ?, result_source = ?, result_detail = ?
-            WHERE command_id = ? AND status = 'PENDING'
+            WHERE venue_id = ? AND command_id = ? AND status = 'PENDING'
               AND (
                   (claimed_at IS NULL AND first_claimed_at IS NULL)
                   -- A preview changes nothing: it may be given up even while taken.
@@ -22721,18 +23630,18 @@ def cancel_management_command(command_id: str):
                 now,
                 RESULT_SOURCE_MANAGEMENT_CANCEL,
                 COMMAND_CANCELLED_DETAIL,
+                read_active_venue(connection)["venue_id"],
                 command_id,
                 *READ_ONLY_COMMAND_TYPES,
             ),
         ).rowcount
-        row = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        row = venue_command(connection, command_id)
         connection.commit()
         if row is None:
             return jsonify({"ok": False, "error": "没有找到这条命令。"}), 404
         snapshot_row = connection.execute(
-            "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
+            "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         command = serialize_listed_command(row, CommandListContext(connection, snapshot_row))
     if cancelled:
@@ -23180,6 +24089,9 @@ def note_terminal_contact() -> None:
             dispatch_management_pushes(deliveries)
         if player_deliveries:
             dispatch_player_connection_pushes(player_deliveries)
+    except VenueError:
+        # A rejected request must not become a contact or mask the original response.
+        return
     except sqlite3.Error:
         logging.getLogger(__name__).exception("The terminal's contact could not be recorded")
 
@@ -23208,7 +24120,7 @@ def record_terminal_contact(
         """
         SELECT * FROM terminal_connection
         WHERE offline_until IS NULL
-          AND (venue_id = ? OR venue_id IS NULL)
+          AND COALESCE(venue_id, (SELECT venue_id FROM venue WHERE is_default = 1)) = ?
         ORDER BY id DESC LIMIT 1
         """,
         (venue_id,),
@@ -23218,7 +24130,7 @@ def record_terminal_contact(
         connection.execute(
             """
             UPDATE terminal_connection SET offline_until = ?
-            WHERE offline_until IS NULL AND (venue_id = ? OR venue_id IS NULL)
+            WHERE offline_until IS NULL AND COALESCE(venue_id, (SELECT venue_id FROM venue WHERE is_default = 1)) = ?
             """,
             (now, venue_id),
         )
@@ -23260,13 +24172,15 @@ def check_terminal_connection(connection: sqlite3.Connection, now: int) -> None:
     statistics). Whom it is told to is decided later (take_terminal_offline_notices); a period
     found just after the server started is told to nobody.
     """
-    for row in connection.execute("SELECT * FROM terminal_status").fetchall():
+    for row in connection.execute(
+        "SELECT * FROM terminal_status WHERE venue_id IN (SELECT venue_id FROM venue WHERE status = 'ACTIVE')"
+    ).fetchall():
         if now - row["last_contact_at"] <= current_app.config["ONLINE_TIMEOUT_SECONDS"]:
             continue
         if connection.execute(
             """
             SELECT 1 FROM terminal_connection
-            WHERE offline_until IS NULL AND (venue_id = ? OR venue_id IS NULL)
+            WHERE offline_until IS NULL AND COALESCE(venue_id, (SELECT venue_id FROM venue WHERE is_default = 1)) = ?
             LIMIT 1
             """,
             (row["venue_id"],),
@@ -23315,16 +24229,17 @@ def take_terminal_offline_notices(
     business hours are set, within them; nobody is told outside them, nor later in the period.
     The subscriptions told are kept, and alone are told the recovery.
     """
-    period = connection.execute(
-        """
-        SELECT * FROM terminal_connection
-        WHERE offline_until IS NULL ORDER BY id DESC LIMIT 1
-        """
-    ).fetchone()
-    if period is None:
-        return [], []
-    venue = read_active_venue(connection)
-    return take_terminal_offline_notices_for_period(connection, period, venue, now)
+    management, players = [], []
+    for period in connection.execute(
+        "SELECT * FROM terminal_connection WHERE offline_until IS NULL ORDER BY id DESC"
+    ).fetchall():
+        venue = (venue_by_id(connection, period["venue_id"]) if period["venue_id"]
+                 else read_default_venue(connection, current_app.config["PROFILE_SCOPE_ID"]))
+        if venue["status"] == VENUE_STATUS_ACTIVE:
+            staff, participants = take_terminal_offline_notices_for_period(connection, period, venue, now)
+            management.extend(staff)
+            players.extend(participants)
+    return management, players
 
 
 def take_terminal_offline_notices_for_period(
@@ -23353,12 +24268,14 @@ def take_terminal_offline_notices_for_period(
         if snapshot_row is not None and snapshot_row["device_id"] == period["device_id"]
         else None
     )
-    applies = snapshot is not None and terminal_offline_notice_applies(connection, snapshot, now)
+    applies = snapshot is not None and terminal_offline_notice_applies(connection, snapshot, now, venue)
     management: list[tuple[dict[str, Any], dict[str, Any]]] = []
     players: list[tuple[dict[str, Any], dict[str, Any]]] = []
     if management_due:
         if applies:
-            venue_name = (read_active_venue(connection)["display_name"] or "").strip()
+            venue_name = (venue["display_name"] or "").strip()
+            if not venue_name and len(instance_venues(connection)) > 1:
+                venue_name = venue["venue_code"]
             minutes = TERMINAL_OFFLINE_MANAGEMENT_NOTICE_SECONDS // 60
             management = connection_push_deliveries(
                 connection,
@@ -23415,9 +24332,12 @@ def terminal_recovery_deliveries(
     management_ids = set(json.loads(period["management_recipients"] or "[]"))
     management: list[tuple[dict[str, Any], dict[str, Any]]] = []
     if management_ids or period["notified"]:
+        venue = (venue_by_id(connection, period["venue_id"]) if period["venue_id"]
+                 else read_default_venue(connection, current_app.config["PROFILE_SCOPE_ID"]))
+        prefix = (venue["display_name"] or venue["venue_code"]) + "的" if len(instance_venues(connection)) > 1 else ""
         message = {
             "title": "现场终端已恢复连接",
-            "body": "现场终端已重新连接服务端。",
+            "body": prefix + "现场终端已重新连接服务端。",
             "kind": "TERMINAL_ONLINE",
         }
         management = [
@@ -23447,13 +24367,13 @@ def terminal_recovery_deliveries(
 
 
 def terminal_offline_notice_applies(
-    connection: sqlite3.Connection, snapshot: dict[str, Any], now: int
+    connection: sqlite3.Connection, snapshot: dict[str, Any], now: int, venue: sqlite3.Row | None = None
 ) -> bool:
     """Whether an offline terminal is news now (contract 八): only while registration is open
     (登记排队开启) and, where business hours are set, within them."""
     if not snapshot.get("registration_control_open", snapshot.get("registration_open", True)):
         return False
-    schedule = venue_business_hours_schedule(connection, snapshot)
+    schedule = venue_business_hours_schedule(connection, snapshot, venue)
     return schedule is None or active_business_interval(schedule, now) is not None
 
 
@@ -23585,7 +24505,7 @@ def serialize_terminal_status(
     periods = connection.execute(
         """
         SELECT offline_from, offline_until FROM terminal_connection
-        WHERE (venue_id = ? OR venue_id IS NULL)
+        WHERE COALESCE(venue_id, (SELECT venue_id FROM venue WHERE is_default = 1)) = ?
           AND (offline_until IS NULL OR offline_until > ?)
         ORDER BY offline_from ASC, id ASC
         """,
@@ -23736,9 +24656,9 @@ def store_private_events(
             for row in connection.execute(
                 f"""
                 SELECT event_id FROM queue_event
-                WHERE visibility = 'MANAGEMENT' AND event_id IN ({",".join("?" * len(chunk))})
+                WHERE visibility = 'MANAGEMENT' AND queue_id GLOB ? AND event_id IN ({",".join("?" * len(chunk))})
                 """,
-                chunk,
+                (venue_queue_pattern(read_active_venue(connection)), *chunk),
             ).fetchall()
         )
     events = [event for event in events if event["event_id"] not in stored]
@@ -23813,11 +24733,11 @@ def read_log_dates(connection: sqlite3.Connection) -> list[str]:
             f"""
             SELECT DISTINCT date(occurred_at / 1000 + {VENUE_UTC_OFFSET_SECONDS}, 'unixepoch') AS day
             FROM queue_event
-            WHERE queue_id NOT LIKE 'test:%'
+            WHERE queue_id GLOB ?
             ORDER BY day DESC
             LIMIT ?
             """,
-            (MAX_LOG_DATES,),
+            (venue_queue_pattern(read_active_venue(connection)), MAX_LOG_DATES),
         ).fetchall()
         if row[0]
     ]
@@ -23922,10 +24842,7 @@ def take_command_failures(
         "UPDATE terminal_command SET failure_notified_at = ? WHERE command_id = ?",
         [(now, row["command_id"]) for row in rows],
     )
-    snapshot_row = source.execute(
-        "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)"
-    ).fetchone()
-    context = CommandListContext(source, snapshot_row)
+    contexts = {}
     token_check = current_management_token_check()
     deliveries = []
     for row in rows:
@@ -23946,6 +24863,13 @@ def take_command_failures(
         if not subscriptions:
             continue
         payload = json.loads(row["payload"])
+        venue_id = row["venue_id"]
+        if venue_id not in contexts:
+            snapshot_row = source.execute(
+                "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE venue_id = ?", (venue_id,),
+            ).fetchone()
+            contexts[venue_id] = CommandListContext(source, snapshot_row, venue_by_id(source, venue_id))
+        context = contexts[venue_id]
         title = command_title(row["command_type"], payload, context)
         subject = command_subject(row["command_type"], payload, context)
         reason = (row["result_detail"] or "").strip() or "现场终端未执行这项操作。"
@@ -24273,9 +25197,7 @@ def create_simple_management_command(
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
         expire_pending_commands(connection, now)
-        existing = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        existing = venue_command(connection, command_id)
         if existing is not None:
             connection.commit()
             if (
@@ -24287,8 +25209,9 @@ def create_simple_management_command(
         snapshot_row = connection.execute(
             """
             SELECT queue_id, revision, payload, device_id, venue_id, received_at, rollback
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
             connection.rollback()
@@ -24319,9 +25242,7 @@ def create_simple_management_command(
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        created = venue_command(connection, command_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -24339,9 +25260,9 @@ def pending_command_of_type(connection: sqlite3.Connection, device_id: str, comm
     return connection.execute(
         """
         SELECT 1 FROM terminal_command
-        WHERE status = 'PENDING' AND device_id = ? AND command_type = ? LIMIT 1
+        WHERE venue_id = ? AND status = 'PENDING' AND device_id = ? AND command_type = ? LIMIT 1
         """,
-        (device_id, command_type),
+        (read_active_venue(connection)["venue_id"], device_id, command_type),
     ).fetchone() is not None
 
 
@@ -24408,7 +25329,10 @@ def create_management_terminal_size_command():
         return jsonify({"ok": False, "error": "界面大小无效。"}), 400
 
     def build(connection, snapshot_row, snapshot):
-        row = connection.execute("SELECT status_json FROM terminal_status WHERE id = 1").fetchone()
+        row = connection.execute(
+            "SELECT status_json FROM terminal_status WHERE venue_id = ?",
+            (read_active_venue(connection)["venue_id"],),
+        ).fetchone()
         reported = json.loads(row["status_json"]) if row is not None and row["status_json"] else {}
         level_count = reported.get("size_level_count")
         if isinstance(level_count, int) and size_level >= level_count:
@@ -24532,9 +25456,9 @@ def create_management_profile_command():
         pending = connection.execute(
             """
             SELECT payload FROM terminal_command
-            WHERE status = 'PENDING' AND device_id = ? AND command_type = ?
+            WHERE venue_id = ? AND status = 'PENDING' AND device_id = ? AND command_type = ?
             """,
-            (snapshot_row["device_id"], CREATE_PLAYER_PROFILE_COMMAND),
+            (read_active_venue(connection)["venue_id"], snapshot_row["device_id"], CREATE_PLAYER_PROFILE_COMMAND),
         ).fetchall()
         for row in pending:
             waiting = json.loads(row["payload"])
@@ -24726,12 +25650,13 @@ def create_management_rollback_command(*, preview: bool):
                 UPDATE terminal_command
                 SET status = 'CANCELLED', completed_at = ?, result_source = ?,
                     result_detail = ?
-                WHERE status = 'PENDING' AND device_id = ? AND command_type = ?
+                WHERE venue_id = ? AND status = 'PENDING' AND device_id = ? AND command_type = ?
                 """,
                 (
                     int(time.time()),
                     RESULT_SOURCE_MANAGEMENT_CANCEL,
                     COMMAND_CANCELLED_DETAIL,
+                    read_active_venue(connection)["venue_id"],
                     snapshot_row["device_id"],
                     ROLLBACK_PREVIEW_COMMAND,
                 ),
@@ -24798,13 +25723,13 @@ BUSINESS_WEEKDAYS = (
 
 
 def venue_business_hours_schedule(
-    connection: sqlite3.Connection, snapshot: dict[str, Any]
+    connection: sqlite3.Connection, snapshot: dict[str, Any], venue: sqlite3.Row | None = None
 ) -> dict[str, Any] | None:
     """The terminal's business hours when they are switched on, else None: as the terminal
     reports them with its settings, or as it saved them on this server (venue settings)."""
     schedule = snapshot.get("business_hours_settings")
     if not isinstance(schedule, dict):
-        schedule = read_stored_venue_business_hours(read_active_venue(connection))
+        schedule = read_stored_venue_business_hours(venue or read_active_venue(connection))
     return schedule if isinstance(schedule, dict) and schedule.get("enabled") else None
 
 
@@ -24904,8 +25829,8 @@ def player_queue_action_blocked_ids(
     return {
         row["profile_id"]
         for row in connection.execute(
-            "SELECT profile_id FROM player_queue_action_block WHERE profile_scope_id = ?",
-            (profile_scope_id,),
+            "SELECT profile_id FROM player_queue_action_block WHERE profile_scope_id = ? AND venue_id = ?",
+            (profile_scope_id, read_active_venue(connection)["venue_id"]),
         ).fetchall()
     }
 
@@ -24955,10 +25880,10 @@ def serialize_player_queue_action_settings(connection: sqlite3.Connection) -> di
             JOIN player_profile AS profile
               ON profile.device_id = block.profile_scope_id
              AND profile.profile_id = block.profile_id
-            WHERE block.profile_scope_id = ?
+            WHERE block.profile_scope_id = ? AND block.venue_id = ?
             ORDER BY profile.nickname COLLATE NOCASE, profile.profile_id
             """,
-            (profile_scope_id,),
+            (profile_scope_id, read_active_venue(connection)["venue_id"]),
         ).fetchall()
     ]
     return {
@@ -25040,19 +25965,19 @@ def update_player_queue_action_block(profile_id: str):
             connection.execute(
                 """
                 INSERT OR IGNORE INTO player_queue_action_block
-                    (profile_scope_id, profile_id, added_at)
-                VALUES (?, ?, ?)
+                    (profile_scope_id, profile_id, added_at, venue_id)
+                VALUES (?, ?, ?, ?)
                 """,
-                (profile_scope_id, profile_id, int(time.time())),
+                (profile_scope_id, profile_id, int(time.time()), read_active_venue(connection)["venue_id"]),
             )
             reject_unavailable_player_queue_actions(connection, int(time.time()))
         else:
             connection.execute(
                 """
                 DELETE FROM player_queue_action_block
-                WHERE profile_scope_id = ? AND profile_id = ?
+                WHERE profile_scope_id = ? AND profile_id = ? AND venue_id = ?
                 """,
-                (profile_scope_id, profile_id),
+                (profile_scope_id, profile_id, read_active_venue(connection)["venue_id"]),
             )
         connection.commit()
         return jsonify(serialize_player_queue_action_settings(connection))
@@ -25069,10 +25994,10 @@ def reject_unavailable_player_queue_actions(connection: sqlite3.Connection, now:
         """
         SELECT command_id, json_extract(payload, '$.actor_profile_id') AS actor_profile_id
         FROM terminal_command
-        WHERE status = 'PENDING' AND command_type = ?
+        WHERE venue_id = ? AND status = 'PENDING' AND command_type = ?
           AND claimed_at IS NULL AND first_claimed_at IS NULL
         """,
-        (PLAYER_QUEUE_ACTION_COMMAND,),
+        (read_active_venue(connection)["venue_id"], PLAYER_QUEUE_ACTION_COMMAND,),
     ).fetchall()
     if not rows:
         return
@@ -25486,9 +26411,7 @@ def create_player_queue_action():
         }
         if fields["start_next"] is not None:
             request_identity["start_next_when_playing_becomes_empty"] = fields["start_next"]
-        existing = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        existing = venue_command(connection, command_id)
         if existing is not None:
             connection.commit()
             if (
@@ -25501,10 +26424,11 @@ def create_player_queue_action():
         sent_lately = connection.execute(
             """
             SELECT COUNT(*) FROM terminal_command
-            WHERE command_type = ? AND created_at > ?
+            WHERE venue_id = ? AND command_type = ? AND created_at > ?
               AND json_extract(payload, '$.actor_profile_id') = ?
             """,
             (
+                read_active_venue(connection)["venue_id"],
                 PLAYER_QUEUE_ACTION_COMMAND,
                 now - PLAYER_QUEUE_ACTION_RATE_WINDOW_SECONDS,
                 profile_id,
@@ -25519,8 +26443,9 @@ def create_player_queue_action():
         snapshot_row = connection.execute(
             """
             SELECT queue_id, device_id, revision, payload, received_at
-            FROM queue_snapshot WHERE venue_id = (SELECT venue_id FROM venue ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1)
-            """
+            FROM queue_snapshot WHERE venue_id = ?
+            """,
+            (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         snapshot = json.loads(snapshot_row["payload"]) if snapshot_row is not None else None
         state = player_queue_action_state(
@@ -25668,12 +26593,13 @@ def create_player_queue_action():
         pending = connection.execute(
             """
             SELECT 1 FROM terminal_command
-            WHERE status = 'PENDING' AND device_id = ?
+            WHERE venue_id = ? AND status = 'PENDING' AND device_id = ?
               AND command_type IN (?, ?)
               AND json_extract(payload, '$.machine_id') = ?
             LIMIT 1
             """,
             (
+                read_active_venue(connection)["venue_id"],
                 snapshot_row["device_id"],
                 PLAYER_QUEUE_ACTION_COMMAND,
                 MANAGEMENT_QUEUE_ACTION_COMMAND,
@@ -25721,9 +26647,7 @@ def create_player_queue_action():
             created_at=now,
         )
         connection.commit()
-        created = connection.execute(
-            "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
-        ).fetchone()
+        created = venue_command(connection, command_id)
     return jsonify(serialize_command(created)), 202
 
 
@@ -25887,12 +26811,13 @@ def create_operation_confirmation():
         connection.execute(
             """
             INSERT INTO operation_confirmation
-                (confirmation_id, request_id, device_id, token_hash, profile_scope_id,
+                (venue_id, confirmation_id, request_id, device_id, token_hash, profile_scope_id,
                  queue_id, machine_id, registration_ids, profile_ids, operation,
                  display_name, position_label, operation_label, status, created_at, expires_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
             """,
             (
+                read_active_venue(connection)["venue_id"],
                 confirmation_id,
                 request_id,
                 device_id,
@@ -25926,8 +26851,8 @@ def find_terminal_operation_confirmation(connection: sqlite3.Connection, confirm
     if confirmation_id is None:
         return None
     return connection.execute(
-        "SELECT * FROM operation_confirmation WHERE confirmation_id = ? AND device_id = ?",
-        (confirmation_id, request.headers.get("X-Device-ID", "").strip()),
+        "SELECT * FROM operation_confirmation WHERE confirmation_id = ? AND device_id = ? AND venue_id = ?",
+        (confirmation_id, request.headers.get("X-Device-ID", "").strip(), read_active_venue(connection)["venue_id"]),
     ).fetchone()
 
 
@@ -26008,6 +26933,7 @@ def player_operation_confirmation(token: str, *, confirm: bool):
         if row is None:
             connection.commit()
             return operation_confirmation_not_found()
+        use_token_venue(connection, row)
         status = operation_confirmation_status(row, now)
         own = (
             account["profile_scope_id"] == row["profile_scope_id"]

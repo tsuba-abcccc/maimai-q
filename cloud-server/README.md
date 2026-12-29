@@ -66,7 +66,7 @@ QUEUE_LATEST_BOT_VERSION=0.4.0
 
 版本信息（`GET /api/versions`，网页端“机厅与系统”、管理端和现场终端都读它）：`QUEUE_SITE_ROOT` 是网页目录，服务端从其中的 `queue-client-version.json` 读取已部署的网页端版本；`QUEUE_TERMINAL_UPDATE_MANIFEST` 是现场终端更新清单，从中读取机厅可提供的终端版本；两者缺失时对应版本显示为未知。`QUEUE_MOBILE_UPDATE_MANIFEST` 是移动端（玩家应用）的更新清单，格式与终端的相同；缺失时版本信息中移动端显示“暂时不可用”和“这个机厅尚未提供移动端安装包。”。`QUEUE_RELEASE_REPOSITORY` 是查询项目最新发布的 GitHub 仓库（用自己分支部署时改成自己的），服务端默认每 6 小时（`QUEUE_RELEASE_CHECK_INTERVAL_SECONDS`，最少 600）询问一次 GitHub Releases 接口，查询失败时 10 分钟后再试，并保留上次成功的结果；机厅部署的版本比上次读到的发布更新时，下一次请求就再问（两次至少相隔 1 分钟），所以先部署、后发布时，发布后再打开“版本信息”就会显示“已是最新版本”；`QUEUE_RELEASE_CHECK=off` 可关闭查询。现场终端不需要访问 GitHub。`QUEUE_BOT_AVAILABLE` 在 QQ Bot 重构完成前保持 `false`，版本信息中 QQ Bot 显示“暂时不可用”。Docker 部署时，网页目录和更新清单需要挂载进容器并相应设置这两个路径。
 
-`QUEUE_PROFILE_SCOPE_ID` 表示同一机厅共享的玩家资料库。主备终端使用相同值即可读取同一份云端资料；同 UUID 通过递增的资料版本合并，终端仍负责拒绝昵称、QQ 和当前队列冲突。
+`QUEUE_PROFILE_SCOPE_ID` 标识整个服务端实例共享的玩家资料库。不同机厅和主备终端共用同一个值。同 UUID 通过递增的资料版本合并，终端仍负责拒绝昵称、QQ 和当前队列冲突。
 
 公开/自建部署必须显式填写 `QUEUE_CORS_ORIGIN` 和 `QUEUE_PUBLIC_SITE_URL`。服务端不会再默认使用维护者的网站地址；前者用于浏览器跨域校验，后者会编码进终端生成的移动设备登记二维码。Docker Compose 会在缺少任一必需地址时拒绝启动配置。
 
@@ -88,11 +88,25 @@ QUEUE_LATEST_BOT_VERSION=0.4.0
 
 `QUEUE_PLAYER_AVATAR_DIRECTORY` 保存玩家账户上传后统一生成的 512 × 512 WebP。该目录必须与 SQLite 一起持久化和备份，只允许 API 服务账户写入；不要放在每次部署都会替换的源码目录。未显式配置时默认使用数据库同级的 `avatars` 目录。头像处理依赖 `requirements.txt` 中的 Pillow。
 
+## 多机厅服务端
+
+同一实例的玩家账户和资料共用，队列、操作日志、使用记录、终端状态、命令和排队操作设置按机厅保存。迁移到数据库版本 10 时，原机厅保留原有 ID 和编号。升级前请备份数据库和头像目录。正常迁移会在原库旁尝试保存一次 `<数据库文件名>.pre-v10.bak`，已有同名备份会保留。回退旧程序时要一并恢复升级前的数据库。
+
+- 公开入口先读取 `GET /api/queue-venues`，随后在队列、日志、版本和登记等请求中附加 `?venue=<机厅编号>`。只有一个启用中的机厅时，旧入口仍可使用。指定停用机厅的链接会提示机厅已停用。
+- 管理端通过 `GET /api/queue-management/venues` 查看所有机厅。实例包含多个机厅时，原有机厅级管理接口须提供 `X-Queue-Venue-ID` 或 `?venue_id=<机厅 UUID>`。管理端令牌仍能管理整个实例。
+- 终端安装时先读取 `GET /api/queue-terminal/installation`，再以 `POST` 提交所选机厅的 `venue_id`。终端依然需要同步令牌。设置了 `QUEUE_DEVICE_ID` 时，整个实例仅接受该设备编号。`QUEUE_PRIMARY_DEVICE_ID` 的优先接管只适用于默认机厅。
+- 同一玩家资料在其他机厅有有效登记或待处理的登记请求时，服务端拒绝重复登记。原机厅的快照超过 `QUEUE_ONLINE_TIMEOUT_SECONDS` 后可以在其他机厅登记。原终端恢复同步时，若存在冲突，请先在现场核对并处理重复登记，再次同步。
+- 管理端可停用最后一个机厅。停用前须清空登记、完成同步、处理待执行命令并停止终端同步。停用保留数据，不支持强制停用。
+
+阶段 2 仅交付服务端。启用第二个机厅前，先确认各客户端能选择机厅并正确传参。接口字段、测试同步范围和终端重新注册流程见[多机厅交接文档](../docs/handoff/2026-12-29-multi-venue-stage3.md)。
+
 ## 接口边界
 
 公开接口：
 
 ```text
+GET  /api/queue-instance
+GET  /api/queue-venues
 GET  /api/queue-status
 GET  /api/queue-logs
 GET  /api/queue-versions

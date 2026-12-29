@@ -5,6 +5,7 @@ import json
 import sqlite3
 import time
 import unittest
+from contextlib import closing
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -443,6 +444,7 @@ class TestSyncTest(unittest.TestCase):
             "/api/queue-terminal/operation-confirmations/<confirmation_id>/cancel",
         }
         players = {
+            "/api/queue-instance", "/api/queue-venues",
             "/api/queue-status",
             "/api/queue-logs",
             # One entry with the queue right after it (visual log, 1.4.0), read like the list.
@@ -498,7 +500,7 @@ class TestSyncTest(unittest.TestCase):
         }
         self.assertEqual({"/healthz", "/api/queue-terminal/test-session"}, rest - venue_only)
         self.started()
-        with sqlite3.connect(self.database_path) as connection:
+        with closing(sqlite3.connect(self.database_path)) as connection:
             connection.row_factory = sqlite3.Row
             session = connection.execute("SELECT * FROM test_session").fetchone()
         import app as server
@@ -781,7 +783,7 @@ class TestSyncTest(unittest.TestCase):
     def test_the_venues_terminal_works_on_during_a_test(self):
         self.started()
         waiting = self.client.post(
-            f"/api/queue-management/queue-commands",
+            "/api/queue-management/queue-commands",
             json={},
             headers=self.management_headers,
         )
@@ -942,7 +944,7 @@ class TestSyncTest(unittest.TestCase):
         self.assertNotEqual(second["X-Queue-Test-Session"], third["X-Queue-Test-Session"])
 
     def test_turning_the_test_off_by_taking_over_ends_it(self):
-        headers = self.started()
+        self.started()
         self.expire_official()
         taken = self.client.post(
             "/api/queue-status",

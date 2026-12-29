@@ -217,6 +217,586 @@ class QueueStatusApiTest(unittest.TestCase):
         ).get_json()
         self.assertNotEqual("错误机厅", fetched["venue"]["name"])
 
+    # Multi-venue API. Both terminals deliberately use the same queue and event UUIDs.
+    venues_url = "/api/queue-management/venues"
+    installation_url = "/api/queue-terminal/installation"
+
+    def make_two_venues(self, **fields):
+        self.app.config["ALLOWED_DEVICE_ID"] = ""
+        self.first = self.client.post(
+            self.installation_url, headers=self.headers, json={"venue_name": "甲店"}
+        ).get_json()["venue"]
+        self.new_venue_body = {
+            "request_id": str(UUID(int=905)),
+            "name": "乙店",
+            "city": "天津",
+            **fields,
+        }
+        created = self.client.post(
+            self.venues_url, headers=self.management_headers, json=self.new_venue_body
+        )
+        self.assertEqual(201, created.status_code, created.get_json())
+        self.second = created.get_json()["venue"]
+        self.second_headers = {**self.headers, "X-Device-ID": "terminal-2"}
+        self.admin_a = {**self.management_headers, "X-Queue-Venue-ID": self.first["id"]}
+        self.admin_b = {**self.management_headers, "X-Queue-Venue-ID": self.second["id"]}
+        self.a = "?venue=" + self.first["code"]
+        self.b = "?venue=" + self.second["code"]
+        self.path_a = self.venues_url + "/" + self.first["id"]
+        self.path_b = self.venues_url + "/" + self.second["id"]
+
+    def register_second(self):
+        r = self.client.post(
+            self.installation_url, headers=self.second_headers, json={"venue_id": self.second["id"]}
+        )
+        self.assertEqual(200, r.status_code, r.get_json())
+        return r.get_json()
+
+    def two_snapshots(self):
+        self.make_two_venues()
+        self.register_second()
+        for index, headers in enumerate((self.headers, self.second_headers)):
+            snapshot = self.remote_ready_snapshot(revision=10 + index)
+            snapshot["terminal"]["app_version"] = f"1.0.{index}"
+            self.publish_additions(snapshot, headers)
+
+    def multi_join(self, venue, request_id, client=None):
+        return (client or self.client).post(
+            "/api/queue-online/join" + venue,
+            json={"qq": "12345678", "machine_id": "A", "request_id": str(UUID(int=request_id))},
+        )
+
+    def test_multi_instance_venue_management(self):
+        instance = self.client.get("/api/queue-instance").get_json()["instance"]
+        self.assertEqual(self.app.config["PUBLIC_SITE_URL"], instance["public_url"])
+        self.assertEqual(401, self.client.get(self.venues_url).status_code)
+        renamed = self.client.patch(
+            "/api/queue-management/instance",
+            headers=self.management_headers,
+            json={"instance_name": "舞萌排队"},
+        )
+        self.assertEqual({**instance, "name": "舞萌排队"}, renamed.get_json()["instance"])
+        self.make_two_venues()
+        self.assertNotEqual(self.first["id"], self.second["id"])
+        self.assertNotEqual(self.first["code"], self.second["code"])
+        retry = self.client.post(
+            self.venues_url, headers=self.management_headers, json=self.new_venue_body
+        )
+        self.assertEqual(self.second["id"], retry.get_json()["venue"]["id"])
+        conflict = self.client.post(
+            self.venues_url,
+            headers=self.management_headers,
+            json={**self.new_venue_body, "name": "丙店"},
+        )
+        self.assertEqual(409, conflict.status_code)
+        self.assertEqual(
+            400, self.client.patch(self.path_b, headers=self.admin_a, json={"name": "错误"}).status_code
+        )
+        self.assertEqual(
+            400, self.client.patch(self.path_b, headers=self.admin_b, json={"name": ""}).status_code
+        )
+        updated = self.client.patch(
+            self.path_b, headers=self.admin_b, json={"description": "二楼", "sort_order": 5}
+        )
+        self.assertEqual("二楼", updated.get_json()["venue"]["description"])
+        self.assertEqual(
+            2,
+            len(self.client.get(self.venues_url, headers=self.management_headers).get_json()["venues"]),
+        )
+        detail = self.client.get(self.path_b, headers=self.management_headers).get_json()["venue"]
+        self.assertEqual([], detail["terminals"])
+        self.assertFalse(detail["player_queue_action_settings"]["enabled"])
+        self.assertEqual(0, detail["synced_settings_revision"])
+        self.assertEqual(0, detail["registration_count"])
+        self.assertEqual("天津", detail["city"])
+
+    def test_multi_missing_or_conflicting_selector_never_uses_default(self):
+        self.two_snapshots()
+        for path in (
+            "/api/queue-status",
+            "/api/queue-logs",
+            "/api/versions",
+            "/api/queue-versions",
+            "/api/queue-management/overview",
+            "/api/queue-management/commands",
+            "/api/queue-management/player-queue-actions",
+        ):
+            r = self.client.get(path, headers=self.management_headers)
+            self.assertEqual((409, "VENUE_ID_REQUIRED"), (r.status_code, r.get_json().get("code")), path)
+        self.assertEqual(
+            400, self.client.get("/api/queue-status" + self.b, headers=self.admin_a).status_code
+        )
+        self.assertEqual(404, self.client.get("/api/queue-status?venue=UNKNOWN").status_code)
+        self.assertEqual(
+            400,
+            self.client.get(
+                "/api/queue-management/overview?venue_id=" + self.first["id"], headers=self.admin_b
+            ).status_code,
+        )
+        for venue, query, revision in ((self.first, self.a, 10), (self.second, self.b, 11)):
+            status = self.client.get("/api/queue-status" + query).get_json()
+            self.assertEqual(venue["id"], status["venue"]["id"])
+            self.assertEqual(revision, status["revision"])
+            overview = self.client.get(
+                "/api/queue-management/overview?venue_id=" + venue["id"], headers=self.management_headers
+            ).get_json()
+            self.assertEqual(venue["id"], overview["venue"]["id"])
+            self.assertIn(
+                "1.0." + str(revision - 10), self.client.get("/api/queue-versions" + query).text
+            )
+
+    def test_multi_installation_requires_explicit_selection_and_keeps_binding(self):
+        self.make_two_venues()
+        new = self.client.get(self.installation_url, headers=self.second_headers).get_json()
+        self.assertIsNone(new["venue"])
+        self.assertTrue(new["capabilities"]["multiple_venues"])
+        self.assertEqual(2, len(new["venues"]))
+        self.assertEqual(
+            409,
+            self.client.post(self.installation_url, headers=self.second_headers, json={}).status_code,
+        )
+        denied = self.client.post("/api/queue-status", headers=self.second_headers, json=self.snapshot())
+        self.assertEqual("VENUE_ID_REQUIRED", denied.get_json()["code"])
+        self.register_second()
+        denied = self.client.post(
+            self.installation_url, headers=self.second_headers, json={"venue_id": self.first["id"]}
+        )
+        self.assertEqual("VENUE_MISMATCH", denied.get_json()["code"])
+        for schema in ("1", "8"):
+            denied = self.client.get(
+                "/api/queue-terminal/commands",
+                headers={
+                    **self.second_headers,
+                    "X-Queue-Schema-Version": schema,
+                    "X-Queue-Venue-ID": self.first["id"],
+                },
+            )
+            self.assertEqual("VENUE_MISMATCH", denied.get_json()["code"])
+
+    def test_multi_disable_default_last_and_explicit_old_link(self):
+        self.make_two_venues()
+        self.register_second()
+        self.publish_additions(self.snapshot(), self.second_headers)
+        self.assertEqual(
+            200, self.client.post(self.path_a + "/disable", headers=self.admin_a).status_code
+        )
+        self.assertEqual(
+            "VENUE_DISABLED", self.client.get("/api/queue-status" + self.a).get_json()["code"]
+        )
+        self.assertEqual(
+            self.second["id"], self.client.get("/api/queue-status").get_json()["venue"]["id"]
+        )
+        self.assertEqual(
+            409,
+            self.client.post(
+                "/api/queue-status", json=self.snapshot(), headers=self.headers
+            ).status_code,
+        )
+        self.assertEqual(
+            409,
+            self.client.get(
+                "/api/queue-management/overview", headers=self.management_headers
+            ).status_code,
+        )
+        for reason in ("VENUE_HAS_REGISTRATIONS", "TERMINAL_ONLINE"):
+            r = self.client.post(self.path_b + "/disable", headers=self.admin_b)
+            self.assertEqual(reason, r.get_json()["code"])
+            self.publish_additions(self.remote_ready_snapshot(revision=6), self.second_headers)
+        self.sql("UPDATE queue_snapshot SET received_at = 1")
+        self.sql("UPDATE terminal_status SET last_contact_at = 1")
+        self.assertEqual(
+            200, self.client.post(self.path_b + "/disable", headers=self.admin_b).status_code
+        )
+        self.assertEqual([], self.client.get("/api/queue-venues").get_json()["venues"])
+        self.assertEqual("NO_ACTIVE_VENUES", self.client.get("/api/queue-status").get_json()["code"])
+        self.assertEqual(
+            200, self.client.post(self.path_b + "/enable", headers=self.admin_b).status_code
+        )
+        self.assertEqual(6, self.client.get("/api/queue-status" + self.b).get_json()["revision"])
+
+    def test_multi_copy_settings_never_copies_queue_or_blocklist(self):
+        self.publish_additions(self.remote_ready_snapshot(with_registration=True), self.headers)
+        settings = self.synced_venue_settings()
+        self.assertEqual(200, self.put_synced_settings(settings, 0).status_code)
+        original = self.client.get(self.installation_url, headers=self.headers).get_json()["venue"]["id"]
+        self.sql(
+            "INSERT INTO player_queue_action_block(profile_scope_id, profile_id, added_at) VALUES (?, ?, ?)",
+            (self.app.config["PROFILE_SCOPE_ID"], self.profile_id, 1),
+        )
+        self.make_two_venues(initial_settings="copy_from", copy_from=original)
+        self.register_second()
+        b = self.client.get(self.path_b, headers=self.admin_b).get_json()["venue"]
+        self.assertEqual(
+            (1, 0, []), (b["synced_settings_revision"], b["registration_count"], b["recent_logs"])
+        )
+        self.assertEqual(404, self.client.get("/api/queue-status" + self.b).status_code)
+        actions = "/api/queue-management/player-queue-actions"
+        self.assertEqual([], self.client.get(actions, headers=self.admin_b).get_json()["blocked"])
+        self.assertEqual(1, len(self.client.get(actions, headers=self.admin_a).get_json()["blocked"]))
+        block = actions + "/blocked/" + self.profile_id
+        self.assertEqual(200, self.client.put(block, headers=self.admin_b).status_code)
+        self.assertEqual(200, self.client.delete(block, headers=self.admin_a).status_code)
+        self.assertEqual(1, len(self.client.get(actions, headers=self.admin_b).get_json()["blocked"]))
+
+    def test_multi_logs_are_isolated_even_for_cloned_queue_and_event_ids(self):
+        self.make_two_venues()
+        self.register_second()
+        event_id = str(UUID(int=947))
+        for headers, title in ((self.headers, "甲店记录"), (self.second_headers, "乙店记录")):
+            snapshot = self.remote_ready_snapshot()
+            event = self.event(event_id, "ABSENCE_CHANGED", 1_000_200)
+            event["title"] = title
+            snapshot["recent_events"] = [event]
+            self.publish_additions(snapshot, headers)
+        for query, headers, title in (
+            (self.a, self.admin_a, "甲店记录"),
+            (self.b, self.admin_b, "乙店记录"),
+        ):
+            self.assertEqual(
+                title, self.client.get("/api/queue-logs/" + event_id + query).get_json()["log"]["title"]
+            )
+            day = self.client.get(
+                "/api/queue-management/logs?date=1970-01-01", headers=headers
+            ).get_json()
+            self.assertEqual([title], [log["title"] for log in day["logs"]])
+            self.assertEqual(snapshot["queue_id"], day["logs"][0]["queue_id"])
+            self.assertEqual(
+                title,
+                self.client.get(
+                    self.venues_url + "/" + headers["X-Queue-Venue-ID"], headers=headers
+                ).get_json()["venue"]["recent_logs"][0]["title"],
+            )
+
+    def test_multi_online_join_reserves_identity_across_venues(self):
+        self.two_snapshots()
+        gate = Barrier(2)
+
+        def join(args):
+            gate.wait()
+            return self.multi_join(*args, client=self.app.test_client())
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = list(pool.map(join, [(self.a, 908), (self.b, 909)]))
+        self.assertEqual([202, 409], sorted(r.status_code for r in replies))
+        loser = next(r for r in replies if r.status_code == 409)
+        self.assertEqual("PLAYER_IN_OTHER_VENUE", loser.get_json()["code"])
+        self.assertEqual(1, len(self.sql("SELECT * FROM terminal_command")))
+
+    def test_multi_offline_timeout_and_recovery_conflict(self):
+        self.two_snapshots()
+        first = self.remote_ready_snapshot(with_registration=True, revision=12)
+        self.publish_additions(first, self.headers)
+        self.assertEqual("PLAYER_IN_OTHER_VENUE", self.multi_join(self.b, 920).get_json()["code"])
+        self.sql("UPDATE queue_snapshot SET received_at = 1 WHERE venue_id = ?", (self.first["id"],))
+        self.assertEqual(202, self.multi_join(self.b, 921).status_code)
+        self.publish_additions(first, self.second_headers)
+        first["revision"] += 1
+        denied = self.client.post("/api/queue-status", headers=self.headers, json=first)
+        self.assertEqual("PLAYER_IN_OTHER_VENUE", denied.get_json()["code"])
+        self.assertIn("乙店", denied.get_json()["error"])
+        self.assertEqual(12, self.client.get("/api/queue-status" + self.a).get_json()["revision"])
+        self.publish_additions(self.remote_ready_snapshot(revision=14), self.headers)
+        self.assertEqual(14, self.client.get("/api/queue-status" + self.a).get_json()["revision"])
+
+    def test_multi_commands_never_move_across_venues_on_takeover(self):
+        self.two_snapshots()
+        command = self.multi_join(self.b, 930)
+        self.assertEqual(202, command.status_code, command.get_json())
+        cid = command.get_json()["command_id"]
+        path = "/api/queue-management/commands/" + cid
+        self.assertEqual(404, self.client.get(path, headers=self.admin_a).status_code)
+        self.assertEqual(404, self.client.post(path + "/cancel", headers=self.admin_a).status_code)
+        self.assertEqual(404, self.client.get("/api/queue-online/commands/" + cid + self.a).status_code)
+        self.assertEqual(409, self.multi_join(self.a, 930).status_code)
+        replacement = {**self.headers, "X-Device-ID": "terminal-3"}
+        self.client.post(self.installation_url, headers=replacement, json={"venue_id": self.first["id"]})
+        self.sql("UPDATE queue_snapshot SET received_at = 1 WHERE venue_id = ?", (self.first["id"],))
+        self.publish_additions(
+            self.remote_ready_snapshot(revision=20), {**replacement, "X-Queue-Sync-Mode": "takeover"}
+        )
+        self.assertEqual(
+            [],
+            self.client.get("/api/queue-terminal/commands", headers=replacement).get_json()["commands"],
+        )
+        self.assertEqual(
+            [cid],
+            [
+                c["command_id"]
+                for c in self.client.get(
+                    "/api/queue-terminal/commands", headers=self.second_headers
+                ).get_json()["commands"]
+            ],
+        )
+        owners = self.sql(
+            "SELECT terminal_id FROM registered_terminal WHERE role = 'AUTHORITATIVE' ORDER BY terminal_id"
+        )
+        self.assertEqual(["terminal-2", "terminal-3"], [r[0] for r in owners])
+
+    def test_multi_release_and_reregister_only_with_one_use_token(self):
+        self.make_two_venues()
+        path = self.path_a + "/terminals/terminal-1"
+        result = self.client.delete(path, headers=self.admin_a)
+        token = result.get_json()["registration_token"]
+        self.assertFalse(
+            self.client.get(self.installation_url, headers=self.headers).get_json()["venue"]
+        )
+        denied = self.client.post("/api/queue-status", headers=self.headers, json=self.snapshot())
+        self.assertEqual("TERMINAL_RELEASED", denied.get_json()["code"])
+        body = {"venue_id": self.second["id"]}
+        self.assertEqual(
+            409, self.client.post(self.installation_url, headers=self.headers, json=body).status_code
+        )
+        body["registration_token"] = token
+        ok = self.client.post(self.installation_url, headers=self.headers, json=body)
+        self.assertEqual(self.second["id"], ok.get_json()["venue"]["id"])
+        stale = self.client.post("/api/queue-status", headers=self.headers, json=self.snapshot())
+        self.assertEqual("VENUE_ID_REQUIRED", stale.get_json()["code"])
+        self.client.delete(self.path_b + "/terminals/terminal-1", headers=self.admin_b)
+        self.assertEqual(
+            409, self.client.post(self.installation_url, headers=self.headers, json=body).status_code
+        )
+
+    def test_multi_usage_is_local_and_visits_require_a_registration(self):
+        self.two_snapshots()
+        b = self.remote_ready_snapshot(revision=12, with_registration=True, pending_check_in=True)
+        b["private_player_profiles"][0]["usage_count"] = 7
+        self.publish_additions(b, self.second_headers)
+        self.assertEqual([], self.sql("SELECT * FROM player_venue_visit"))
+        b["revision"] += 1
+        b["machines"]["A"]["waiting_positions"][0]["registrations"][0][
+            "online_registration_pending_check_in"
+        ] = False
+        for _ in range(2):
+            self.publish_additions(b, self.second_headers)
+        path = "/api/queue-management/profiles/" + self.profile_id + "/venue-usage"
+        self.assertEqual(401, self.client.get(path).status_code)
+        stats = self.client.get(path, headers=self.management_headers).get_json()
+        self.assertEqual([7, 3], [v["usage_count"] for v in stats["usage"]])
+        self.assertEqual(self.second["id"], stats["frequent_venue"]["id"])
+        self.assertEqual(1, len(stats["recent_visits"]))
+        self.publish_additions(
+            {**self.remote_ready_snapshot(revision=13), "private_player_profiles": []}, self.headers
+        )
+        self.assertEqual(1, len(self.sql("SELECT * FROM current_player_profile")))
+        for headers, count in ((self.headers, 3), (self.second_headers, 7)):
+            profiles = self.client.get("/api/queue-terminal/profiles", headers=headers).get_json()[
+                "profiles"
+            ]
+            self.assertEqual(count, profiles[0]["usage_count"])
+
+    def test_multi_private_schema_eight_terminal_commands_and_cancel(self):
+        self.make_two_venues()
+        self.register_second()
+        for level, headers, admin, venue in (
+            (3, self.headers, self.admin_a, self.first),
+            (7, self.second_headers, self.admin_b, self.second),
+        ):
+            with patch.object(self, "headers", headers):
+                snapshot, modern = self.additions_snapshot(with_registration=False)
+            snapshot["terminal_status"]["size_level_count"] = level
+            self.publish_additions(snapshot, modern)
+            self.assertEqual(venue["id"], modern["X-Queue-Venue-ID"])
+            r = self.client.patch(
+                "/api/queue-management/terminal-size",
+                headers=admin,
+                json={"request_id": str(UUID(int=950 + level)), "size_level": 4},
+            )
+            self.assertEqual(400 if level == 3 else 202, r.status_code, r.get_json())
+        cid = r.get_json()["command_id"]
+        path = "/api/queue-management/commands/" + cid + "/cancel"
+        self.assertEqual(404, self.client.post(path, headers=self.admin_a).status_code)
+        self.assertEqual(200, self.client.post(path, headers=self.admin_b).status_code)
+        self.assertEqual(
+            "CANCELLED",
+            self.sql("SELECT status FROM terminal_command WHERE command_id = ?", (cid,))[0][0],
+        )
+
+    def test_multi_sessions_belong_to_the_issuing_venue(self):
+        self.two_snapshots()
+        issued = self.client.post(
+            "/api/queue-terminal/mobile-registration-sessions",
+            headers=self.second_headers,
+            json={
+                "request_id": str(UUID(int=996)),
+                "machine_id": "A",
+                "queue_id": self.snapshot()["queue_id"],
+            },
+        )
+        self.assertEqual(201, issued.status_code, issued.get_json())
+        session = issued.get_json()
+        self.assertEqual(self.second["id"], session["venue_id"])
+        path = "/api/queue-mobile/sessions/" + session["session_token"]
+        self.assertEqual(200, self.client.get(path).status_code)
+        self.assertEqual(200, self.client.get(path + self.b).status_code)
+        self.assertEqual("VENUE_MISMATCH", self.client.get(path + self.a).get_json()["code"])
+
+    def test_multi_test_session_leaves_the_other_venue_live(self):
+        self.two_snapshots()
+        start = self.client.post("/api/queue-terminal/test-session", headers=self.second_headers)
+        self.assertEqual(201, start.status_code, start.get_json())
+        sid = start.get_json()["active"]["session_id"]
+        headers = {**self.second_headers, "X-Queue-Test-Session": sid}
+        self.publish_additions(self.remote_ready_snapshot(revision=99), headers)
+        first = self.client.get("/api/queue-status" + self.a).get_json()
+        second = self.client.get("/api/queue-status" + self.b).get_json()
+        self.assertEqual((10, False), (first["revision"], first["test_data"]))
+        self.assertEqual((99, True), (second["revision"], second["test_data"]))
+        first_admin = self.client.get("/api/queue-management/overview", headers=self.admin_a).get_json()
+        self.assertIsNone(first_admin["test_session"])
+        self.assertEqual(
+            409,
+            self.client.get(
+                "/api/queue-management/overview",
+                headers={
+                    **self.admin_a,
+                    "X-Queue-Test-Session": sid,
+                },
+            ).status_code,
+        )
+        self.client.delete("/api/queue-terminal/test-session", headers=headers)
+        self.assertEqual(11, self.client.get("/api/queue-status" + self.b).get_json()["revision"])
+
+    def test_multi_independent_offline_periods_and_recovery(self):
+        self.two_snapshots()
+        self.app.config["PROCESS_STARTED_AT"] = 0
+        now = int(time.time())
+        self.sql("UPDATE terminal_status SET last_contact_at = ?", (now - 400,))
+        self.sql("UPDATE queue_snapshot SET received_at = ?", (now - 400,))
+        with (
+            self.app.app_context(),
+            patch.object(app_module, "connection_push_deliveries", return_value=[]) as send,
+        ):
+            app_module.refresh_terminal_connection(now)
+            self.assertEqual(2, send.call_count)
+            self.assertEqual(
+                {"甲店", "乙店"}, {args.args[1]["body"][:2] for args in send.call_args_list}
+            )
+            app_module.refresh_terminal_connection(now + 1)
+            self.assertEqual(2, send.call_count)
+        self.publish_additions(self.remote_ready_snapshot(revision=16), self.second_headers)
+        open_rows = self.sql("SELECT venue_id FROM terminal_connection WHERE offline_until IS NULL")
+        self.assertEqual([self.first["id"]], [r[0] for r in open_rows])
+
+    def test_multi_no_forced_disable_or_release_during_pending_sync(self):
+        self.two_snapshots()
+        self.assertEqual(202, self.multi_join(self.b, 965).status_code)
+        self.sql("UPDATE terminal_status SET last_contact_at = 1")
+        self.sql("UPDATE queue_snapshot SET received_at = 1")
+        disable = self.path_b + "/disable"
+        self.assertEqual(
+            400, self.client.post(disable, headers=self.admin_b, json={"force": True}).status_code
+        )
+        self.assertEqual(
+            "COMMANDS_PENDING", self.client.post(disable, headers=self.admin_b).get_json()["code"]
+        )
+        self.assertEqual(
+            409,
+            self.client.delete(self.path_b + "/terminals/terminal-2", headers=self.admin_b).status_code,
+        )
+        self.sql("UPDATE terminal_command SET status = 'CANCELLED'")
+        self.sql(
+            "UPDATE terminal_status SET status_json = ?", (json.dumps({"last_sync_error": "待同步"}),)
+        )
+        self.assertEqual(
+            "SYNC_INCOMPLETE", self.client.post(disable, headers=self.admin_b).get_json()["code"]
+        )
+        self.assertEqual(2, len(self.client.get("/api/queue-venues").get_json()["venues"]))
+
+    def test_multi_restart_no_usage_backfill_or_duplicate_totals(self):
+        self.make_two_venues()
+        self.register_second()
+        for _ in range(2):
+            self.publish_additions(self.remote_ready_snapshot(), self.second_headers)
+        scope = self.app.config["PROFILE_SCOPE_ID"]
+        for _ in range(2):
+            initialize_database(self.database_path, profile_scope_id=scope)
+        usage = self.sql("SELECT venue_id, usage_count FROM player_venue_usage")
+        self.assertEqual([(self.second["id"], 3)], [tuple(r) for r in usage])
+        for _ in range(2):
+            self.publish_additions(self.remote_ready_snapshot(), self.headers)
+        self.assertEqual(6, self.sql("SELECT usage_count FROM player_profile")[0][0])
+
+    def test_multi_v9_upgrade_preserves_blocks_sessions_and_original_identity(self):
+        snapshot = self.remote_ready_snapshot()
+        self.publish_additions(snapshot, self.headers)
+        token = self.open_mobile_session(snapshot, 45)
+        original = self.sql("SELECT venue_id FROM venue")[0][0]
+        scope = self.app.config["PROFILE_SCOPE_ID"]
+        # Reproduce the v9 shapes touched by this migration.
+        self.sql("DELETE FROM player_venue_usage")  # v9 wrote later uploads only to player_profile.
+        self.sql("DELETE FROM schema_migrations")
+        self.sql("INSERT INTO schema_migrations VALUES (9, 1)")
+        self.sql("DROP TABLE player_queue_action_block")
+        self.sql("""CREATE TABLE player_queue_action_block(
+                     profile_scope_id TEXT, profile_id TEXT, added_at INTEGER,
+                     PRIMARY KEY(profile_scope_id, profile_id))""")
+        self.sql("INSERT INTO player_queue_action_block VALUES (?, ?, 1)", (scope, self.profile_id))
+        self.sql("ALTER TABLE mobile_registration_session DROP COLUMN venue_id")
+        self.sql("ALTER TABLE registered_terminal DROP COLUMN requires_venue_id")
+        for name in ("venue_creation", "terminal_release", "venue_current_profile"):
+            self.sql(f"DROP TABLE {name}")
+        initialize_database(self.database_path, profile_scope_id=scope)
+        self.assertTrue(Path(self.database_path + ".pre-v10.bak").exists())
+        self.assertEqual(
+            [(original, 3)],
+            [tuple(r) for r in self.sql("SELECT venue_id, usage_count FROM player_venue_usage")],
+        )
+        self.assertEqual(original, self.sql("SELECT venue_id FROM player_queue_action_block")[0][0])
+        self.assertEqual(original, self.sql("SELECT venue_id FROM venue_current_profile")[0][0])
+        self.assertEqual(original, self.sql("SELECT venue_id FROM mobile_registration_session")[0][0])
+        self.assertEqual(200, self.client.get("/api/queue-mobile/sessions/" + token).status_code)
+        self.assertEqual("ok", self.sql("PRAGMA integrity_check")[0][0])
+        self.assertEqual(200, self.client.get("/healthz").status_code)
+
+    def test_multi_pending_command_from_offline_venue_cannot_replay_after_recovery(self):
+        self.two_snapshots()
+        self.assertEqual(202, self.multi_join(self.a, 953).status_code)
+        self.sql("UPDATE queue_snapshot SET received_at = 1 WHERE venue_id = ?", (self.first["id"],))
+        self.assertEqual(202, self.multi_join(self.b, 954).status_code)
+        self.publish_additions(self.remote_ready_snapshot(revision=13), self.headers)
+        self.assertEqual(
+            [],
+            self.client.get("/api/queue-terminal/commands", headers=self.headers).get_json()["commands"],
+        )
+        statuses = dict(self.sql("SELECT venue_id, status FROM terminal_command"))
+        self.assertEqual({self.first["id"]: "REJECTED", self.second["id"]: "PENDING"}, statuses)
+
+    def test_multi_only_venue_settings_are_copied(self):
+        snapshot, headers = self.additions_snapshot(with_registration=False)
+        self.publish_additions(snapshot, headers)
+        hours = self.management_business_hours()
+        response = self.client.put(
+            "/api/queue-terminal/venue-settings", headers=headers, json={"business_hours": hours}
+        )
+        self.assertEqual(200, response.status_code, response.get_json())
+        actions = "/api/queue-management/player-queue-actions"
+        data = {
+            "expected_revision": 0,
+            "enabled": True,
+            "validity": app_module.DEFAULT_PLAYER_QUEUE_ACTION_VALIDITY,
+        }
+        self.assertEqual(
+            200, self.client.put(actions, headers=self.management_headers, json=data).status_code
+        )
+        self.make_two_venues(copy_from=headers["X-Queue-Venue-ID"])
+        detail = self.client.get(self.path_b, headers=self.admin_b).get_json()["venue"]
+        self.assertEqual(hours, detail["business_hours"])
+        self.assertTrue(detail["player_queue_action_settings"]["enabled"])
+        self.assertEqual([], detail["terminals"])
+        self.assertEqual(0, detail["pending_commands"])
+        self.assertEqual(
+            0, len(self.sql("SELECT * FROM player_venue_usage WHERE venue_id = ?", (self.second["id"],)))
+        )
+
+    def test_multi_selection_lasts_one_request_only(self):
+        self.two_snapshots()
+        with self.app.app_context():
+            for query, venue in ((self.a, self.first), (self.b, self.second)):
+                status = self.client.get("/api/queue-status" + query)
+                self.assertEqual(venue["id"], status.get_json()["venue"]["id"])
+        denied = self.client.get("/api/queue-terminal/commands" + self.a, headers=self.second_headers)
+        self.assertEqual("VENUE_MISMATCH", denied.get_json()["code"])
+
     def test_venue_business_hours_are_bound_to_the_venue_and_require_schema_eight_identity(self):
         headers = self.schema_eight_terminal_headers()
         initial = self.client.get(
@@ -3773,7 +4353,7 @@ class QueueStatusApiTest(unittest.TestCase):
                 "SELECT COUNT(*) FROM player_venue_visit").fetchone()[0])
             migration = connection.execute(
                 "SELECT MAX(version) FROM schema_migrations").fetchone()
-            self.assertEqual(9, migration[0])
+            self.assertEqual(10, migration[0])
             # The old venue no longer holds the profile scope unique: a second venue fits.
             connection.execute(
                 """
@@ -3792,7 +4372,7 @@ class QueueStatusApiTest(unittest.TestCase):
                 "SELECT COUNT(*) FROM player_venue_usage").fetchone()[0])
         finally:
             connection.close()
-        self.assertTrue(Path(f"{legacy_path}.pre-v9.bak").exists())
+        self.assertTrue(Path(f"{legacy_path}.pre-v10.bak").exists())
 
     def test_publishes_public_snapshot_and_drops_unknown_private_fields(self):
         snapshot = self.snapshot()
