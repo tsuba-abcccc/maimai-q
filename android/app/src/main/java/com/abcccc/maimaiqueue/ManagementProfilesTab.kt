@@ -159,6 +159,7 @@ internal fun ManagementProfilesTab(state: ManagementState) {
                                 }
                             }
                         }
+                        VenuePickerLink(state)
                         if (overview != null && profiles.isNotEmpty()) {
                             ProfileSearchField(query, onChange = { query = it })
                             Text(
@@ -262,6 +263,16 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
 
         fun openField(field: String) = state.open(ManagementPage.ProfileField(profile.id, field))
 
+        if (state.directory != null) {
+            if ((state.directory?.venues?.size ?: 0) > 1) {
+                com.abcccc.maimaiqueue.phone.PageNote("所有机厅共用这份玩家资料。修改或删除资料会影响所有机厅。")
+            }
+            RowGroup {
+                ProfileDetailRow("机厅使用情况", "", true) {
+                    state.open(ManagementPage.Usage(profile.id, profile.nickname))
+                }
+            }
+        }
         SectionLabel("资料与偏好")
         RowGroup {
             ProfileDetailRow("昵称和性别", "${profile.nickname}·${profileGenderWord(profile.gender)}", editable) {

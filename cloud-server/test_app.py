@@ -244,6 +244,10 @@ class QueueStatusApiTest(unittest.TestCase):
         self.b = "?venue=" + self.second["code"]
         self.path_a = self.venues_url + "/" + self.first["id"]
         self.path_b = self.venues_url + "/" + self.second["id"]
+        self.assertEqual("DISABLED", self.second["status"])
+        self.assertEqual(1, len(self.client.get("/api/queue-venues").get_json()["venues"]))
+        self.second = self.client.post(self.path_b + "/enable", headers=self.admin_b).get_json()["venue"]
+        self.assertEqual("ACTIVE", self.second["status"])
 
     def register_second(self):
         r = self.client.post(
@@ -555,6 +559,107 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual(
             409, self.client.post(self.installation_url, headers=self.headers, json=body).status_code
         )
+
+    def test_multi_venue_reissue_never_releases_a_new_binding(self):
+        self.make_two_venues()
+        path = self.path_a + "/terminals/terminal-1"
+        original = self.client.delete(path, headers=self.admin_a).get_json()["registration_token"]
+        self.assertRegex(original, r"^\d{8}$")
+        again = path + "/reissue"
+        self.sql("UPDATE terminal_release SET expires_at=0")
+        detail = self.client.get(self.path_a, headers=self.admin_a).get_json()["venue"]
+        self.assertIsNone(detail["last_snapshot_at"])
+        self.assertNotIn("token_hash", str(detail))
+        self.assertEqual("terminal-1", detail["released_terminals"][0]["id"])
+        fresh = self.client.post(again, headers=self.admin_a).get_json()["registration_token"]
+        request = {"venue_id": self.first["id"], "registration_token": original}
+        self.assertEqual(409, self.client.post(self.installation_url, headers=self.headers, json=request).status_code)
+        request["registration_token"] = fresh
+        self.assertEqual(200, self.client.post(self.installation_url, headers=self.headers, json=request).status_code)
+        self.assertEqual(409, self.client.post(again, headers=self.admin_a).status_code)
+        detail = self.client.get(self.path_a, headers=self.admin_a).get_json()["venue"]
+        self.assertEqual([], detail["released_terminals"])
+        self.assertEqual("terminal-1", detail["terminals"][0]["id"])
+
+    def multi_delete_fixture(self, with_registration=False):
+        self.make_two_venues()
+        self.register_second()
+        self.ta = {**self.headers, "X-Queue-Schema-Version": "8", "X-Queue-Venue-ID": self.first["id"]}
+        self.tb = {**self.second_headers, "X-Queue-Schema-Version": "8", "X-Queue-Venue-ID": self.second["id"]}
+        for headers in (self.ta, self.tb):
+            self.publish_delete_fixture(headers, with_registration and headers == self.tb, 5)
+        overview = self.client.get("/api/queue-management/overview", headers=self.admin_a).get_json()
+        profile = next(p for p in overview["profiles"] if p["profile_id"] == self.profile_id)
+        self.delete_request = {
+            "request_id": str(UUID(int=978)),
+            "expected_profile_revision": profile["profile_revision"],
+            "expected_updated_at": profile["updated_at"],
+            "confirm": True,
+        }
+        return self.client.delete("/api/queue-management/profiles/" + self.profile_id,
+                                  headers=self.admin_a, json=self.delete_request)
+
+    def publish_delete_fixture(self, headers, registered, revision):
+        snapshot, _ = self.management_control_snapshot(with_registration=registered)
+        snapshot["venue"] = {"id": headers["X-Queue-Venue-ID"]}
+        snapshot["revision"] = revision
+        self.publish_additions(snapshot, headers)
+
+    def test_multi_delete_protected_by_expired_registration(self):
+        self.assertEqual(409, self.multi_delete_fixture(True).status_code)
+        self.sql("UPDATE queue_snapshot SET received_at=0 WHERE venue_id=?", (self.second["id"],))
+        reply = self.client.delete("/api/queue-management/profiles/" + self.profile_id,
+                                   headers=self.admin_a, json=self.delete_request)
+        self.assertEqual(409, reply.status_code)
+        self.assertIn("乙店", reply.get_json()["error"])
+
+    def test_multi_registration_overrides_claimed_delete(self):
+        self.assertEqual(202, self.multi_delete_fixture().status_code)
+        path = "/api/queue-terminal/commands"
+        self.assertEqual(1, len(self.client.get(path, headers=self.ta).get_json()["commands"]))
+        self.publish_delete_fixture(self.tb, True, 6)
+        self.publish_delete_fixture(self.tb, False, 7)
+        for _ in range(2):
+            result = self.client.post(path + "/" + self.delete_request["request_id"] + "/result",
+                                      headers=self.ta, json={"status": "APPLIED", "detail": "已删除"})
+            self.assertEqual("REJECTED", result.get_json()["status"])
+        profiles = self.client.get("/api/queue-terminal/profiles", headers=self.ta).get_json()["profiles"]
+        self.assertIn(self.profile_id, {p["profile_id"] for p in profiles})
+        self.assertEqual([], self.sql("SELECT * FROM deleted_player_profile"))
+
+    def test_multi_delete_receipt_cannot_remove_a_newer_profile(self):
+        self.assertEqual(202, self.multi_delete_fixture().status_code)
+        path = "/api/queue-terminal/commands"
+        self.assertEqual(1, len(self.client.get(path, headers=self.ta).get_json()["commands"]))
+        self.sql("UPDATE player_profile SET profile_revision=profile_revision+1 WHERE profile_id=?", (self.profile_id,))
+        result = self.client.post(path + "/" + self.delete_request["request_id"] + "/result",
+                                  headers=self.ta, json={"status": "APPLIED"})
+        self.assertEqual("PROFILE_CONTEXT_CHANGED", result.get_json()["result_source"])
+        self.assertEqual([], self.sql("SELECT * FROM deleted_player_profile"))
+
+    def test_multi_expired_delete_cannot_be_applied_late(self):
+        self.assertEqual(202, self.multi_delete_fixture().status_code)
+        path = "/api/queue-terminal/commands"
+        self.client.get(path, headers=self.ta)
+        self.sql("UPDATE terminal_command SET created_at=1")
+        self.client.get(path, headers=self.ta)
+        result = self.client.post(path + "/" + self.delete_request["request_id"] + "/result",
+                                  headers=self.ta, json={"status": "APPLIED"})
+        self.assertEqual("REJECTED", result.get_json()["status"])
+        self.assertEqual([], self.sql("SELECT * FROM deleted_player_profile"))
+
+    def test_multi_queued_registration_cancels_delete(self):
+        self.assertEqual(202, self.multi_delete_fixture().status_code)
+        queued = self.multi_join(self.b, 987)
+        self.assertEqual(202, queued.status_code, queued.get_json())
+        deletion = self.sql("SELECT * FROM terminal_command WHERE command_id=?", (self.delete_request["request_id"],))[0]
+        self.assertEqual("PROFILE_REGISTERED", deletion["result_source"])
+        self.assertEqual("REJECTED", deletion["status"])
+
+    def test_multi_registration_overrides_unclaimed_delete(self):
+        self.assertEqual(202, self.multi_delete_fixture().status_code)
+        self.publish_delete_fixture(self.tb, True, 6)
+        self.assertEqual([], self.client.get("/api/queue-terminal/commands", headers=self.ta).get_json()["commands"])
 
     def test_multi_usage_is_local_and_visits_require_a_registration(self):
         self.two_snapshots()
@@ -19168,12 +19273,15 @@ class QueueStatusApiTest(unittest.TestCase):
             (message["title"], message["body"], message["kind"]),
         )
         self.assertEqual("https://queue.example.test/manage/", message["url"])
+        venue_id = self.sql("SELECT venue_id FROM venue")[0]["venue_id"]
+        self.assertEqual(venue_id, message["venue_id"])
 
         self.client.get("/api/queue-terminal/commands", headers=terminal_headers)
         self.client.get("/api/queue-terminal/commands", headers=terminal_headers)
         self.assertEqual(2, len(sent))
         message = json.loads(decrypt_message(sent[1]["body"], key, auth))
         self.assertEqual(("现场终端已恢复连接", "现场终端已重新连接服务端。"), (message["title"], message["body"]))
+        self.assertEqual(venue_id, message["venue_id"])
 
         # Turned off, deleted with the sign-in, or past its sign-in: told nothing more.
         watching.delete(
@@ -19215,6 +19323,8 @@ class QueueStatusApiTest(unittest.TestCase):
             ("操作未执行", "结束本轮·左侧·机台 A：机台已停止使用。", refused["command_id"]),
             (message["title"], message["body"], message["command_id"]),
         )
+        self.assertEqual(self.sql("SELECT venue_id FROM venue")[0]["venue_id"], message["venue_id"])
+        self.assertFalse(message["test"])
 
         # Applied, cancelled or sent by the management app: nothing. Timed out: told once.
         applied = self.management_action(

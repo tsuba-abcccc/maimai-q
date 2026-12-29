@@ -5,6 +5,7 @@
 // the two clients behave alike.
 import { reactive, watch } from 'vue'
 import * as api from './api.js'
+import { chooseManagementVenue } from './venueSelection.js'
 import { ManageApiError, ManageNetworkError } from './api.js'
 import { allRegistrations, parseOverview, queueActionDetail } from './model.js'
 
@@ -47,6 +48,13 @@ const OFFLINE_QUEUE_KEY = 'maimai-q-manage-queue'
 export const state = reactive({
   /** checking → signedOut | signedIn. */
   session: 'checking',
+  instance: null,
+  venues: [],
+  venueId: null,
+  legacy: false,
+  directoryError: '',
+  unsynced: false,
+  directoryBusy: false,
   /** The sentence the sign-in page shows once (登录已过期，请重新登录。). */
   sessionMessage: '',
   remember: false,
@@ -239,12 +247,25 @@ function dropKeptData() {
 }
 
 function endSession(message = '') {
+  directoryRead += 1
   sessionGeneration += 1
   dropKeptData()
   state.testSessionId = null
   api.setTestSession(null)
   api.setCsrfToken('')
   clearOfflineCopy()
+  try {
+    sessionStorage.removeItem(CHOICE_KEY)
+    localStorage.removeItem(CHOICE_KEY)
+  } catch { /* storage disabled */ }
+  state.venues = []
+  state.instance = null
+  state.venueId = null
+  state.legacy = false
+  state.directoryError = ''
+  state.directoryBusy = false
+  state.unsynced = false
+  api.setVenue(null)
   state.session = 'signedOut'
   state.sessionMessage = message
   state.offlineCopySavedAt = null
@@ -269,7 +290,8 @@ export async function checkSession() {
     // The server answered: the offline copy has done its part, and the queue is read now.
     state.offlineCopySavedAt = null
     state.serverUnreachable = false
-    refresh()
+    state.overview = null
+    await loadDirectory()
   } catch (error) {
     if (error instanceof ManageNetworkError) {
       // No network: the page opens with the queue last read, if this device keeps one.
@@ -309,7 +331,7 @@ export async function signIn(token, remember) {
   state.session = 'signedIn'
   state.sessionMessage = ''
   state.tab = 0
-  refresh()
+  await loadDirectory()
 }
 
 /**
@@ -367,10 +389,110 @@ export function leaveTest({ ended = false } = {}) {
   if (ended && (!state.banner || state.banner.kind === 'RUNNING')) showBanner('SUCCESS', '测试同步已结束', '已返回正式数据。')
 }
 
-function switchData(sessionId) {
+const CHOICE_KEY = 'maimai-q-management-venue'
+let directoryRead = 0
+let firstChoice = true
+
+function savedChoice() {
+  try {
+    return JSON.parse(sessionStorage.getItem(CHOICE_KEY) || localStorage.getItem(CHOICE_KEY) || 'null')
+  } catch { return null }
+}
+
+function rememberChoice(id, unavailable) {
+  const saved = JSON.stringify({ instance: state.instance.instance_id, id, unavailable })
+  try {
+    sessionStorage.setItem(CHOICE_KEY, saved)
+    if (id) localStorage.setItem(CHOICE_KEY, saved)
+  } catch { /* private tab */ }
+}
+
+export function selectVenue(id) {
+  if (state.testSessionId || !canOperate() || state.serverUnreachable || state.pending.some((op) => !op.commandId)) {
+    fail('请等待当前操作提交完成，或返回正式数据后再切换机厅。')
+    return
+  }
+  if (!state.venues.some((v) => v.id === id && v.status === 'ACTIVE')) return
+  if (id === state.venueId) return back()
+  directoryRead += 1
+  useVenue(id)
+  refresh()
+}
+
+function useVenue(id, unavailable = false) {
+  state.venueId = id
+  api.setVenue(id)
+  rememberChoice(id, unavailable)
+  state.banner = null
+  state.directoryError = ''
+  state.unsynced = false
+  state.loading = false
+  state.directoryBusy = false
+  switchData(null, false)
+}
+
+export async function loadDirectory({ initial = true } = {}) {
+  if (state.testSessionId || state.session !== 'signedIn') return
+  const serial = ++directoryRead
+  const live = () => serial === directoryRead && state.session === 'signedIn' && !state.testSessionId
+  state.directoryBusy = true
+  try {
+    const { venues, instance } = await api.directory()
+    if (!live()) return
+    const saved = savedChoice()
+    const link = firstChoice ? new URL(location.href) : null
+    const testNotice = link?.searchParams.has('test_notice')
+    const explicit = link?.searchParams.get('venue_id')
+    const choose = link?.searchParams.has('choose_venue')
+    if (explicit || choose) {
+      link.searchParams.delete('choose_venue')
+      link.searchParams.delete('venue_id')
+      link.searchParams.delete('test_notice')
+      history.replaceState(history.state, '', link)
+    }
+    firstChoice = false
+    const savedHere = !choose && saved?.instance === instance.instance_id
+    const instanceChanged = state.instance && state.instance.instance_id !== instance.instance_id
+    const desired = explicit || state.venueId || (savedHere && saved.id)
+    const { id, unavailable } = chooseManagementVenue(venues, desired,
+      instanceChanged || (!desired && savedHere && saved.unavailable))
+    state.instance = instance
+    state.venues = venues
+    state.directoryError = ''
+    state.serverUnreachable = false
+    if (initial || instanceChanged || state.venueId !== id) {
+      useVenue(id, unavailable)
+      if (id) await refresh()
+      if (testNotice) showBanner('SUCCESS', '通知来自测试同步', '当前显示正式数据，请在排队状态中选择查看测试数据。')
+    }
+    if (live() && unavailable) state.directoryError = '原机厅已停用或无法访问，请重新选择机厅。'
+  } catch (error) {
+    if (!live()) return
+    if (initial && !state.instance && error.status === 404 && !new URL(location.href).searchParams.has('venue_id')) {
+      try {
+        const raw = await api.fetchOverviewRaw()
+        if (live() && raw?.queue?.queue_id && raw.venue && raw.terminal) {
+          state.legacy = true
+          setOverview(raw)
+          return
+        }
+      } catch { /* keep the directory error */ }
+    }
+    if (!live()) return
+    state.directoryError = failureText(error, '暂时无法读取机厅列表。')
+    state.serverUnreachable = error instanceof ManageNetworkError
+    if (state.venueId) fail(state.directoryError)
+  } finally {
+    if (live()) state.directoryBusy = false
+  }
+}
+
+function switchData(sessionId, reload = true) {
   sessionGeneration += 1
   dropKeptData()
   state.testSessionId = sessionId
+  state.unsynced = false
+  state.loading = false
   api.setTestSession(sessionId)
   // Nothing of the other side stays: its pages and sheet, its queue, its operations followed.
   state.overview = null
@@ -379,7 +501,7 @@ function switchData(sessionId) {
   state.pending = []
   state.requestedTicks = {}
   if (state.banner?.kind === 'RUNNING') state.banner = null
-  refresh()
+  if (reload) refresh()
 }
 
 api.onTestEnded((sessionId) => {
@@ -407,7 +529,7 @@ function queueOnly(raw) {
     })) : raw.queue.machines
   } : null
   return {
-    venue: raw?.venue ? { name: raw.venue.name } : null,
+    venue: raw?.venue ? { id: raw.venue.id, name: raw.venue.name } : null,
     terminal: raw?.terminal || null,
     queue,
     capabilities: raw?.capabilities || null,
@@ -421,7 +543,7 @@ function queueOnly(raw) {
 
 function saveOfflineCopy(raw) {
   try {
-    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify({ savedAt: Date.now(), overview: queueOnly(raw) }))
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify({ savedAt: Date.now(), instance: state.instance?.instance_id, overview: queueOnly(raw) }))
   } catch {
     // Private mode or a full storage: the page simply has no offline copy.
   }
@@ -431,6 +553,10 @@ function readOfflineCopy() {
   try {
     const stored = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || 'null')
     if (!stored?.overview?.queue) return null
+    const choice = savedChoice()
+    const explicit = new URL(location.href).searchParams.get('venue_id')
+    if (new URL(location.href).searchParams.has('choose_venue') || (explicit && explicit !== stored.overview.venue?.id)) return null
+    if (stored.instance && (choice?.id !== stored.overview.venue?.id || choice?.instance !== stored.instance)) return null
     return { savedAt: stored.savedAt, overview: parseOverview(stored.overview) }
   } catch {
     return null
@@ -477,6 +603,12 @@ async function readOverview() {
   const generation = sessionGeneration
   const raw = await api.fetchOverviewRaw()
   if (generation !== sessionGeneration) return null
+  if (state.venueId && raw.venue?.id !== state.venueId) throw new ManageApiError(409, '机厅信息不一致。', 'VENUE_MISMATCH')
+  if (raw.venue?.status === 'DISABLED') {
+    await loadDirectory({ initial: false })
+    return null
+  }
+  state.unsynced = false
   setOverview(raw)
   return state.overview
 }
@@ -499,10 +631,27 @@ export async function refresh({ pulled = false } = {}) {
     if (!state.offline) await checkSession()
     return
   }
+  if (!state.venueId && !state.legacy) {
+    if (!state.directoryBusy) await loadDirectory({ initial: !state.instance })
+    return
+  }
+  const generation = sessionGeneration
   state.loading = true
   try {
     await readOverview()
   } catch (error) {
+    if (generation !== sessionGeneration) return
+    if (error.code === 'TERMINAL_NOT_READY') {
+      state.overview = null
+      state.serverUnreachable = false
+      state.unsynced = true
+      return
+    }
+    if (['VENUE_DISABLED', 'VENUE_NOT_FOUND', 'VENUE_MISMATCH', 'VENUE_ID_REQUIRED'].includes(error.code)) {
+      state.legacy = false
+      await loadDirectory({ initial: false })
+      return
+    }
     if (error instanceof ManageNetworkError) {
       // The header says 暂时无法连接服务端。 already; no banner on every automatic refresh.
       state.serverUnreachable = true
@@ -512,13 +661,17 @@ export async function refresh({ pulled = false } = {}) {
       fail(failureText(error, '暂时无法连接服务端。'), NOT_DONE_TITLE)
     }
   } finally {
-    state.loading = false
+    if (generation === sessionGeneration) state.loading = false
   }
+  if (generation !== sessionGeneration) return
   refreshListeners.forEach((listener) => listener({ pulled }))
 }
 
 setInterval(() => {
-  if (state.session === 'signedIn' && !state.loading && document.visibilityState !== 'hidden') refresh()
+  if (state.session === 'signedIn' && !state.loading && document.visibilityState !== 'hidden') {
+    if (state.instance && state.venueId && !state.testSessionId && !state.directoryBusy) loadDirectory({initial:false})
+    refresh()
+  }
 }, 30000)
 
 if (typeof document !== 'undefined') {
@@ -681,7 +834,7 @@ export function track(label, keys, onDone, send, { reasonOnlyWhenRefused = false
       }
     } finally {
       removePending()
-      refresh()
+      if (live()) refresh()
     }
   })()
   return operation
@@ -694,17 +847,20 @@ export function direct(label, send, { onDone = null, onFinished = null } = {}) {
     onFinished?.()
     return
   }
+  const generation = sessionGeneration
   showBanner('RUNNING', '正在提交', joinDetail(label.operation, label.subject))
   ;(async () => {
     try {
       const detail = await send()
+      if (generation !== sessionGeneration) return
       showBanner('SUCCESS', label.success.replace(/。$/, ''), detail || label.subject)
       onDone?.(detail)
       refresh()
     } catch (error) {
+      if (generation !== sessionGeneration) return
       fail(failureText(error, SEND_FAILED), NOT_DONE_TITLE)
     } finally {
-      onFinished?.()
+      if (generation === sessionGeneration) onFinished?.()
     }
   })()
 }
@@ -860,10 +1016,11 @@ export function passingStep(registrations, enabled) {
   }
 }
 
-async function sendChainStep(step, queue, retriesNewerQueue) {
+async function sendChainStep(step, queue, retriesNewerQueue, checkTarget) {
   let current = queue
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
+      checkTarget()
       return await step.send(current)
     } catch (error) {
       if (!retriesNewerQueue || !(error instanceof ManageApiError) || error.status !== 409 || error.message !== SERVER_QUEUE_CHANGED) throw error
@@ -877,6 +1034,7 @@ async function sendChainStep(step, queue, retriesNewerQueue) {
     }
     if (newer && newer.queueRevision > current.queueRevision) current = newer
   }
+  checkTarget()
   return step.send(current)
 }
 
@@ -886,7 +1044,15 @@ async function fetchQueue() {
 }
 
 async function runChain(steps, decidedOn) {
-  if (steps.length === 1) return steps[0].send(decidedOn || await fetchQueue())
+  const generation = sessionGeneration
+  const checkTarget = () => {
+    if (generation !== sessionGeneration) throw new ManageApiError(409, '机厅已切换。', 'CONTEXT_CHANGED')
+  }
+  if (steps.length === 1) {
+    const queue = decidedOn || await fetchQueue()
+    checkTarget()
+    return steps[0].send(queue)
+  }
   const applied = []
   const changes = (from) => steps.slice(from).map((step) => step.change).join('；')
   const unsent = (from) => (from < steps.length ? `以下更改尚未提交：${changes(from)}。` : '')
@@ -899,7 +1065,7 @@ async function runChain(steps, decidedOn) {
     const step = steps[index]
     let initial
     try {
-      initial = await sendChainStep(step, queue, index > 0)
+      initial = await sendChainStep(step, queue, index > 0, checkTarget)
     } catch (error) {
       if (error instanceof ManageApiError) stop(`以下更改未完成：${changes(index)}。${sentence(error.message || SEND_FAILED)}`)
       stop(`以下更改未完成：${changes(index)}。${SEND_FAILED}`)
@@ -908,6 +1074,7 @@ async function runChain(steps, decidedOn) {
     let attempts = 0
     while (isWaiting(result) && initial.commandId && attempts < 30) {
       await delay(1000)
+      checkTarget()
       attempts += 1
       try {
         result = await api.fetchCommand(initial.commandId)

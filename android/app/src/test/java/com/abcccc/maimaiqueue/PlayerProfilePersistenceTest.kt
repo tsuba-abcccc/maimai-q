@@ -262,6 +262,27 @@ class PlayerProfilePersistenceTest {
         assertEquals(result.profiles, repository.replacedProfiles)
     }
 
+    @Test
+    fun refusedDeletionRestoresTheOriginalSharedProfileOnTheNextSync() = runBlocking {
+        val repository = FakePlayerProfileRepository()
+        val coordinator = PlayerProfilePersistenceCoordinator(repository)
+        val original = profile("profile-1")
+        val other = profile("profile-2").copy(qqNumber = "67890")
+        assertEquals(
+            PlayerProfileDeletePersistenceResult.Applied,
+            coordinator.deleteProfile(original.id) { listOf(original, other) }
+        )
+        val restored = coordinator.reconcileCloudProfiles(
+            cloudProfiles = listOf(original),
+            profileAliases = emptyMap(),
+            currentProfiles = { listOf(other) },
+            nicknameConflictsWithQueue = { _, _, _ -> false }
+        ) as CloudPlayerProfilePersistenceResult.Success
+        assertEquals(listOf(original), restored.appliedProfiles)
+        assertEquals(setOf(original, other), restored.profiles.toSet())
+        assertEquals(restored.profiles, repository.replacedProfiles)
+    }
+
     private fun profile(id: String) = PlayerProfile(
         id = id,
         nickname = "玩家$id",

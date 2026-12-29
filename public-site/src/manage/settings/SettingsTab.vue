@@ -103,6 +103,11 @@ async function leave() {
   <div class="s-tab">
     <TabHeader title="设置" />
     <OfflineNotice />
+    <template v-if="state.instance && !state.testSessionId">
+      <SectionLabel text="机厅" />
+      <RowGroup><DetailRow label="机厅管理" @click="open({kind:'venues'})" /></RowGroup>
+      <p v-if="state.unsynced" class="m-page-note">现场终端尚未同步。首次同步后可在这里调整设置。</p>
+    </template>
     <template v-if="!overview">
       <div v-if="state.loading" class="s-loading"><Spinner :size="40" /></div>
       <!-- Without data only what concerns this device and its sign-in can be looked at. -->

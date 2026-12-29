@@ -3513,11 +3513,16 @@ def register_routes(app: Flask) -> None:
         with open_database() as connection:
             if request.method == "POST":
                 return create_venue(connection)
-            return jsonify(venues=[management_venue(connection, v) for v in instance_venues(connection)])
+            return jsonify(
+                instance=instance_info(connection),
+                venues=[management_venue(connection, v) for v in instance_venues(connection)],
+            )
 
     @app.route("/api/queue-management/venues/<venue_id>", methods=["GET", "PATCH"])
     @app.post("/api/queue-management/venues/<venue_id>/disable", defaults={"action": "disable"})
     @app.post("/api/queue-management/venues/<venue_id>/enable", defaults={"action": "enable"})
+    @app.post("/api/queue-management/venues/<venue_id>/terminals/<terminal_id>/reissue",
+              defaults={"action": "reissue"})
     @app.delete("/api/queue-management/venues/<venue_id>/terminals/<terminal_id>")
     def queue_management_venue(venue_id, action=None, terminal_id=None):
         error = authorize_management()
@@ -3531,6 +3536,8 @@ def register_routes(app: Flask) -> None:
                 raise VenueError("VENUE_MISMATCH", "指定的机厅与正在测试同步的机厅不一致。")
             if "venue" in request.args and request.args.getlist("venue") != [venue["venue_code"]]:
                 raise VenueError("VENUE_MISMATCH", "指定的机厅不一致。", 400)
+            if action == "reissue":
+                return issue_registration_token(connection, venue, terminal_id, reissue=True)
             if terminal_id is not None:
                 return release_terminal(connection, venue, terminal_id)
             if action:
@@ -9934,8 +9941,9 @@ def joining_profile_id(command_type, payload):
     return None
 
 
-def other_venue_registrations(connection, venue_id, now):
-    """Only a fresh accepted snapshot reserves a player. Include pending joins and
+def other_venue_registrations(connection, venue_id, now, *, protecting_delete=False):
+    """Only fresh snapshots reserve a player, but even stale ones protect a profile from deletion.
+    An empty venue_id includes the local venue. Include pending joins and
     the short gap between a successful command and its next snapshot. Call under
     BEGIN IMMEDIATE so two venues cannot both reserve a player."""
     active = {}
@@ -9943,7 +9951,7 @@ def other_venue_registrations(connection, venue_id, now):
     for row in connection.execute(
         """SELECT q.*, v.display_name, v.venue_code FROM queue_snapshot q JOIN venue v USING(venue_id)
            WHERE q.venue_id <> ? AND v.status = 'ACTIVE' AND q.received_at >= ?""",
-        (venue_id, now - current_app.config["ONLINE_TIMEOUT_SECONDS"]),
+        (venue_id, 0 if protecting_delete else now - current_app.config["ONLINE_TIMEOUT_SECONDS"]),
     ).fetchall():
         snapshot = json.loads(row["payload"])
         storage_id = snapshot_storage_context(row, snapshot)[0]
@@ -9989,6 +9997,29 @@ def check_other_venues(connection, venue_id, players, now):
             raise VenueError("PLAYER_IN_OTHER_VENUE", message)
 
 
+def refuse_superseded_deletions(connection, profile_ids, now):
+    """A new registration wins even after another terminal has claimed a deletion.
+
+    Called in the registration transaction. A late APPLIED result can supersede a
+    timeout, never a registration. The terminal can fetch the same profile again.
+    """
+    if not profile_ids:
+        return
+    for row in connection.execute(
+        """SELECT command_id, json_extract(payload, '$.profile_id') AS player
+           FROM terminal_command WHERE command_type=? AND
+            (status='PENDING' OR (status='REJECTED' AND result_source=? AND claimed_at IS NOT NULL))""",
+        (PROFILE_DELETE_COMMAND, RESULT_SOURCE_SERVER_TIMEOUT),
+    ).fetchall():
+        if row["player"] in profile_ids:
+            connection.execute(
+                """UPDATE terminal_command SET status='REJECTED', result_source='PROFILE_REGISTERED',
+                   completed_at=?, result_detail='玩家已有新登记，删除已取消。'
+                   WHERE command_id=?""",
+                (now, row["command_id"]),
+            )
+
+
 def check_snapshot_registrations(connection, venue, snapshot, contacts, now):
     players = {}
     visits = []
@@ -10018,6 +10049,7 @@ def check_snapshot_registrations(connection, venue, snapshot, contacts, now):
                 )
             )
     check_other_venues(connection, venue["venue_id"], players, now)
+    refuse_superseded_deletions(connection, players, now)
     connection.executemany(
         """INSERT OR IGNORE INTO player_venue_visit
            (visit_id, profile_scope_id, profile_id, venue_id, used_at, source, recorded_at)
@@ -10855,6 +10887,8 @@ def management_venue(connection, venue, *, detail=False):
             last_contact
             and int(time.time()) - last_contact <= current_app.config["ONLINE_TIMEOUT_SECONDS"]
         ),
+        "last_snapshot_at": row["received_at"] * 1000 if row else None,
+        "last_contact_at": last_contact * 1000 or None,
         "snapshot_online": bool(row and snapshot_is_online(row)),
         "registration_count": len(snapshot_registration_ids(snapshot)) if snapshot else 0,
         "pending_commands": connection.execute(
@@ -10867,6 +10901,15 @@ def management_venue(connection, venue, *, detail=False):
         summary.update(
             business_hours=read_stored_venue_business_hours(venue),
             synced_settings_revision=synced["revision"] if synced else 0,
+            disable_blockers=[{"code": code, "message": message}
+                              for code, message in venue_blockers(connection, venue, summary)],
+            released_terminals=[
+                {"id": t["terminal_id"], "expires_at": t["expires_at"] * 1000}
+                for t in connection.execute(
+                    "SELECT terminal_id, expires_at FROM terminal_release "
+                    "WHERE previous_venue_id=? ORDER BY terminal_id", (venue_id,)
+                )
+            ],
             player_queue_action_settings=read_player_queue_action_settings(
                 connection, venue_id=venue_id
             ),
@@ -10875,6 +10918,7 @@ def management_venue(connection, venue, *, detail=False):
                     "id": t["terminal_id"],
                     "name": t["display_name"],
                     "role": t["role"],
+                    "owns_queue": bool(row and row["device_id"] == t["terminal_id"]),
                     "last_seen_at": optional_epoch_millis(t["last_seen_at"]),
                 }
                 for t in connection.execute(
@@ -10922,7 +10966,7 @@ def create_venue(connection):
         """
         INSERT INTO venue (venue_id, venue_code, profile_scope_id, display_name, city, description,
                            business_hours_json, status, is_default, sort_order, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, (SELECT MAX(sort_order) + 1 FROM venue), ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'DISABLED', 0, (SELECT MAX(sort_order) + 1 FROM venue), ?, ?)
         """,
         (
             venue_id,
@@ -10984,14 +11028,13 @@ def edit_venue(connection, venue):
     )
 
 
-def require_idle_venue(connection, venue):
-    state = management_venue(connection, venue)
+def venue_blockers(connection, venue, state):
     if state["registration_count"]:
-        raise VenueError("VENUE_HAS_REGISTRATIONS", "机厅仍有排队或游玩中的登记，请先处理这些登记。")
+        yield ("VENUE_HAS_REGISTRATIONS", "机厅仍有排队或游玩中的登记，请先处理这些登记。")
     if state["terminal_online"]:
-        raise VenueError("TERMINAL_ONLINE", "现场终端仍在线，请先停止同步。")
+        yield ("TERMINAL_ONLINE", "现场终端仍在线，请先停止同步。")
     if state["pending_commands"]:
-        raise VenueError("COMMANDS_PENDING", "仍有操作等待现场终端处理，请稍后重试。")
+        yield ("COMMANDS_PENDING", "仍有操作等待现场终端处理，请稍后重试。")
     if connection.execute(
         """SELECT 1 FROM test_session WHERE venue_id = ? AND expires_at > ?
            UNION ALL SELECT 1 FROM terminal_status WHERE venue_id = ?
@@ -11000,7 +11043,12 @@ def require_idle_venue(connection, venue):
            WHERE cmd.venue_id = ? AND cmd.status = 'APPLIED' AND cmd.completed_at > q.received_at""",
         (venue["venue_id"], int(time.time()), venue["venue_id"], venue["venue_id"]),
     ).fetchone():
-        raise VenueError("SYNC_INCOMPLETE", "机厅尚未完成同步，请先检查现场终端。")
+        yield ("SYNC_INCOMPLETE", "机厅尚未完成同步，请先检查现场终端。")
+
+
+def require_idle_venue(connection, venue):
+    for code, message in venue_blockers(connection, venue, management_venue(connection, venue)):
+        raise VenueError(code, message)
 
 
 def change_venue_status(connection, venue, action):
@@ -11358,6 +11406,9 @@ def upsert_registered_terminal(
     )
 
 
+REGISTRATION_CODE_LIMITER = SlidingWindowLimiter()
+
+
 def read_or_update_terminal_installation():
     terminal_id = request.headers.get("X-Device-ID", "").strip()
     if not terminal_id or len(terminal_id) > 128:
@@ -11408,6 +11459,8 @@ def read_or_update_terminal_installation():
                 raise VenueError("NO_ACTIVE_VENUES", "暂无可用的机厅。")
             if release:
                 token = source.get("registration_token")
+                if not REGISTRATION_CODE_LIMITER.allow(release["token_hash"], 8, time.monotonic()):
+                    raise VenueError("TOO_MANY_ATTEMPTS", "尝试次数过多，请稍后再试。", 429)
                 if (
                     not isinstance(token, str)
                     or release["expires_at"] <= now
@@ -11471,14 +11524,7 @@ def release_terminal(connection, venue, terminal_id):
     """Dropping a binding never reopens the legacy implicit registration path."""
     venue_id = venue["venue_id"]
     binding = terminal_binding(connection, terminal_id)
-    if binding is None:
-        # A lost or expired one-use token can be reissued by the same administrator route.
-        if not connection.execute(
-            "SELECT 1 FROM terminal_release WHERE terminal_id = ? AND previous_venue_id = ?",
-            (terminal_id, venue_id),
-        ).fetchone():
-            raise VenueError("TERMINAL_NOT_FOUND", "没有找到这台终端。", 404)
-    elif binding["venue_id"] != venue_id:
+    if binding is None or binding["venue_id"] != venue_id:
         raise VenueError("TERMINAL_NOT_FOUND", "没有找到这台终端。", 404)
     now = int(time.time())
     if connection.execute(
@@ -11511,11 +11557,24 @@ def release_terminal(connection, venue, terminal_id):
         "DELETE FROM player_profile_creation_session WHERE created_by_terminal = ? AND status = 'OPEN'",
         (terminal_id,),
     )
-    token = secrets.token_urlsafe(24)
-    expires = now + 900
+    return issue_registration_token(connection, venue, terminal_id, reissue=False)
+
+
+def issue_registration_token(connection, venue, terminal_id, *, reissue):
+    # Never call release_terminal from a reissue: the device may already be bound again.
+    previous = connection.execute(
+        "SELECT * FROM terminal_release WHERE terminal_id=? AND previous_venue_id=?",
+        (terminal_id, venue["venue_id"]),
+    ).fetchone()
+    if reissue and (not previous or terminal_binding(connection, terminal_id)):
+        raise VenueError("TERMINAL_NOT_RELEASED", "终端已重新注册或不属于这个机厅，请刷新后查看。")
+    token = f"{secrets.randbelow(100_000_000):08d}"
+    while previous and player_account_token_hash(token) == previous["token_hash"]:
+        token = f"{secrets.randbelow(100_000_000):08d}"
+    expires = int(time.time()) + 900
     connection.execute(
         "INSERT OR REPLACE INTO terminal_release VALUES (?, ?, ?, ?)",
-        (terminal_id, venue_id, player_account_token_hash(token), expires),
+        (terminal_id, venue["venue_id"], player_account_token_hash(token), expires),
     )
     connection.commit()
     return jsonify(ok=True, registration_token=token, expires_at=expires * 1000)
@@ -12291,7 +12350,7 @@ def read_queue_logs(management: bool = False):
             queue_id = None
         elif not queue_id:
             if current is None:
-                return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
+                return jsonify({"ok": False, "code": "TERMINAL_NOT_READY", "error": "现场终端暂未同步。"}), 404
             queue_id = current["queue_id"]
         else:
             try:
@@ -14745,7 +14804,7 @@ def read_management_overview():
             (read_active_venue(connection)["venue_id"],),
         ).fetchone()
         if snapshot_row is None:
-            return jsonify({"ok": False, "error": "现场终端暂未同步。"}), 404
+            return jsonify({"ok": False, "code": "TERMINAL_NOT_READY", "error": "现场终端暂未同步。"}), 404
         snapshot = json.loads(snapshot_row["payload"])
         venue = read_active_venue(connection)
         snapshot["venue"] = serialize_venue(venue)
@@ -19497,6 +19556,9 @@ def complete_terminal_command(command_id: str):
             and row["claimed_terminal"] == device_id
             and row["claimed_instance"] == instance_id
         )
+        if row["command_type"] == PROFILE_DELETE_COMMAND:
+            # Once the server has expired a deletion the profile may already be in use again.
+            late_timeout_result = False
         result_can_be_written = row["status"] == "PENDING" or late_timeout_result
         if result_can_be_written and row["claimed_instance"] != instance_id:
             connection.rollback()
@@ -19507,6 +19569,26 @@ def complete_terminal_command(command_id: str):
                     "error": "此命令未由当前终端实例领取，请等待终端重新获取。",
                 }
             ), 409
+        if result_can_be_written and row["command_type"] == PROFILE_DELETE_COMMAND and status == "APPLIED":
+            # A second terminal may have registered or edited this player since the claim.
+            payload = json.loads(row["payload"])
+            player_id = payload["profile_id"]
+            now = int(time.time())
+            if player_id in other_venue_registrations(connection, "", now, protecting_delete=True):
+                refuse_superseded_deletions(connection, {player_id}, now)
+            elif not connection.execute(
+                """SELECT 1 FROM player_profile WHERE device_id=? AND profile_id=?
+                   AND profile_revision=? AND profile_updated_at=?""",
+                (payload["profile_scope_id"], player_id, payload["expected_profile_revision"],
+                 payload["expected_updated_at"]),
+            ).fetchone():
+                connection.execute(
+                    """UPDATE terminal_command SET status='REJECTED', result_source='PROFILE_CONTEXT_CHANGED',
+                       completed_at=?, result_detail='玩家资料已更新，删除已取消。' WHERE command_id=?""",
+                    (now, command_id),
+                )
+            row = venue_command(connection, command_id)
+            result_can_be_written = row["status"] == "PENDING"
         if result_can_be_written:
             connection.execute(
                 """
@@ -23227,8 +23309,13 @@ def insert_terminal_command(
     if connection.execute("SELECT 1 FROM terminal_command WHERE command_id = ?", (command_id,)).fetchone():
         raise VenueError("REQUEST_ID_CONFLICT", "这个请求编号已用于其他操作。")
     player_id = joining_profile_id(command_type, payload)
-    if player_id or command_type == PROFILE_DELETE_COMMAND:
-        player_id = player_id or payload["profile_id"]
+    if command_type == PROFILE_DELETE_COMMAND:
+        protected = other_venue_registrations(connection, "", created_at, protecting_delete=True)
+        if payload["profile_id"] in protected:
+            label = protected[payload["profile_id"]]
+            raise VenueError("PROFILE_REGISTERED", f"这名玩家在“{label}”仍有登记，请先处理登记再删除资料。")
+    if player_id:
+        refuse_superseded_deletions(connection, {player_id}, created_at)
         profile = connection.execute(
             "SELECT nickname FROM player_profile WHERE device_id = ? AND profile_id = ?",
             (current_app.config["PROFILE_SCOPE_ID"], player_id),
@@ -24285,6 +24372,7 @@ def take_terminal_offline_notices_for_period(
                     if venue_name
                     else f"现场终端已离线 {minutes} 分钟。",
                     "kind": "TERMINAL_OFFLINE",
+                    "venue_id": venue["venue_id"],
                 },
             )
         connection.execute(
@@ -24339,6 +24427,7 @@ def terminal_recovery_deliveries(
             "title": "现场终端已恢复连接",
             "body": prefix + "现场终端已重新连接服务端。",
             "kind": "TERMINAL_ONLINE",
+            "venue_id": venue["venue_id"],
         }
         management = [
             (subscription, sent)
@@ -24874,10 +24963,15 @@ def take_command_failures(
         subject = command_subject(row["command_type"], payload, context)
         reason = (row["result_detail"] or "").strip() or "现场终端未执行这项操作。"
         body = f"{title}·{subject}：{reason}" if subject else f"{title}：{reason}"
+        if len(instance_venues(source)) > 1:
+            venue = venue_by_id(source, venue_id)
+            body = f"“{venue['display_name'] or venue['venue_code']}”{body}"
         message = {
             "title": "操作未执行（测试同步）" if test else "操作未执行",
             "body": body,
             "kind": "COMMAND_FAILED",
+            "venue_id": venue_id,
+            "test": test,
             "command_id": row["command_id"],
             "topic": webpush.topic_header(row["command_id"], "command") if webpush else None,
         }
@@ -24938,6 +25032,8 @@ class ManagementPushJob:
                         "body": message["body"],
                         "kind": message["kind"],
                         "command_id": message.get("command_id"),
+                        "venue_id": message.get("venue_id"),
+                        "test": message.get("test", False),
                         "url": self.site_url,
                         "sent_at": int(time.time() * 1000),
                     }

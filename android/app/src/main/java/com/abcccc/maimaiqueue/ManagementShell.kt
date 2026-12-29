@@ -76,12 +76,13 @@ internal fun ManagementApp() {
             if (state.overview == null) state.refresh()
             while (true) {
                 delay(30_000L)
-                if (!state.loading) state.refresh()
+                if (state.directory != null && !state.listing && state.testSessionId == null) state.reloadDirectory()
+                if (!state.loading && (state.venueId != null || state.legacy)) state.refresh()
             }
         }
         val page = state.pages.lastOrNull()
         // A tab keeps its saved state (search text, scroll position) while a page covers it.
-        val tabStates = rememberSaveableStateHolder()
+        val tabStates = key(state.lookedAt) { rememberSaveableStateHolder() }
         BackHandler(enabled = page != null) { state.back() }
         Box(Modifier.fillMaxSize()) {
         // 查看测试数据 (1.4.0): a line over every tab and page. It keeps clear of the status bar,
@@ -91,15 +92,19 @@ internal fun ManagementApp() {
         if (testing) ManagementTestViewLine(state)
         Box(Modifier.weight(1f)) {
         // Everything a tab or page remembers belongs to the data it was read from.
-        key(state.testSessionId) {
+        key(state.lookedAt) {
         if (page != null) {
-            ManagementPageView(state, page)
+            key(page) { ManagementPageView(state, page) }
+        } else if (state.venueId == null && !state.legacy) {
+            ManagementVenueList(state, choosing = state.directory?.active?.isNotEmpty() == true, root = true)
         } else {
             Column(Modifier.fillMaxSize().background(PageBackground)) {
                 // The queue, profile and log tabs keep clear of the status bar themselves.
                 Box(Modifier.weight(1f).then(if (state.selectedTab == 3) Modifier.statusBarsPadding() else Modifier)) {
                     tabStates.SaveableStateProvider("tab-${state.selectedTab}-${state.testSessionId.orEmpty()}") {
-                        when (state.selectedTab) {
+                        if (state.unsynced && state.selectedTab != 3) {
+                            ManagementUnsynced(state)
+                        } else when (state.selectedTab) {
                             0 -> ManagementQueueTab(state)
                             1 -> ManagementProfilesTab(state)
                             2 -> ManagementLogsTab(state)
@@ -121,6 +126,12 @@ internal fun ManagementApp() {
 @Composable
 private fun ManagementPageView(state: ManagementState, page: ManagementPage) {
     when (page) {
+        ManagementPage.Choose -> ManagementVenueList(state, choosing = true)
+        ManagementPage.Venues -> ManagementVenueList(state, choosing = false)
+        ManagementPage.Instance -> ManagementVenueEditor(state, instance = true)
+        is ManagementPage.EditVenue -> ManagementVenueEditor(state, venue = page.venue)
+        is ManagementPage.Venue -> ManagementVenueDetails(state, page.id)
+        is ManagementPage.Usage -> ManagementVenueUsage(state, page.id, page.name)
         is ManagementPage.Profile -> ManagementProfilePage(state, page.profileId)
         is ManagementPage.ProfileField -> ManagementProfileFieldPage(state, page.profileId, page.field)
         is ManagementPage.Settings -> ManagementSettingsSectionPage(state, page.section, page.itemId)

@@ -6,6 +6,7 @@
 // { kind: 'profile', profileId }, { kind: 'profileField', profileId, field },
 // { kind: 'createProfile' }, { kind: 'settings', section, itemId },
 // { kind: 'install' }, { kind: 'notifications' }.
+import VenuePage from './VenuePage.vue'
 import QueueTab from './queue/QueueTab.vue'
 import ProfilesTab from './profiles/ProfilesTab.vue'
 import LogsTab from './logs/LogsTab.vue'
@@ -30,6 +31,8 @@ export const TABS = [
 ]
 
 export const PAGES = {
+  choose: VenuePage, venues: VenuePage, venue: VenuePage, newVenue: VenuePage,
+  editVenue: VenuePage, instance: VenuePage, venueUsage: VenuePage,
   reorder: ReorderPage,
   createRegistration: CreateRegistrationPage,
   batchCreate: BatchCreatePage,

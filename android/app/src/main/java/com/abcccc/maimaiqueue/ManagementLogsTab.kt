@@ -255,6 +255,7 @@ internal fun ManagementLogsTab(state: ManagementState) {
                 item(key = "header") {
                     Column(Modifier.fillMaxWidth()) {
                         TabPageHeader("操作日志", OperationIcon.LOG)
+                        VenuePickerLink(state)
                         // The server's queue log (read_queue_logs) plus, from this version, the
                         // terminal's own records (contract 八: settings, profile changes, system
                         // records, kept from public pages and stripped of contacts), so no longer

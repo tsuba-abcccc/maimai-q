@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>多机厅管理端 · 交互讨论稿</title>
+<link rel="stylesheet" href="../../public-site/src/manage/manage.css">
+<style>
+  body { overflow-wrap:anywhere }
+  .review { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 16px; border-bottom:1px solid var(--sep); background:#fff }
+  .review label { font-weight:600 }
+  .review select { flex:1; max-width:270px; min-width:0; height:32px; padding:0 8px; border:1px solid var(--sep); background:white; border-radius:8px }
+  .review button, .pick, .action { color:var(--blue); font-weight:500 }
+  .review button { margin-left:auto }
+  .review small { color:var(--text2); width:100% }
+  .m-app, .m-page { min-height:0 }
+  .m-side { height:calc(100dvh - 53px) }
+  .pick { display:flex; align-items:center; gap:5px; min-height:44px; font-size:12.9px }
+  .m-side .pick { margin:0 10px 8px; text-align:left }
+  .pick span { overflow-wrap:anywhere }
+  .group-line { display:flex; width:100%; padding:12px 14px; min-height:56px; align-items:center; gap:12px }
+  .group-line>span:first-child { flex:1 }
+  .group-line .m-row-title { font-size:14.62px; font-weight:500 }
+  .group-line[aria-current=true] { color:var(--blue) }
+  .muted, .group-line .m-row-text { color:var(--text2); display:block }
+  .danger { color:var(--noshow) }
+  .fact { display:flex; align-items:center; gap:5px }
+  .card { margin-top:12px; padding:12px; background:white; border-radius:16px; min-width:0 }
+  .card h3 { font-size:17.2px; font-weight:600; margin:0 4px }
+  .nav { display:flex; align-items:center; gap:8px; justify-content:space-between }
+  .notice { margin-top:14px; font-size:12.04px; line-height:20px; color:var(--text2) }
+  .m-page-wrap { padding-bottom:48px }
+  .m-sheet { max-width:520px }
+  .m-detail-row-value { min-width:0 }
+  .m-venue-line { margin-top:0 }
+  .m-sheet [data-code] { font-variant-numeric:tabular-nums; text-align:center; font-size:32px; font-weight:600; margin:20px 0; letter-spacing:.08em }
+  .m-row-title, .m-row-text { line-height:1.6 }
+  .m-bottom-bar>.m-bar-button { margin:0 auto }
+  @media (min-width:900px) {
+    .review small { width:auto }
+    .m-tab-main>.pick { display:none }
+    .cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px }
+    .m-main .m-tab-main.narrow { max-width:816px; margin:auto }
+  }
+  @media (max-width:899px) { .m-side{display:none} }
+</style>
+<header class="review">
+  <label for="scene">阶段 3 讨论稿</label>
+  <select id="scene" aria-label="查看场景">
+    <option value="queue">日常管理</option><option value="choose">选择机厅</option>
+    <option value="settings">设置</option><option value="manage">机厅管理</option>
+    <option value="create">新建机厅</option><option value="disable">暂不能停用</option>
+    <option value="release">解除绑定</option><option value="issued">重新注册凭证</option>
+    <option value="again">补发凭证</option><option value="empty">尚未同步</option>
+    <option value="none">没有启用的机厅</option><option value="usage">机厅使用情况</option>
+  </select>
+  <button data-go="reset">重置</button>
+  <small>虚构数据。仅演示机厅相关操作，表单使用示例值。</small>
+</header>
+<div id="view"></div>
+<script>
+// 图标路径取自 public-site/src/manage/icons.js，便于从本地文件打开讨论稿。
+const paths = {
+  "queue-tab": [
+    [
+      "M5 3.5 h14 a2 2 0 0 1 2 2 v3 a2 2 0 0 1 -2 2 h-14 a2 2 0 0 1 -2 -2 v-3 a2 2 0 0 1 2 -2 z",
+      1
+    ],
+    [
+      "M3.5 15h17M3.5 20h11",
+      1
+    ]
+  ],
+  "settings-tab": [
+    [
+      "M10.08 4.85 L10.47 2.32 L13.53 2.32 L13.92 4.85 A7.4 7.4 0 0 1 15.70 5.59 L17.76 4.07 L19.93 6.24 L18.41 8.30 A7.4 7.4 0 0 1 19.15 10.08 L21.68 10.47 L21.68 13.53 L19.15 13.92 A7.4 7.4 0 0 1 18.41 15.70 L19.93 17.76 L17.76 19.93 L15.70 18.41 A7.4 7.4 0 0 1 13.92 19.15 L13.53 21.68 L10.47 21.68 L10.08 19.15 A7.4 7.4 0 0 1 8.30 18.41 L6.24 19.93 L4.07 17.76 L5.59 15.70 A7.4 7.4 0 0 1 4.85 13.92 L2.32 13.53 L2.32 10.47 L4.85 10.08 A7.4 7.4 0 0 1 5.59 8.30 L4.07 6.24 L6.24 4.07 L8.30 5.59 A7.4 7.4 0 0 1 10.08 4.85 z",
+      1
+    ],
+    [
+      "M9 12 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0",
+      1
+    ]
+  ],
+  "log": [
+    [
+      "M7 3 h8 l4 4 v12 a2 2 0 0 1 -2 2 H7 a2 2 0 0 1 -2 -2 V5 a2 2 0 0 1 2 -2 z",
+      1
+    ],
+    [
+      "M15 3 v4 h4 M9 12 h6 M9 16 h4",
+      1
+    ]
+  ],
+  "profile-library": [
+    [
+      "M5.6 8 a3.4 3.4 0 1 0 6.8 0 a3.4 3.4 0 1 0 -6.8 0",
+      1
+    ],
+    [
+      "M2.8 20 v-0.8 a5.2 5.2 0 0 1 5.2 -5.2 h2 a5.2 5.2 0 0 1 5.2 5.2 v0.8",
+      1
+    ],
+    [
+      "M15.6 4.75 a3.4 3.4 0 0 1 0 6.5 M18.2 14.5 a5.2 5.2 0 0 1 3.4 4.7 v0.8",
+      1
+    ]
+  ],
+  "chevron": [
+    [
+      "M9 5 l7 7 l-7 7",
+      1
+    ]
+  ],
+  "chevron-down": [
+    [
+      "M6 9 l6 6 l6 -6",
+      1
+    ]
+  ],
+  "plus": [
+    [
+      "M12 5v14M5 12h14",
+      1
+    ]
+  ],
+  "back": [
+    [
+      "M19 12 H5",
+      1
+    ],
+    [
+      "M12 19 l-7 -7 l7 -7",
+      1
+    ]
+  ],
+  "check": [
+    [
+      "M5.4 13.0 L9.9 18.0 L18.6 6.0",
+      1
+    ]
+  ]
+}
+const icon = (key, size=18, cls='') => `<svg class="m-icon ${cls}" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths[key].map(([d,o]) => `<path d="${d}" opacity="${o}"/>`).join('')}</svg>`
+const view = document.getElementById('view')
+const scene = document.getElementById('scene')
+const tabs = [['queue','排队状态','queue-tab'], ['players','玩家资料库','profile-library'], ['logs','操作日志','log'], ['settings','设置','settings-tab']]
+const button = (go, text, cls='action') => `<button class="${cls}" data-go="${go}">${text}</button>`
+const back = go => button(go, icon('back')+'返回','m-back')
+const group = content => `<div class="m-group">${content}</div>`
+const section = (title,content) => `<div class="m-section-label">${title}</div>`+group(content)
+const note = text => `<div class="notice">${text}</div>`
+const row = (title,value='',go='',tone='') => {
+  const inner = `<span class="m-detail-row-label ${tone} fact">${title}</span><span class="m-detail-row-value">${value}</span>`
+  return go ? button(go,inner+icon('chevron',14,'m-chevron'),'m-detail-row') : `<div class="m-detail-row">${inner}</div>`
+}
+const item = (go,name,desc,selected=false,choice=false) => `<button class="group-line" data-go="${go}" aria-current="${selected}"><span><span class="m-row-title">${name}</span><span class="m-row-text">${desc}</span></span>${choice ? (selected ? icon('check',22) : '') : icon('chevron',14,'muted')}</button>`
+const primary = (go,text,danger=false) => button(go,text,'m-bar-button'+(danger?' is-danger':''))
+const footer = (go,text) => `<div class="m-bottom-bar">${primary(go,text)}</div>`
+const page = (title,body,previous,action='') => `<div class="m-page"><div class="m-page-wrap"><div class="nav">${previous?back(previous):'<span></span>'}${action}</div><h1 class="m-page-title">${title}</h1>${body}</div></div>`
+const sheet = (title,body,yes,label,cancel,danger=false) => `<div class="m-scrim"><div class="m-sheet" role="dialog" aria-modal="true" aria-label="${title}"><div class="m-sheet-handle"></div><h2 class="m-sheet-title">${title}</h2>${body}<div class="m-sheet-primary">${primary(yes,label,danger)}</div>${cancel ? button(cancel,'取消','m-text-link'):''}</div></div>`
+const places = [
+  {name:'星港广场店',city:'杭州',code:'C7K2FA38',status:'现场终端在线',enabled:true},
+  {name:'运河店',city:'杭州',code:'K4MN7XQ3',status:'现场终端离线',enabled:true},
+  {name:'湖滨店',city:'杭州',code:'J2HV5CD8',status:'尚未同步',enabled:true},
+  {name:'城南店',city:'绍兴',code:'W8S7E3AF',status:'尚未同步',enabled:false}
+]
+let needsChoice=false, current=0, target=0, tab='queue', released=false, empty=false, copied=false, issued=0
+const nameAt = i => places[i].name
+const active = i => !empty && places[i].enabled
+const pick = () => places.filter(p=>p.enabled).length<2 ? '<span class="pick muted">'+nameAt(current)+'</span>' : button('choose',`<span>${nameAt(current)}</span>${icon('chevron-down',15)}`,'pick m-venue-line')
+function directory(selecting) {
+  const list = enabled => places.map((p,i) => {
+    if (active(i)!==enabled) return ''
+    const area = p.city+'　'+p.code
+    const status = i===current && enabled ? '当前机厅' : ''
+    return item((selecting?'use':'detail')+i,p.name,area+(status&&!selecting?'　'+status:''),selecting&&!needsChoice&&i===current,selecting)
+  }).join('')
+  if (selecting) return page('选择机厅',(needsChoice ? note('原机厅已停用。请重新选择机厅。') : '')+group(list(true)),needsChoice?'':tab)
+  const on=list(true), off=list(false)
+  return page('机厅管理',(on ? section('已启用',on) : note('暂无启用的机厅。请启用已有机厅，或新建机厅。'))+
+    (off?section('已停用',off):'')+section('服务端',row('服务端信息','星港游戏中心','instance'))+
+    (empty?button('reset','返回示例首页','m-text-link'):''),
+    empty?'':'settings',button('create',icon('plus',17)+'新建机厅','fact action'))
+}
+function machine(id,playing,waiting) {
+  const pos = (names,now) => `<div class="m-position-row ${now?'is-playing':''}"><div class="m-position-label"><b>${now?'游玩位置':'等待位置 1'}</b>${now?'<span>已游玩 6 分钟</span>':''}</div><div class="m-tiles">${names.map(n=>`<span class="m-tile ${names.length===1?'is-alone':''}"><span class="m-tile-name">${n}</span><span class="m-tile-small muted">${names.length===1?'单人游玩':'共同游玩'}</span></span>`).join('')}</div></div>`
+  return `<div class="card"><h3>机台 ${id}</h3>${pos(playing,true)}${waiting.length?pos(waiting,false):''}</div>`
+}
+function home() {
+  const [,label,key]=tabs.find(([t])=>t===tab)
+  const title=tab==='queue'?'排队登记':label
+  let content=`<div class="m-tab-header"><h1 class="m-tab-header-title has-icon">${['players','logs'].includes(tab)?icon(key):''}${title}</h1></div>`+pick()
+  const v=places[current]
+  if (tab==='settings') {
+    content+=section('机厅',row('机厅管理','', 'manage'))
+    if(current<2) content+=section('现场终端',row('终端状态',current===0?'在线':'离线')+row('机厅与终端名称',v.name)+row('界面大小','100%'))+
+      section('登记排队',row('开启登记排队','<span class="m-switch is-on"></span>')+row('营业时间','10:00 至 22:00'))+section('机台',row('机台设置','2 台机台'))
+    else content+=note('现场终端尚未同步。首次同步后可在这里调整设置。')
+  } else if (current>1) {
+    content+=note('现场终端尚未同步。')+button('detail'+current,'查看机厅信息','m-text-link is-start')
+  } else if (tab==='queue') {
+    content+= current===0 ? `<div class="m-count-line">现场终端在线　2 台机台　共 5 份登记</div><div class="cards">${machine('A',['北川','青禾'],['星野'])}${machine('B',['小夏','木木'],[])}</div>` :
+      `<div class="m-count-line danger">现场终端离线</div>`+note('页面显示上次同步时的队列状态。')+group(row('机台 A','暂无登记')+row('机台 B','暂无登记'))
+  } else if(tab==='players') {
+    content+=note('本服务端的所有机厅共用玩家资料。')+group(item('profile','北川','玩家编号 102835'))
+  } else content+=section(v.name,row('开启登记排队','10:00')+row('更改设置','09:58'))
+  return `<div class="m-tab-main ${tab==='queue'?'':'narrow'}">${content}</div>`
+}
+function details() {
+  const v=places[target]
+  const terminal = !empty && (target===0 || (target===1 && !released))
+  let content = section('机厅信息',row('机厅编号',v.code)+row('城市',v.city)+row('状态',active(target)?'已启用':'已停用')+
+    row('编辑机厅信息','','edit','is-blue'))
+  if(terminal) content+=section('现场终端',item('device','前台平板',target===0?'在线　正在同步队列':'离线　上次联系于 09:32'))
+  else if(target===1&&released) content+=section('待重新注册',row('终端 K8Q6','补发凭证','again'))
+  else content+=section('现场终端',row('已绑定的终端','暂无'))+note(active(target)?'请在现场终端上选择这个机厅并完成注册。':'启用后，可在现场终端上选择这个机厅并完成注册。')
+  if(terminal) content+=section('排队状态',row('上次同步',target===0?'刚刚':'09:32')+row('登记',target===0?'5 份':'0 份')+row('等待处理的操作',target===0?'1 项':'0 项'))
+  content+=group(active(target)?row('停用机厅','','disable','is-danger'):row('启用机厅','','enable','is-blue'))
+  return page(v.name,content,'manage')
+}
+function editor(create) {
+  const v=create?{name:'东站店',city:'杭州'}:places[target]
+  const field=(label,value,hint='')=>`<label class="m-section-label">${label}</label><div class="m-field"><input aria-label="${label}" readonly value="${value}" placeholder="${hint}"></div>`
+  const choice = (selected,go,text) => button(go,`<span class="m-radio ${selected?'is-on':''}"></span><span>${text}</span>`,'m-radio-row')
+  const options=choice(!copied,'default','使用默认设置')+choice(copied,'copy','从已有机厅复制设置')+(copied?row('来源机厅','星港广场店'):'')
+  return page(create?'新建机厅':'编辑机厅信息',
+    field('机厅名称',v.name)+field('城市',v.city,'选填')+field('机厅简介','','选填')+
+    (create?section('初始设置',options)+
+    (copied?note('复制营业时间、机台及玩家排队操作设置。限制名单、终端、登记和历史记录都不会复制。'):'')+
+    note('新机厅创建后处于停用状态。启用后，玩家才能选择它。'):'')+
+    `<div style="height:64px"></div>`+footer(create?'created':'detail'+target,create?'创建机厅':'保存'),create?'manage':'detail'+target)
+}
+function profile(usage) {
+  if(usage) return page('机厅使用情况',note('北川　玩家编号 102835')+
+    group(row('常去机厅','星港广场店'))+section('使用次数',row('星港广场店','18 次')+row('运河店','6 次'))+
+    section('最近到访',row('星港广场店','12 月 28 日 19:36')+row('运河店','12 月 24 日 14:20'))+
+    note('仅显示有记录的到访。'),'profile')
+  return page('北川',note('玩家编号 102835')+section('资料与偏好',row('昵称','北川')+row('机厅使用情况','常去星港广场店','usage'))+
+    note('所有机厅共用这份玩家资料。修改资料会影响所有机厅。')+section(nameAt(current),row('允许使用移动设备操作队列','<span class="m-switch is-on"></span>')),'players')
+}
+function popup(route){
+  const v=places[target]
+  if(route==='disable'){
+    if(target===0) return sheet('暂不能停用“星港广场店”',note('仍有 5 份登记和 1 项操作等待处理，现场终端仍在线。')+note('请先处理登记和等待中的操作，确认同步完成，再停止现场终端同步。'),'detail0','知道了')
+    return sheet('停用“'+v.name+'”？',note((places.filter(p=>p.enabled).length===1?'这是最后一家启用的机厅。停用后，玩家将没有可用的机厅。':'停用后，玩家无法再进入这个机厅。')+'机厅资料和历史记录会保留。'),'disabled','停用机厅','detail'+target,true)
+  }
+  if(route==='enable') return sheet('启用“'+v.name+'”？',note('启用后，玩家可以选择这个机厅。旧版客户端可能无法选择机厅，请确认已完成更新。'),'enabled','启用机厅','detail'+target)
+  if(route==='busy') return sheet('暂不能解除绑定',note('“星港广场店”仍有 5 份登记和 1 项操作等待处理。请先完成同步，再让前台平板停止同步。'),'device','知道了')
+  if(route==='release') return sheet('解除与“运河店”的绑定？',note('前台平板　终端编号 K8Q6')+note('解除后，这台终端需要重新注册。原机厅的队列、操作和授权不会随终端转移。'),'issued','解除绑定','device',true)
+  if(route==='again') return sheet('补发重新注册凭证？',note('运河店　终端编号 K8Q6')+note('原凭证将立即失效。'),'issued','补发凭证','detail1')
+  if(route==='issued') return sheet('重新注册凭证',note('请在终端 K8Q6 上输入以下凭证。')+`<div data-code>${issued%2?'3268 5041':'8417 2056'}</div>`+note('15 分钟内有效，只能使用一次。关闭后可在“运河店”的“待重新注册”中补发。'),'detail1','完成')
+  return ''
+}
+function render(route,demo=false) {
+  if(route==='reset') { location.reload(); return }
+  if(demo) {
+    empty=route==='none'; needsChoice=false; current=0; tab='queue'; released=false; copied=false
+    if(['again','release','issued'].includes(route)) {target=1; released=route!=='release'; current=0}
+    if(route==='disable') {current=0; target=0}
+    if(['queue','usage','settings','choose'].includes(route)) current=0
+    if(route==='empty') {current=2; route='queue'}
+    if(['disable','release','issued','again','manage','create','none'].includes(route)) tab='settings'
+    if(route==='usage') tab='players'
+    places.splice(4); places.forEach((p,i)=>p.enabled=!empty&&i<3)
+  }
+  if(route==='none') route='manage'
+  if(route==='issued') {released=true; issued++}
+  if(route.startsWith('use')) {needsChoice=false; current=Number(route.slice(3)); route=tab}
+  if(route==='default'||route==='copy') {copied=route==='copy'; route='create'}
+  if(route==='created'){
+    target=places.findIndex(p=>p.code==='F9P4ZR75')
+    if(target===-1) target=places.push({name:'东站店',city:'杭州',code:'F9P4ZR75',enabled:false})-1
+    route='detail'+target
+  }
+  if(route==='enabled'||route==='disabled'){
+    const enabling=route==='enabled'
+    places[target].enabled=enabling
+    if(enabling&&empty){places.forEach((p,i)=>p.enabled=i===target);empty=false;current=target}
+    if(!enabling&&current===target) {empty=!places.some(p=>p.enabled); needsChoice=!empty; route=empty?'manage':'choose'}
+    else route='detail'+target
+  }
+  const isTab=tabs.some(([t])=>t===route)
+  if(isTab)tab=route
+  if(route.startsWith('detail'))target=Number(route.slice(6))
+  const dialog=popup(route)
+  const device=() => page('前台平板',section('终端信息',row('所属机厅',nameAt(target))+row('终端编号',target===0?'A3C4':'K8Q6')+row('状态',target===0?'在线':'离线'))+
+    group(row('解除绑定','',target===0?'busy':'release','is-danger')),'detail'+target)
+  const body= isTab?home() : route==='choose'?directory(true) : route==='manage'?directory(false) :
+    route==='instance'?page('服务端信息',group(row('服务端名称','星港游戏中心')+row('服务端编号','EM2UN3JC')+row('访问地址','queue.example.test')),'manage') :
+    ['edit','create'].includes(route)?editor(route==='create') : ['profile','usage'].includes(route)?profile(route==='usage') :
+    ['device','release','busy'].includes(route)?device():details()
+  const navigation=side=>tabs.map(([t,label,key])=>button(t,icon(key,side?20:26)+label,(side?'m-side-item':'m-tab')+(tab===t&&isTab?' is-on':''))).join('')
+  view.innerHTML=`<div class="m-app is-wide-ready"><aside class="m-side"><div class="m-side-brand">maimai Q 管理端</div>${!empty&&!needsChoice?pick()+navigation(true):''}</aside><main class="m-main">${body}</main>${isTab?'<nav class="m-tabbar">'+navigation(false)+'</nav>':''}</div>${dialog}`
+  if(!demo) scene.value=Array.from(scene.options).some(o=>o.value===route)?route:route==='profile'||tab==='players'&&isTab?'usage':isTab?'queue':'manage'
+  if(!dialog) window.scrollTo(0,0)
+  if(dialog) view.querySelector('.m-app').inert=true
+}
+document.addEventListener('click',event=>{
+  const btn=event.target.closest('[data-go]')
+  if(btn&&(btn.dataset.go==='reset'||!view.querySelector('[role=dialog]')||btn.closest('[role=dialog]')))render(btn.dataset.go)
+})
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape') [...view.querySelectorAll('[role=dialog] button')].at(-1)?.click()
+})
+scene.onchange=()=>render(scene.value,true)
+render('queue')
+</script>
+</html>

@@ -64,7 +64,7 @@ self.addEventListener('push', (event) => {
   }
   const kind = typeof data.kind === 'string' ? data.kind : ''
   const tag = kind === 'TERMINAL_OFFLINE' || kind === 'TERMINAL_ONLINE'
-    ? 'manage-terminal'
+    ? `manage-terminal-${data.venue_id || 'legacy'}`
     : kind === 'COMMAND_FAILED' && data.command_id ? `manage-command-${data.command_id}` : undefined
   event.waitUntil(self.registration.showNotification(data.title || 'maimai Q 管理端', {
     body: data.body || '',
@@ -72,7 +72,7 @@ self.addEventListener('push', (event) => {
     renotify: Boolean(tag),
     icon: '/manage/icons/icon-192.png',
     timestamp: Number(data.sent_at) || Date.now(),
-    data: { url: typeof data.url === 'string' ? data.url : '' }
+    data: { url: typeof data.url === 'string' ? data.url : '', venueId: data.venue_id, test: data.test }
   }))
 })
 
@@ -90,15 +90,10 @@ function notificationTarget(url) {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   const target = notificationTarget(event.notification.data?.url)
-  event.waitUntil((async () => {
-    // A console already open on this device is brought forward instead of opening another.
-    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-    for (const client of windows) {
-      const url = new URL(client.url)
-      if (url.origin !== target.origin || !url.pathname.startsWith('/manage/')) continue
-      await client.focus()
-      return
-    }
-    await self.clients.openWindow(target.href)
-  })())
+  const { venueId, test } = event.notification.data || {}
+  if (venueId) target.searchParams.set('venue_id', venueId)
+  else target.searchParams.set('choose_venue', '1')
+  if (test) target.searchParams.set('test_notice', '1')
+  // A notification must not change the venue or discard drafts in an open tab.
+  event.waitUntil(self.clients.openWindow(target.href))
 })

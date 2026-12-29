@@ -161,6 +161,10 @@ function unbind() {
       <div class="m-profile-head-detail"><DotText :text="joinDetail(profile.publicPlayerId ? `玩家编号 ${profile.publicPlayerId}` : '', `资料第 ${profile.profileRevision} 版`)" /></div>
     </div>
 
+    <template v-if="state.instance">
+      <PageNote v-if="state.venues.length > 1" text="所有机厅共用这份玩家资料。修改或删除资料会影响所有机厅。" />
+      <RowGroup><ProfileDetailRow label="机厅使用情况" :enabled="canOperate()" @click="open({kind:'venueUsage', id:profile.id, name:profile.nickname})" /></RowGroup>
+    </template>
     <SectionLabel text="资料与偏好" />
     <RowGroup>
       <ProfileDetailRow label="昵称和性别" :value="`${profile.nickname}·${genderWord(profile.gender)}`" :enabled="editable" @click="openField(PROFILE_FIELD_NICKNAME)" />
@@ -210,7 +214,7 @@ function unbind() {
 
   <AppSheet v-if="profile && sheet === 'delete'" label="删除玩家资料？" @close="sheet = null">
     <SheetTitle title="删除玩家资料？" />
-    <SheetText :text="`确认后，“${profile.nickname}”的玩家资料会被删除，玩家账户和现有登录会话也会失效。这份资料仍有登记在排队时，现场终端会拒绝删除。`" />
+    <SheetText :text="`确认后，所有机厅共用的“${profile.nickname}”的玩家资料会被删除，玩家账户和现有登录会话也会失效。这份资料仍有登记在排队时，现场终端会拒绝删除。`" />
     <SheetNotice text="此操作无法撤销。" danger />
     <SheetActions confirm-text="删除玩家资料" danger :enabled="deletable" @confirm="deleteProfile" @cancel="sheet = null" />
   </AppSheet>

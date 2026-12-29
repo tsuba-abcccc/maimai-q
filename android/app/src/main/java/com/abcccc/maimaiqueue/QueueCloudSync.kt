@@ -809,6 +809,9 @@ internal class HttpQueueStatePublisher(
     }
 }
 
+internal fun isRefusedProfileDeletion(result: JSONObject): Boolean =
+    result.optString("type") == "DELETE_PLAYER_PROFILE" && result.optString("status") == "REJECTED"
+
 internal class HttpQueueCommandClient(
     context: Context,
     queueStatusEndpoint: String,
@@ -1140,6 +1143,11 @@ internal class HttpQueueCommandClient(
     )
 
     /** Results not yet acknowledged, by command id: kept for this run of the app only. */
+    // A successful HTTP exchange can still report that a new registration cancelled the delete.
+    // Replayed receipts use the same path. The next full profile read repairs all such deletions.
+    private val refusedDeletion = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    fun takeRefusedDeletion(): String? = refusedDeletion.getAndSet(null)
+
     private val undeliveredResults = java.util.concurrent.ConcurrentHashMap<String, UndeliveredResult>()
 
     override suspend fun resendUndeliveredResults() {
@@ -1440,6 +1448,12 @@ internal class HttpQueueCommandClient(
         try {
             connection.outputStream.use { it.write(body) }
             requireSuccessfulResponse(connection)
+            if (applied && connection.responseCode == 200) {
+                val result = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (result.isNotBlank() && isRefusedProfileDeletion(JSONObject(result))) {
+                    refusedDeletion.set(commandId)
+                }
+            }
         } finally {
             connection.disconnect()
         }

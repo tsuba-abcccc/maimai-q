@@ -33,6 +33,13 @@ export class ManageNetworkError extends Error {
   }
 }
 
+let venueId = null
+let contextSerial = 0
+export function setVenue(id) {
+  venueId = id
+  contextSerial += 1
+}
+
 let csrfToken = ''
 let unauthorizedHandler = null
 /** 查看测试数据 (1.4.0): the test sync every request names; null for the venue's own data. */
@@ -55,6 +62,7 @@ export function onUnauthorized(handler) {
 /** The test sync the requests name from now on (查看测试数据); null for the venue's data. */
 export function setTestSession(sessionId) {
   testSessionId = sessionId || null
+  contextSerial += 1
 }
 
 /**
@@ -65,7 +73,7 @@ export function onTestEnded(handler) {
   testEndedHandler = handler
 }
 
-function requestId() {
+export function requestId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
     const random = Math.random() * 16 | 0
@@ -80,6 +88,8 @@ async function request(url, { method = 'GET', body, session = false, venue = fal
   if (body !== undefined) headers['Content-Type'] = 'application/json; charset=utf-8'
   if (method !== 'GET' && csrfToken) headers['X-CSRF-Token'] = csrfToken
   // The sign-in and the notification settings are the venue's, test or not ([session], [venue]).
+  const serial = contextSerial
+  if (!session && !venue && venueId) headers['X-Queue-Venue-ID'] = venueId
   const named = session || venue ? null : testSessionId
   if (named) headers[TEST_SESSION_HEADER] = named
   let response
@@ -106,6 +116,7 @@ async function request(url, { method = 'GET', body, session = false, venue = fal
       data = {}
     }
   }
+  if (!session && contextSerial !== serial) throw new ManageApiError(409, '机厅已切换。', 'CONTEXT_CHANGED')
   if (!response.ok) {
     const message = (typeof data.error === 'string' && data.error.trim()) ||
       `服务端返回错误（HTTP ${response.status}），请稍后重试。`
@@ -142,6 +153,25 @@ export function signIn(token, remember) {
 
 export function signOut() {
   return request(`${MANAGEMENT}/session`, { method: 'DELETE', session: true })
+}
+
+// Instance-level routes use explicit path IDs. Never attach the queue opened behind the page.
+export async function directory() {
+  const data = await request(`${MANAGEMENT}/venues`, { venue: true })
+  if (!data.instance?.instance_id || !Array.isArray(data.venues) ||
+    !data.venues.every((v) => v.id && v.code && ['ACTIVE','DISABLED'].includes(v.status))) {
+    throw new ManageApiError(502, '无法读取机厅列表，请检查服务端版本。')
+  }
+  return data
+}
+
+export function venueRequest(path, method = 'GET', body) {
+  if (testSessionId) throw new ManageApiError(409, '请先返回正式数据。')
+  return request(`${MANAGEMENT}/${path}`, { method, body, venue: true })
+}
+
+export function venueUsage(profileId) {
+  return request(`${MANAGEMENT}/profiles/${encodeURIComponent(profileId)}/venue-usage`)
 }
 
 // --- reading ----------------------------------------------------------------------------------

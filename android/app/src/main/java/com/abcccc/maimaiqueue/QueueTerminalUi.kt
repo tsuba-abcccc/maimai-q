@@ -6199,6 +6199,7 @@ internal fun RegistrationApp() {
                 val nowMillis = System.currentTimeMillis()
                 // While a claim shows the code for creating a profile on a phone, every 5 s rather than 30.
                 if (
+                    queueCommandClient.takeRefusedDeletion() != null ||
                     nowMillis >= nextCloudProfileRefreshAtMillis ||
                     claimCreationKnownProfileIds != null &&
                     playerProfileCreationSession != null &&
@@ -6499,8 +6500,15 @@ internal fun RegistrationApp() {
                                         completeRemoteCommand(id, applied, detail)
                                     }
                                 )
-                                outcome.deletedProfile?.let {
-                                    onRemotePlayerProfileDeleted(it, command.managementLogSource)
+                                val refused = queueCommandClient.takeRefusedDeletion()
+                                if (refused != null) nextCloudProfileRefreshAtMillis = 0L
+                                outcome.deletedProfile?.let { deleted ->
+                                    if (refused == command.commandId) {
+                                        // Match the local disk so reconciliation persists the server's original ID.
+                                        playerProfiles = playerProfiles.filterNot { it.id == deleted.id }
+                                    } else {
+                                        onRemotePlayerProfileDeleted(deleted, command.managementLogSource)
+                                    }
                                 }
                                 if (outcome.persistenceFailed) {
                                     localWriteFailureDetail = outcome.detail

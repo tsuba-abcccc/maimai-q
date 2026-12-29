@@ -250,6 +250,14 @@ internal fun ManagementSettingsTab(state: ManagementState) {
                 .padding(bottom = 24.dp)
         ) {
             TabPageHeader("设置")
+            VenuePickerLink(state)
+            if (state.directory != null && state.testSessionId == null) {
+                SectionLabel("机厅")
+                RowGroup {
+                    DetailRow("机厅管理", "") { state.open(ManagementPage.Venues) }
+                }
+                if (state.unsynced) PageNote("现场终端尚未同步。首次同步后可在这里调整设置。")
+            }
             if (overview == null) {
                 if (state.loading) {
                     Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
@@ -258,7 +266,7 @@ internal fun ManagementSettingsTab(state: ManagementState) {
                 }
                 // Without data only the connection can be looked at.
                 RowGroup(top = 14.dp) {
-                    DetailRow("连接", "未连接") { state.open(ManagementPage.Connect) }
+                    DetailRow("连接", if (state.unsynced) "已连接" else "未连接") { state.open(ManagementPage.Connect) }
                 }
                 return@Column
             }

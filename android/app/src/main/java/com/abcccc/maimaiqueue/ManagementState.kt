@@ -55,6 +55,12 @@ internal data class ManagementOperationLabel(
 
 /** A page over the tabs, opened by a row or a button; 返回 closes it. */
 internal sealed interface ManagementPage {
+    data object Choose : ManagementPage
+    data object Venues : ManagementPage
+    data object Instance : ManagementPage
+    data class Venue(val id: String) : ManagementPage
+    data class EditVenue(val venue: ManagedVenue? = null) : ManagementPage
+    data class Usage(val id: String, val name: String) : ManagementPage
     data class Profile(val profileId: String) : ManagementPage
     data class ProfileField(val profileId: String, val field: String) : ManagementPage
     data class Settings(val section: String, val itemId: String? = null) : ManagementPage
@@ -71,7 +77,7 @@ internal sealed interface ManagementPage {
 
 /** An operation sent to the terminal that has not been answered yet (the spinner on its tile). */
 internal data class ManagementPendingOperation(
-    val commandId: String?,
+    var commandId: String?,
     val label: ManagementOperationLabel,
     val keys: Set<String>,
     val sentAtMillis: Long
@@ -227,11 +233,96 @@ internal class ManagementState(
         }
     }
 
+    var directory by mutableStateOf<ManagementDirectory?>(null)
+        private set
+    var venueId by mutableStateOf<String?>(null)
+        private set
+    var legacy by mutableStateOf(false)
+        private set
+    var unsynced by mutableStateOf(false)
+        private set
+    var directoryError by mutableStateOf<String?>(null)
+        private set
+    var listing by mutableStateOf(false)
+        private set
+    val canChoose get() = testSessionId == null && (directory?.active?.size ?: 0) > 1
+    val currentVenue get() = directory?.venues?.find { it.id == venueId }
+    private var directoryRead = 0
+    private var refreshRead = 0
+
+    fun instanceApi(): ManagementApi {
+        check(testSessionId == null)
+        return ManagementApi(endpoint, token)
+    }
+
+    fun reloadDirectory() {
+        if (!configured || testSessionId != null) return
+        val request = ++directoryRead
+        val generation = dataGeneration
+        val service = instanceApi()
+        listing = true
+        scope.launch {
+            try {
+                val next = service.readDirectory()
+                if (generation != dataGeneration || request != directoryRead) return@launch
+                val previous = directory
+                val key = "management.venue.$endpoint.${next.id}"
+                val saved = venueId ?: preferences.getString(key, null)
+                val replaced = previous != null && previous.id != next.id
+                if (replaced) preferences.edit().putString(key, "").apply()
+                val id = if (replaced) null else selectedManagementVenue(next.active, saved)
+                directory = next
+                directoryError = if ((saved != null && id == null) || replaced)
+                    "原机厅已停用或无法访问，请重新选择机厅。" else null
+                serverUnreachable = false
+                if (previous == null || replaced || id != venueId) useVenue(id)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (generation != dataGeneration || request != directoryRead) return@launch
+                if (directory == null && (error as? ManagementApiException)?.statusCode == 404) {
+                    val old = runCatching { service.fetchOverview() }.getOrNull()
+                    if (generation != dataGeneration || request != directoryRead) return@launch
+                    if (old != null && old.queueId.isNotBlank()) {
+                        legacy = true
+                        overview = old
+                        directoryError = null
+                        return@launch
+                    }
+                }
+                directoryError = failureText(error, "暂时无法读取机厅列表。")
+                if (error is java.io.IOException) serverUnreachable = true
+            } finally {
+                if (request == directoryRead) listing = false
+            }
+        }
+    }
+
+    fun chooseVenue(id: String) {
+        if (serverUnreachable) return
+        if (testSessionId != null || pending.any { it.commandId == null }) {
+            fail("请等待当前操作提交完成，或返回正式数据后再切换机厅。")
+            return
+        }
+        if (id == venueId) return back()
+        if (directory?.active?.none { it.id == id } != false) return
+        directoryError = null
+        useVenue(id)
+    }
+
+    private fun useVenue(id: String?) {
+        venueId = id
+        val key = "management.venue.$endpoint.${directory?.id}"
+        if (id != null) preferences.edit().putString(key, id).apply()
+        banner = null
+        switchData(null)
+    }
+
     fun api(): ManagementApi {
         val looking = testSessionId
-        return ManagementApi(endpoint, token, looking) {
+        val generation = dataGeneration
+        return ManagementApi(endpoint, token, looking, venueId) {
             // From the network thread; back here, and only while that test is still looked at.
-            scope.launch { if (testSessionId == looking) leaveTest(ended = true) }
+            scope.launch { if (generation == dataGeneration && testSessionId == looking) leaveTest(ended = true) }
         }
     }
 
@@ -256,6 +347,9 @@ internal class ManagementState(
     private fun switchData(sessionId: String?) {
         testSessionId = sessionId
         dataGeneration += 1
+        listing = false
+        loading = false
+        unsynced = false
         // Nothing of the other side stays: its pages, its queue, its operations still followed.
         overview = null
         pages = emptyList()
@@ -266,7 +360,7 @@ internal class ManagementState(
         playerQueueActionsLoadError = null
         playerQueueActionsLoading = false
         if (banner?.kind == BannerKind.RUNNING) banner = null
-        refresh()
+        if (venueId != null || legacy) refresh()
     }
 
     fun open(page: ManagementPage) {
@@ -292,24 +386,50 @@ internal class ManagementState(
             .putString(MANAGEMENT_ENDPOINT_KEY, endpoint)
             .putString(MANAGEMENT_TOKEN_KEY, token)
             .apply()
-        overview = null
-        if (configured) refresh()
+        directory = null
+        legacy = false
+        venueId = null
+        directoryError = null
+        banner = null
+        switchData(null)
+        if (configured) reloadDirectory()
     }
 
     fun refresh(onDone: (() -> Unit)? = null) {
         if (!configured) return
+        if (venueId == null && !legacy) {
+            if (!listing) reloadDirectory()
+            onDone?.invoke()
+            return
+        }
         loading = true
         val generation = dataGeneration
+        val attempt = ++refreshRead
+        val service = api()
         scope.launch {
-            runCatching { api().fetchOverview() }
+            runCatching { service.fetchOverview() }
                 .onSuccess {
-                    if (generation != dataGeneration) return@onSuccess
+                    if (generation != dataGeneration || attempt != refreshRead) return@onSuccess
+                    unsynced = false
                     overview = it
                     serverUnreachable = false
                 }
                 .onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
-                    if (generation != dataGeneration || throwable.isTestEnded()) return@onFailure
+                    if (generation != dataGeneration || attempt != refreshRead || throwable.isTestEnded()) return@onFailure
+                    when ((throwable as? ManagementApiException)?.code) {
+                        "TERMINAL_NOT_READY" -> {
+                            overview = null
+                            unsynced = true
+                            serverUnreachable = false
+                            return@onFailure
+                        }
+                        "VENUE_NOT_FOUND", "VENUE_DISABLED", "VENUE_MISMATCH", "VENUE_ID_REQUIRED" -> {
+                            legacy = false
+                            reloadDirectory()
+                            return@onFailure
+                        }
+                    }
                     if (throwable is java.io.IOException) {
                         // The header says 暂时无法连接服务端。 already; a banner on every
                         // automatic refresh popped up with nothing sent (end-to-end run).
@@ -320,8 +440,8 @@ internal class ManagementState(
                         fail(failureText(throwable, "暂时无法连接服务端。"), MANAGEMENT_NOT_DONE_TITLE)
                     }
                 }
-            loading = false
-            onDone?.invoke()
+            if (generation == dataGeneration && attempt == refreshRead) loading = false
+            if (generation == dataGeneration) onDone?.invoke()
         }
     }
 
@@ -331,7 +451,8 @@ internal class ManagementState(
      */
     fun cancelQuietly(commandId: String) {
         if (commandId.isBlank()) return
-        scope.launch { runCatching { api().cancelCommand(commandId) } }
+        val target = api()
+        scope.launch { runCatching { target.cancelCommand(commandId) } }
     }
 
     fun fail(detail: String, title: String = MANAGEMENT_REJECTED_TITLE) {
@@ -360,15 +481,16 @@ internal class ManagementState(
         banner = running
         // Sent to the venue's data or to a test; what comes back after a switch is not shown.
         val generation = dataGeneration
+        val api = api()
         scope.launch {
             // Sending: a failure here means the terminal never got it (or a chain stopped).
-            val api = api()
             val initial = try {
                 send(api)
             } catch (cancelled: CancellationException) {
                 pending = pending - operation
                 throw cancelled
             } catch (throwable: Throwable) {
+                if (generation != dataGeneration) return@launch
                 // A chain of commands that stopped part of the way names its own title (操作未全部完成).
                 if (throwable is ManagementChainStopped) fail(throwable.detail, throwable.title)
                 else {
@@ -385,6 +507,8 @@ internal class ManagementState(
                 if (throwable !is java.io.IOException && !throwable.isTestEnded()) refresh()
                 return@launch
             }
+            if (generation != dataGeneration) return@launch
+            operation.commandId = initial.commandId
             serverUnreachable = false
             // Following: the command is with the server, so a failed read says nothing about it.
             // Once a second for 30 seconds, then every 5 seconds until the terminal answers or
@@ -424,6 +548,7 @@ internal class ManagementState(
                     // terminal uploaded after it arrives, so the green banner and the pages
                     // change together (and nobody taps a tile that is about to move).
                     awaitTerminalUpload(api, result, result.commandId.ifEmpty { initial.commandId }, generation)
+                    if (generation != dataGeneration) return@onSuccess
                 }
                 when {
                     result.status.equals("REJECTED", true) || result.status.equals("FAILED", true) -> {
@@ -514,19 +639,22 @@ internal class ManagementState(
         send: suspend (ManagementApi) -> String?
     ) {
         banner = ResultBanner(BannerKind.RUNNING, "正在提交", joinDetail(label.operation, label.subject))
+        val generation = dataGeneration
+        val service = api()
         scope.launch {
-            runCatching { send(api()) }
+            runCatching { send(service) }
                 .onSuccess { detail ->
+                    if (generation != dataGeneration) return@onSuccess
                     banner = ResultBanner(BannerKind.SUCCESS, label.success.removeSuffix("。"), detail ?: label.subject)
                     onDone?.invoke()
                     refresh()
                 }
                 .onFailure { throwable ->
-                    if (throwable !is CancellationException) {
+                    if (generation == dataGeneration && throwable !is CancellationException) {
                         fail(failureText(throwable, "请求没有送达服务端，请稍后再试。"), MANAGEMENT_NOT_DONE_TITLE)
                     }
                 }
-            onFinished?.invoke()
+            if (generation == dataGeneration) onFinished?.invoke()
         }
     }
 

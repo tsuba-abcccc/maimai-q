@@ -6,7 +6,7 @@
 // “这圆点是什么，不要滥用”), with what it means for the operations sent from here.
 import { computed } from 'vue'
 import DotText from '../../queue/DotText.vue'
-import { joinDetail } from '../store.js'
+import { state, joinDetail } from '../store.js'
 import { isWide } from '../wide.js'
 
 const props = defineProps({
@@ -27,7 +27,7 @@ const rest = computed(() => {
 </script>
 
 <template>
-  <div v-if="!isWide" class="m-venue-line">{{ overview.venueName }}</div>
+  <div v-if="!isWide && (state.testSessionId || state.venues.filter(v => v.status === 'ACTIVE').length < 2)" class="m-venue-line">{{ overview.venueName }}</div>
   <div class="m-count-line"><span :class="{ 'q-offline': offline }">{{ status }}</span><DotText v-if="rest" :text="rest" /></div>
   <p v-if="!serverUnreachable && !overview.terminalOnline" class="q-offline-text">页面显示上次同步时的队列状态。现场终端恢复连接后才会处理在管理端提交的操作。</p>
 </template>

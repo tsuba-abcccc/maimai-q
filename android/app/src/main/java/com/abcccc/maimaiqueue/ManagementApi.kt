@@ -235,6 +235,8 @@ internal data class ManagementTerminalSettings(
 )
 
 internal data class ManagementOverview(
+    val venueId: String? = null,
+    val venueDisabled: Boolean = false,
     val venueName: String,
     /** False while the server has no venue name yet and [venueName] is only the 未命名机厅 stand-in. */
     val venueNamed: Boolean = true,
@@ -344,6 +346,7 @@ internal class ManagementApi(
     private val token: String,
     /** 查看测试数据 (1.4.0): the test sync every request names; null for the venue's own data. */
     private val testSessionId: String? = null,
+    private val venueId: String? = null,
     /** Called when the server says the test named has ended (from the network thread). */
     private val onTestEnded: (() -> Unit)? = null
 ) {
@@ -353,7 +356,12 @@ internal class ManagementApi(
         val connection = openConnection(overviewEndpoint(), "GET")
         try {
             val body = readResponse(connection)
-            parseOverview(body)
+            parseOverview(body).also { overview ->
+                if (venueId != null && overview.venueId != venueId) {
+                    throw ManagementApiException(409, "机厅信息不一致。", "VENUE_MISMATCH")
+                }
+                if (overview.venueDisabled) throw ManagementApiException(409, "机厅已停用。", "VENUE_DISABLED")
+            }
         } finally {
             connection.disconnect()
         }
@@ -1004,6 +1012,7 @@ internal class ManagementApi(
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Authorization", "Bearer $token")
             testSessionId?.let { setRequestProperty(MANAGEMENT_TEST_SESSION_HEADER, it) }
+            venueId?.let { setRequestProperty("X-Queue-Venue-ID", it) }
         }
 
     private fun readResponse(connection: HttpURLConnection, requestBody: String? = null): String {
@@ -1059,6 +1068,8 @@ internal fun parseOverview(response: String): ManagementOverview {
         ?.toBusinessHoursSettingsOrNull()
         ?: BusinessHoursSettings()
     return ManagementOverview(
+        venueId = venue.optionalString("id"),
+        venueDisabled = venue.optString("status") == "DISABLED",
         testSession = source.optJSONObject("test_session")?.let {
             ManagementTestSession(
                 thisTerminal = it.optBoolean("this_terminal", false),

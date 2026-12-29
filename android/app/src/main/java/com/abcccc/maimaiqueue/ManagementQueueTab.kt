@@ -111,6 +111,7 @@ internal fun ManagementQueueTab(state: ManagementState) {
                         }
                     }
                 }
+                VenuePickerLink(state)
                 if (overview == null) {
                     Text(
                         if (state.loading) "正在读取" else "暂时无法读取排队状态，下拉可重新读取。",
@@ -121,7 +122,7 @@ internal fun ManagementQueueTab(state: ManagementState) {
                         modifier = Modifier.fillMaxWidth().padding(top = 40.dp)
                     )
                 } else {
-                    QueueVenueLines(overview, state.serverUnreachable)
+                    QueueVenueLines(overview, state.serverUnreachable, !state.canChoose)
                     // A1 of management-additions: operations waiting for the terminal.
                     ManagementPendingCommandsRow(state, overview)
                     QueueNotices(overview, nowMillis, state.serverUnreachable, state::viewTest)
@@ -185,8 +186,8 @@ internal fun rememberManagementQueueClock(): Long {
  * shown is the last one read and the terminal's state is not known: the line says so instead.
  */
 @Composable
-private fun QueueVenueLines(overview: ManagementOverview, serverUnreachable: Boolean) {
-    Text(overview.venueName, color = SecondaryText, fontSize = QueueTextSize.Control, lineHeight = 20.sp, modifier = Modifier.padding(top = 2.dp))
+private fun QueueVenueLines(overview: ManagementOverview, serverUnreachable: Boolean, showName: Boolean) {
+    if (showName) Text(overview.venueName, color = SecondaryText, fontSize = QueueTextSize.Control, lineHeight = 20.sp, modifier = Modifier.padding(top = 2.dp))
     // The terminal being offline is said here once, in red, with what it means for the operations
     // sent from here (review 2026-12-22: no second, coloured card).
     val offline = serverUnreachable || !overview.terminalOnline
