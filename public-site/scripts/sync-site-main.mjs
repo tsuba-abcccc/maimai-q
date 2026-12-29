@@ -49,6 +49,7 @@ const sharedFiles = [
   'QueueLogEntryLayout.vue',
   'QueueLogEntryDialog.vue',
   'QueueVenuePage.vue',
+  'PlayerVenuePicker.vue',
   'QueueInstallPage.vue',
   'QueuePullRefresh.vue',
   'QueueScanPage.vue',

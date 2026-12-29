@@ -7,9 +7,13 @@
 import { ArrowLeft, ChevronDown, ChevronRight } from '@lucide/vue'
 import { ref } from 'vue'
 import DotText from './DotText.vue'
+import PlayerVenuePicker from './PlayerVenuePicker.vue'
 
 defineProps({
   venue: { type: Object, default: null },
+  venueDirectory: { type: Object, default: null },
+  currentVenue: { type: Object, default: null },
+  venuePickerOpen: { type: Boolean, default: false },
   terminalStatus: { type: String, required: true },
   lastReport: { type: String, default: '' },
   machineCount: { type: Number, default: 0 },
@@ -25,7 +29,7 @@ defineProps({
   fromHomeScreen: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['back', 'reload-page', 'reload', 'install'])
+const emit = defineEmits(['back', 'reload-page', 'reload', 'install', 'toggle-venue', 'select-venue'])
 const openRow = ref('')
 
 function currentVersion(row) {
@@ -45,7 +49,9 @@ function toggle(row) {
     <h1 class="q-page-title">机厅与系统</h1>
     <p class="q-group-label">机厅信息</p>
     <div class="q-rows is-framed">
-      <div class="q-r"><span>机厅名称</span><b>{{ venue?.name || '尚未提供' }}</b></div>
+      <PlayerVenuePicker v-if="venueDirectory?.venues?.length" :directory="venueDirectory" :current="currentVenue || venue"
+        :open="venuePickerOpen" mode="row" @toggle="emit('toggle-venue')" @select="emit('select-venue', $event)" />
+      <div v-else class="q-r"><span>机厅名称</span><b>{{ venue?.name || '尚未提供' }}</b></div>
       <div v-if="closesAt" class="q-r"><span>今日闭店</span><b>{{ closesAt }}</b></div>
       <div class="q-r"><span>机台</span><b>{{ machineCount }} 台</b></div>
       <div class="q-r"><span>现场终端</span><b><DotText :text="lastReport ? `${terminalStatus}·最后上报 ${lastReport}` : terminalStatus" /></b></div>

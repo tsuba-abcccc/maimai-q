@@ -28,6 +28,7 @@ import QueueLogPage from './QueueLogPage.vue'
 import QueueLogList from './QueueLogList.vue'
 import QueueLogEntryDialog from './QueueLogEntryDialog.vue'
 import QueueVenuePage from './QueueVenuePage.vue'
+import PlayerVenuePicker from './PlayerVenuePicker.vue'
 import QueueInstallPage from './QueueInstallPage.vue'
 import QueuePullRefresh from './QueuePullRefresh.vue'
 import QueueScanPage from './QueueScanPage.vue'
@@ -331,6 +332,8 @@ const playerVenue = ref(null)
 // explicitly confirmed old single-venue server (queue-venues returned 404). READY means the
 // directory was read, while WAITING or ERROR means no unscoped player request may be sent.
 const playerVenueDirectoryState = ref('UNKNOWN')
+const playerVenuePickerOpen = ref(false)
+const PLAYER_VENUE_STORAGE_KEY = 'maimai-q:player-venue'
 const capabilities = ref({})
 const testData = ref(false)
 // The queue of the test that is or was shown.
@@ -555,6 +558,13 @@ const activeMachineGroup = computed(() => (
 ))
 
 const visibleMachines = computed(() => activeMachineGroup.value?.machines ?? machines.value)
+const playerVenueDisplay = computed(() => playerVenue.value || venueHeading.value)
+const playerVenueSelectionRequired = computed(() => (
+  playerVenueDirectoryState.value === 'WAITING' && !playerVenue.value
+))
+const playerVenueUnavailable = computed(() => (
+  playerVenueDirectoryState.value === 'ERROR' && playerVenueDirectory.value?.venues?.length === 0
+))
 
 // 机厅与系统 → 版本信息, as the approved mockup (versions-mockup.html, 2026-11-28) and the apps
 // (VersionInfo.kt) show it: the same labels, lines and caption.
@@ -1151,12 +1161,16 @@ function applyServerData(data) {
 // A reading asked for while another is in flight (requestQueueReload) runs once that one ends,
 // so that the readings after an operation are not lost to one the clock started before it.
 let queueReloadQueued = false
+let activeQueueController = null
+let queueLoadSerial = 0
 
 async function loadQueue(silent = false) {
   if (refreshing.value) return
+  const requestSerial = queueLoadSerial
   refreshing.value = true
   if (!silent && !hasSnapshot.value) loading.value = true
   const controller = new AbortController()
+  activeQueueController = controller
   const timeout = window.setTimeout(() => controller.abort(), 5000)
 
   try {
@@ -1167,14 +1181,19 @@ async function loadQueue(silent = false) {
       signal: controller.signal
     })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    applyServerData(await response.json())
+    const data = await response.json()
+    if (requestSerial !== queueLoadSerial) return
+    applyServerData(data)
     if (selfProfile.value) await refreshLoggedInPlayerQueue()
     await refreshMarkedSelfLogs()
     if (pageRoute.name === 'log') await loadCurrentLogs(true, currentLogsQueueId.value === queueId.value)
-  } catch {
+  } catch (error) {
+    if (requestSerial !== queueLoadSerial || error?.name === 'AbortError') return
     loadError.value = true
   } finally {
     window.clearTimeout(timeout)
+    if (activeQueueController === controller) activeQueueController = null
+    if (requestSerial !== queueLoadSerial) return
     loading.value = false
     refreshing.value = false
     if (queueReloadQueued) {
@@ -1323,6 +1342,84 @@ function playerVenueRequestFor(targetVenue) {
   return playerVenueFetch(targetVenue, (...args) => fetch(...args))
 }
 
+function readSavedPlayerVenueKey() {
+  try {
+    const value = window.localStorage.getItem(PLAYER_VENUE_STORAGE_KEY)
+    return typeof value === 'string' && value ? value : null
+  } catch {
+    return null
+  }
+}
+
+function savePlayerVenueKey(targetVenue) {
+  try {
+    if (targetVenue?.key) window.localStorage.setItem(PLAYER_VENUE_STORAGE_KEY, targetVenue.key)
+    else window.localStorage.removeItem(PLAYER_VENUE_STORAGE_KEY)
+  } catch {
+    // A browser with disabled storage can still select a venue for this page view.
+  }
+}
+
+function clearVenueScopedState() {
+  selectedDetail.value = null
+  openedLogEntry.value = null
+  logRead += 1
+  registrationLogRead += 1
+  logsLoading.value = logsLoadingMore.value = registrationLogsLoading.value = false
+  currentLogs.value = []
+  currentLogsQueueId.value = null
+  currentLogsNextCursor.value = null
+  registrationLogs.value = []
+  registrationLogsCursor.value = null
+  registrationLogsError.value = false
+  playerAccountQueueState.value = null
+  accountSelfIdentity.value = null
+  keptQueueState.value = null
+  clearMarkedSelf()
+  pendingSelfRegistration.value = null
+  playerQueueAction.value = null
+  onlineJoinCommandId.value = null
+  onlineJoinPendingRequest = null
+  onlineJoinVisible.value = false
+  onlineJoinStep.value = 'LOOKUP'
+  onlineJoinError.value = ''
+  onlineJoinClosingWarning.value = null
+  if (onlineCommandTimer) window.clearTimeout(onlineCommandTimer)
+  onlineCommandTimer = null
+  if (queueFollowUpTimer) window.clearTimeout(queueFollowUpTimer)
+  queueFollowUpTimer = null
+  clearOperationFeedback()
+  hasSnapshot.value = false
+  loadError.value = false
+  venue.value = null
+  queueId.value = null
+  capturedAt.value = null
+  machines.value = []
+  machineGroups.value = []
+}
+
+async function selectPlayerVenue(targetVenue) {
+  if (!targetVenue || targetVenue.key === playerVenue.value?.key) {
+    playerVenuePickerOpen.value = false
+    return
+  }
+  if (queueCommandRun.value || playerQueueActionRun.value) return
+  playerVenuePickerOpen.value = false
+  queueLoadSerial += 1
+  queueReloadQueued = false
+  if (activeQueueController) {
+    activeQueueController.abort()
+    activeQueueController = null
+    refreshing.value = false
+    loading.value = false
+  }
+  clearVenueScopedState()
+  playerVenue.value = targetVenue
+  playerVenueDirectoryState.value = 'READY'
+  savePlayerVenueKey(targetVenue)
+  await loadQueue()
+}
+
 async function discoverPlayerVenueDirectory() {
   try {
     const directory = await readPlayerDirectory(QUEUE_API_URL)
@@ -1331,15 +1428,21 @@ async function discoverPlayerVenueDirectory() {
       return
     }
     playerVenueDirectory.value = directory
+    const savedKey = readSavedPlayerVenueKey()
     const selected = resolvePlayerVenue(directory, {
-      legacyCode: venue.value?.code || null
+      currentKey: savedKey,
+      legacyCode: savedKey ? null : venue.value?.code || null
     })
     if (selected.kind === 'SELECTED') {
       playerVenue.value = selected.venue
+      savePlayerVenueKey(selected.venue)
       playerVenueDirectoryState.value = 'READY'
     } else if (selected.kind === 'CHOOSE') {
+      savePlayerVenueKey(null)
       playerVenueDirectoryState.value = 'WAITING'
+      playerVenuePickerOpen.value = true
     } else {
+      savePlayerVenueKey(null)
       playerVenueDirectoryState.value = 'ERROR'
     }
   } catch {
@@ -1348,6 +1451,12 @@ async function discoverPlayerVenueDirectory() {
     // server. An already selected venue remains usable while the directory is unavailable.
     playerVenueDirectoryState.value = playerVenue.value ? 'READY' : 'ERROR'
   }
+}
+
+async function retryPlayerVenue() {
+  await discoverPlayerVenueDirectory()
+  if (playerVenueDirectoryState.value === 'WAITING') return
+  await loadQueue()
 }
 
 // The profile this browser keeps, from the account page (W1, W3) or read below: the mark of
@@ -4991,9 +5100,8 @@ onMounted(async () => {
   // 在现场扫码后可以操作 (spec 二.5): shown once the queue and the account's queue are read.
   const onSiteConfirmed = takeOnSiteConfirmed()
   restoreMarkedSelf()
-  await loadQueue()
   await discoverPlayerVenueDirectory()
-  if (playerVenue.value) await loadQueue(true)
+  await loadQueue()
   await refreshLoggedInPlayerSession()
   // A page opened directly (a bookmark, a reload) starts as its entry would.
   playerAccountDialogVisible.value = pageRoute.name === 'account'
@@ -5021,6 +5129,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (refreshTimer) window.clearInterval(refreshTimer)
   if (clockTimer) window.clearInterval(clockTimer)
+  queueLoadSerial += 1
+  if (activeQueueController) activeQueueController.abort()
+  activeQueueController = null
   document.removeEventListener('visibilitychange', refreshOnReturn)
   window.removeEventListener('pageshow', refreshOnReturn)
   if (onlineCommandTimer) window.clearTimeout(onlineCommandTimer)
@@ -5054,7 +5165,12 @@ onBeforeUnmount(() => {
              (the online registration's green) and 操作日志 in fixed places. ⋮ is gone. -->
         <header class="q-top">
           <div class="q-top-row">
-            <h1>{{ venueHeading?.name || '排队登记' }}</h1>
+            <h1 v-if="playerVenueDirectory?.venues?.length" class="q-venue-heading">
+              <PlayerVenuePicker :directory="playerVenueDirectory" :current="playerVenueDisplay" :open="playerVenuePickerOpen"
+                :disabled="Boolean(queueCommandRun || playerQueueActionRun)" @toggle="playerVenuePickerOpen = !playerVenuePickerOpen"
+                @select="selectPlayerVenue" />
+            </h1>
+            <h1 v-else>{{ venueHeading?.name || '排队登记' }}</h1>
             <div class="q-top-actions">
               <button class="q-info-btn" type="button" aria-label="机厅与系统" @click="openPage('venue')">
                 <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -5154,11 +5270,11 @@ onBeforeUnmount(() => {
         </div>
 
         <section v-if="!hasSnapshot" class="q-state" aria-live="polite">
-          <h2>{{ loading ? '正在读取现场队列' : loadError ? '无法连接服务端' : '现场终端尚未接入' }}</h2>
-          <p>{{ loading ? '正在等待终端返回最新登记状态。'
+          <h2>{{ playerVenueUnavailable ? '当前没有可用的机厅' : playerVenueSelectionRequired ? '请选择机厅' : loading ? '正在读取现场队列' : loadError ? '无法连接服务端' : '现场终端尚未接入' }}</h2>
+          <p v-if="!playerVenueUnavailable && !playerVenueSelectionRequired">{{ loading ? '正在等待终端返回最新登记状态。'
             : loadError ? '当前没有网络连接，或服务端暂时无法访问。恢复后会自动刷新。'
               : '现场终端与服务端同步后，这里会显示各机台的实时队列。' }}</p>
-          <button v-if="loadError && !loading" class="q-secondary" type="button" @click="loadQueue()">重试</button>
+          <button v-if="(loadError || playerVenueUnavailable) && !loading" class="q-secondary" type="button" @click="retryPlayerVenue">重试</button>
         </section>
         <template v-else>
           <nav v-if="configuredMachineGroups.length > 1" class="q-groups" aria-label="机台分组">
@@ -5632,12 +5748,14 @@ onBeforeUnmount(() => {
         @source-filter="(value) => (logSourceFilter = value)"
         @reload="loadCurrentLogs(true)" @more="loadCurrentLogs(false)" />
       <QueueVenuePage v-else-if="pageRoute.name === 'venue'"
-        :venue="venueHeading" :terminal-status="terminalStatusLabel" :last-report="terminalLastReportText" :machine-count="machines.length"
+        :venue="venueHeading" :venue-directory="playerVenueDirectory" :current-venue="playerVenueDisplay"
+        :venue-picker-open="playerVenuePickerOpen" :terminal-status="terminalStatusLabel" :last-report="terminalLastReportText" :machine-count="machines.length"
         :closes-at="venueClosesAtText"
         :caption="clientVersionCaption" :rows="clientVersionRows" :loading="clientVersionsLoading" :error="clientVersionsError"
         :has-versions="Boolean(clientVersions)" :mobile-download-url="mobileDownloadUrl"
         :install-offered="installOffered" :from-home-screen="openedFromHomeScreen"
-        @back="leavePage('')" @reload-page="reloadPage" @reload="loadClientVersions" @install="openPage('install')" />
+        @back="leavePage('')" @reload-page="reloadPage" @reload="loadClientVersions" @install="openPage('install')"
+        @toggle-venue="playerVenuePickerOpen = !playerVenuePickerOpen" @select-venue="selectPlayerVenue" />
       <QueueInstallPage v-else-if="pageRoute.name === 'install'" @back="leavePage('')" />
       <QueueScanPage v-else-if="pageRoute.name === 'scan'" :confirm-target="pageRoute.segments[1] === 'confirm' ? onSiteConfirmTarget : null"
         @back="leavePage('')" />
