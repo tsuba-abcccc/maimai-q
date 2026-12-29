@@ -3533,8 +3533,10 @@ def register_routes(app: Flask) -> None:
     @app.get("/api/queue-venues")
     def queue_venues():
         with open_database() as connection:
+            connection.execute("BEGIN")
             return jsonify(
-                venues=[serialize_venue(v) for v in instance_venues(connection, active_only=True)]
+                instance=instance_info(connection),
+                venues=[serialize_venue(v) for v in instance_venues(connection, active_only=True)],
             )
 
     @app.patch("/api/queue-management/instance")
@@ -4689,34 +4691,9 @@ def current_player_account_session(
     ).fetchone()
     if session is None:
         return None
-    account = connection.execute(
-        """
-        SELECT account.*, profile.nickname, profile.qq_number,
-               profile.public_player_id, profile.gender,
-               profile.avatar_reference,
-               profile.default_preference, profile.qq_visibility,
-               profile.notification_enabled, profile.notify_queue_changes,
-               profile.notify_playing_position, profile.notify_online_check_in,
-               profile.notify_absence, profile.notify_machine_status,
-               profile.notify_turn, profile.notify_check_in, profile.notify_registration, profile.notify_venue,
-               profile.setup_version, profile.profile_revision,
-               profile.web_account_bound, profile.terminal_editing_allowed,
-               profile.terminal_operation_allowed,
-               profile.visited_venues_public, profile.web_profile_revision,
-               profile.paired_machine_queueing_introduced,
-               profile.last_allows_passing, profile.passing_introduced,
-               profile.profile_updated_at, venue.venue_id, venue.venue_code,
-               venue.display_name AS venue_name
-        FROM player_account AS account
-        JOIN player_profile AS profile
-          ON profile.device_id = account.profile_scope_id
-         AND profile.profile_id = account.profile_id
-         AND profile.web_account_bound = 1
-        JOIN (SELECT venue_id, venue_code, display_name, profile_scope_id FROM venue WHERE is_default = 1) AS venue ON venue.profile_scope_id = account.profile_scope_id
-        WHERE account.account_id = ?
-        """,
-        (session["account_id"],),
-    ).fetchone()
+    # Authentication is instance-wide. A QR endpoint may not have resolved
+    # its issuing venue yet, so resolve that only when returning venue data.
+    account = read_player_account_by_id(connection, session["account_id"])
     if account is None:
         return None
     if session["last_seen_at"] <= now - 300:
@@ -4860,7 +4837,12 @@ def notice_setting_fields_of(source: dict[str, Any]) -> set[str]:
     return set(NOTIFICATION_FIELDS)
 
 
-def serialize_player_account(account: sqlite3.Row) -> dict[str, Any]:
+def player_response_venue(connection: sqlite3.Connection) -> dict[str, str]:
+    venue = read_active_venue(connection)
+    return {"id": venue["venue_id"], "code": venue["venue_code"], "name": venue["display_name"]}
+
+
+def serialize_player_account(connection: sqlite3.Connection, account: sqlite3.Row) -> dict[str, Any]:
     return {
         "account_id": account["account_id"],
         "profile": {
@@ -4887,11 +4869,7 @@ def serialize_player_account(account: sqlite3.Row) -> dict[str, Any]:
             "passing_introduced": bool(account["passing_introduced"]),
             "updated_at": account["profile_updated_at"],
         },
-        "venue": {
-            "id": account["venue_id"],
-            "code": account["venue_code"],
-            "name": account["venue_name"],
-        },
+        "venue": player_response_venue(connection),
     }
 
 
@@ -5282,14 +5260,14 @@ def complete_player_binding_session(binding_token: str):
             if binding["check_in"]
             else None
         )
+        session_account = player_account_payload(connection, account_id)
         connection.commit()
-        session_account = current_player_account_session_for_id(connection, account_id)
     if own_memory is not None:
         end_profile_memory_in_venue_data(own_memory["memory_id"], PROFILE_MEMORY_END_SIGNED_IN, now)
     response = player_session_response(
         {
             "ok": True,
-            "account": serialize_player_account(session_account),
+            "account": session_account,
             **({"check_in": check_in} if check_in is not None else {}),
         },
         client=client,
@@ -5852,7 +5830,7 @@ def complete_player_profile_creation_session(session_token: str):
                     now=now,
                 )
                 own_memory_ended = own_memory["memory_id"]
-        full_account = current_player_account_session_for_id(connection, account_id)
+        full_account = player_account_payload(connection, account_id)
         connection.commit()
     if own_memory_ended is not None:
         end_profile_memory_in_venue_data(own_memory_ended, PROFILE_MEMORY_END_SIGNED_IN, now)
@@ -5862,7 +5840,7 @@ def complete_player_profile_creation_session(session_token: str):
             "ok": True,
             "session_id": session["session_id"],
             "profile_id": profile_id,
-            "account": serialize_player_account(full_account),
+            "account": full_account,
         },
         client=client,
         session_token=session_token_value,
@@ -5875,9 +5853,9 @@ def complete_player_profile_creation_session(session_token: str):
     return response, 201
 
 
-def current_player_account_session_for_id(
+def read_player_account_by_id(
     connection: sqlite3.Connection, account_id: str
-) -> sqlite3.Row:
+) -> sqlite3.Row | None:
     return connection.execute(
         """
         SELECT account.*, profile.nickname, profile.qq_number,
@@ -5894,18 +5872,24 @@ def current_player_account_session_for_id(
                profile.visited_venues_public, profile.web_profile_revision,
                profile.paired_machine_queueing_introduced,
                profile.last_allows_passing, profile.passing_introduced,
-               profile.profile_updated_at, venue.venue_id, venue.venue_code,
-               venue.display_name AS venue_name
+               profile.profile_updated_at
         FROM player_account AS account
         JOIN player_profile AS profile
           ON profile.device_id = account.profile_scope_id
          AND profile.profile_id = account.profile_id
          AND profile.web_account_bound = 1
-        JOIN (SELECT venue_id, venue_code, display_name, profile_scope_id FROM venue WHERE is_default = 1) AS venue ON venue.profile_scope_id = account.profile_scope_id
-        WHERE account.account_id = ?
+        WHERE account.account_id = ? AND account.profile_scope_id = ?
         """,
-        (account_id,),
+        (account_id, active_profile_scope_id(connection)),
     ).fetchone()
+
+
+def player_account_payload(connection: sqlite3.Connection, account_id: str) -> dict[str, Any]:
+    """Validate the response venue in the same transaction as the account change."""
+    account = read_player_account_by_id(connection, account_id)
+    if account is None:
+        raise RuntimeError("Player account missing during update")
+    return serialize_player_account(connection, account)
 
 
 def lookup_player_account_login():
@@ -5954,10 +5938,10 @@ def lookup_player_account_login():
             JOIN current_player_profile AS current_profile
               ON current_profile.profile_scope_id = account.profile_scope_id
              AND current_profile.profile_id = account.profile_id
-            WHERE profile.qq_number = ?
+            WHERE profile.qq_number = ? AND account.profile_scope_id = ?
             LIMIT 1
             """,
-            (qq_number,),
+            (qq_number, active_profile_scope_id(connection)),
         ).fetchone()
         profile = None
         if account is None:
@@ -5969,11 +5953,11 @@ def lookup_player_account_login():
                 JOIN current_player_profile AS current_profile
                   ON current_profile.profile_scope_id = profile.device_id
                  AND current_profile.profile_id = profile.profile_id
-                WHERE profile.qq_number = ?
+                WHERE profile.qq_number = ? AND profile.device_id = ?
                 ORDER BY profile.profile_updated_at DESC, profile.profile_id
                 LIMIT 1
                 """,
-                (qq_number,),
+                (qq_number, active_profile_scope_id(connection)),
             ).fetchone()
         # Keep account-existence probing bounded without treating a successful
         # lookup as a failed password attempt. The lookup action has its own,
@@ -6045,10 +6029,9 @@ def login_player_account():
             JOIN current_player_profile AS current_profile
               ON current_profile.profile_scope_id = account.profile_scope_id
              AND current_profile.profile_id = account.profile_id
-            JOIN (SELECT venue_id, venue_code, display_name, profile_scope_id FROM venue WHERE is_default = 1) AS venue ON venue.profile_scope_id = account.profile_scope_id
-            WHERE profile.qq_number = ?
+            WHERE profile.qq_number = ? AND account.profile_scope_id = ?
             """,
-            (qq_number,),
+            (qq_number, active_profile_scope_id(connection)),
         ).fetchone()
         supplied_hash = (
             hash_player_account_password(password, bytes(account["password_salt"]))
@@ -6093,14 +6076,14 @@ def login_player_account():
                     push_to=(account["account_id"], session_id_of_token(connection, session_token)),
                 )
                 own_memory_ended = own_memory["memory_id"]
-        full_account = current_player_account_session_for_id(
+        full_account = player_account_payload(
             connection, account["account_id"]
         )
         connection.commit()
     if own_memory_ended is not None:
         end_profile_memory_in_venue_data(own_memory_ended, PROFILE_MEMORY_END_SIGNED_IN, now)
     response = player_session_response(
-        {"ok": True, "account": serialize_player_account(full_account)},
+        {"ok": True, "account": full_account},
         client=client,
         session_token=session_token,
         csrf_token=csrf_token,
@@ -6131,6 +6114,7 @@ def read_current_player_account():
             clear_player_account_cookies(response)
             return response
         session, account = current
+        payload = serialize_player_account(connection, account)
         csrf_token = (
             None
             if session["client"] == PLAYER_SESSION_CLIENT_MOBILE
@@ -6140,7 +6124,7 @@ def read_current_player_account():
     return jsonify(
         {
             "ok": True,
-            "account": serialize_player_account(account),
+            "account": payload,
             "csrf_token": csrf_token,
         }
     )
@@ -6409,7 +6393,7 @@ def update_current_player_account_profile():
                     account["profile_id"],
                 ),
             )
-        updated_account = current_player_account_session_for_id(
+        updated_account = player_account_payload(
             connection, account["account_id"]
         )
         connection.commit()
@@ -6417,7 +6401,7 @@ def update_current_player_account_profile():
         {
             "ok": True,
             "changed": changed,
-            "account": serialize_player_account(updated_account),
+            "account": updated_account,
             "sync_status": "WAITING_FOR_TERMINAL" if changed else "CURRENT",
         }
     )
@@ -6509,7 +6493,7 @@ def update_current_player_account_avatar():
                     account["profile_id"],
                 ),
             )
-            updated_account = current_player_account_session_for_id(
+            updated_account = player_account_payload(
                 connection, account["account_id"]
             )
             connection.commit()
@@ -6521,7 +6505,7 @@ def update_current_player_account_avatar():
         {
             "ok": True,
             "changed": True,
-            "account": serialize_player_account(updated_account),
+            "account": updated_account,
             "sync_status": "WAITING_FOR_TERMINAL",
         }
     )
@@ -6643,14 +6627,14 @@ def update_current_player_account_password():
             (now, account["account_id"], session["session_id"]),
         )
         delete_push_subscriptions_of_ended_sessions(connection, account["account_id"])
-        updated_account = current_player_account_session_for_id(
+        updated_account = player_account_payload(
             connection, account["account_id"]
         )
         connection.commit()
     return jsonify(
         {
             "ok": True,
-            "account": serialize_player_account(updated_account),
+            "account": updated_account,
             "message": "密码已修改，这个账户在其他设备上的登录已退出。",
         }
     )
@@ -7900,13 +7884,6 @@ def serialize_profile_memory(
     connection: sqlite3.Connection, memory: sqlite3.Row, profile: sqlite3.Row
 ) -> dict[str, Any]:
     """What the device shows of the profile it keeps: the card and the venue, nothing to edit."""
-    venue = connection.execute(
-        """
-        SELECT venue_id, venue_code, display_name FROM venue WHERE profile_scope_id = ?
-        ORDER BY is_default DESC, sort_order ASC, created_at ASC, venue_id ASC LIMIT 1
-        """,
-        (memory["profile_scope_id"],),
-    ).fetchone()
     return {
         "profile": {
             "profile_id": profile["profile_id"],
@@ -7918,11 +7895,7 @@ def serialize_profile_memory(
             # Shown, not changed: the notices this device receives follow them.
             **notice_settings_payload(profile),
         },
-        "venue": (
-            {"id": venue["venue_id"], "code": venue["venue_code"], "name": venue["display_name"]}
-            if venue is not None
-            else None
-        ),
+        "venue": player_response_venue(connection),
         "memory_expires_at": memory["expires_at"],
     }
 
@@ -7996,10 +7969,10 @@ def remember_player_profile():
             JOIN current_player_profile AS current_profile
               ON current_profile.profile_scope_id = profile.device_id
              AND current_profile.profile_id = profile.profile_id
-            WHERE profile.qq_number = ?
+            WHERE profile.qq_number = ? AND profile.device_id = ?
             ORDER BY profile.profile_updated_at DESC, profile.profile_id
             """,
-            (qq_number,),
+            (qq_number, active_profile_scope_id(connection)),
         ).fetchall()
         if any(
             profile_has_player_account(connection, row["device_id"], row["profile_id"])

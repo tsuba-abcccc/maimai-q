@@ -273,6 +273,7 @@ class QueueStatusApiTest(unittest.TestCase):
     def test_multi_instance_venue_management(self):
         instance = self.client.get("/api/queue-instance").get_json()["instance"]
         self.assertEqual(self.app.config["PUBLIC_SITE_URL"], instance["public_url"])
+        self.assertEqual(instance, self.client.get("/api/queue-venues").get_json()["instance"])
         self.assertEqual(401, self.client.get(self.venues_url).status_code)
         renamed = self.client.patch(
             "/api/queue-management/instance",
@@ -776,6 +777,90 @@ class QueueStatusApiTest(unittest.TestCase):
         answer = self.client.post("/api/queue-mobile/on-site" + self.b,
                                   json={"request_id": str(UUID(int=998)), "code": self.on_site_code()})
         self.assertEqual("VENUE_DISABLED", answer.get_json()["code"])
+
+    def assert_player_venue(self, data, venue):
+        self.assertEqual({key: venue[key] for key in ("id", "name", "code")}, data["venue"])
+
+    def assert_player_queue_scope(self, client, base, headers):
+        # Same queue UUID at both terminals. Only the revision distinguishes their snapshots.
+        for path in ("/queue", "/status"):
+            for query, revision in ((self.b, 11), (self.a, 10)):
+                response = client.get(base + path + query, headers=headers)
+                self.assertEqual(200, response.status_code, response.get_json())
+                self.assertEqual(revision, response.get_json()["queue"]["revision"])
+
+    def test_multi_player_account_follows_the_selected_venue_but_shares_one_session(self):
+        self.two_snapshots()
+        path = "/api/player-account"
+        binding = self.client.post("/api/queue-terminal/player-bindings",
+                                   json={"profile_id": self.profile_id}, headers=self.second_headers)
+        self.assertEqual(201, binding.status_code, binding.get_json())
+        token = binding.get_json()["binding_token"]
+        password = "multi-account-password"
+        bound = self.client.post(f"{path}/bindings/{token}/complete", json={"password": password})
+        self.assertEqual(201, bound.status_code, bound.get_json())
+        self.assert_player_venue(bound.get_json()["account"], self.second)
+
+        device = self.app.test_client()
+        credentials = {"qq": "12345678", "password": password, "client": "MOBILE"}
+        login = device.post(path + "/login" + self.b, json=credentials)
+        self.assertEqual(200, login.status_code, login.get_json())
+        self.assert_player_venue(login.get_json()["account"], self.second)
+        auth = {"Authorization": "Bearer " + login.get_json()["session_token"]}
+        account = device.get(path, headers={**auth, "X-Queue-Venue-ID": self.second["id"]}).get_json()["account"]
+        self.assert_player_venue(account, self.second)
+        self.assertEqual(bound.get_json()["account"]["account_id"], account["account_id"])
+        self.assert_player_queue_scope(device, path, auth)
+
+        patch = {"expected_profile_revision": account["profile"]["profile_revision"], "nickname": "两厅昵称"}
+        wrong = device.patch(path + "/profile" + self.b, json=patch,
+                             headers={**auth, "X-Queue-Venue-ID": self.first["id"]})
+        self.assertEqual("VENUE_MISMATCH", wrong.get_json()["code"])
+        amended = device.patch(path + "/profile" + self.b, json=patch, headers=auth)
+        self.assertEqual(200, amended.status_code, amended.get_json())
+        self.assert_player_venue(amended.get_json()["account"], self.second)
+        on_first = self.client.get(path + self.a).get_json()["account"]
+        self.assert_player_venue(on_first, self.first)
+        self.assertEqual("两厅昵称", on_first["profile"]["nickname"])
+        self.assertEqual("VENUE_ID_REQUIRED", device.get(path, headers=auth).get_json()["code"])
+
+    def test_multi_player_avatar_response_keeps_selected_venue(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is not installed in this test environment")
+        self.two_snapshots()
+        token = self.client.post("/api/queue-terminal/player-bindings", json={"profile_id": self.profile_id},
+                                 headers=self.headers).get_json()["binding_token"]
+        bound = self.client.post(f"/api/player-account/bindings/{token}/complete",
+                                 json={"password": "avatar-password"}).get_json()
+        source = BytesIO()
+        Image.new("RGB", (128, 128), (32, 116, 190)).save(source, format="PNG")
+        source.seek(0)
+        uploaded = self.client.post(
+            "/api/player-account/avatar" + self.b,
+            data={"expected_profile_revision": str(bound["account"]["profile"]["profile_revision"]),
+                  "avatar": (source, "avatar.png")},
+            headers={"X-CSRF-Token": bound["csrf_token"]}, content_type="multipart/form-data",
+        )
+        self.assertEqual(200, uploaded.status_code, uploaded.get_json())
+        self.assert_player_venue(uploaded.get_json()["account"], self.second)
+        self.assertEqual(uploaded.get_json()["account"]["profile"]["avatar_url"],
+                         self.client.get("/api/player-account" + self.a).get_json()["account"]["profile"]["avatar_url"])
+
+    def test_multi_player_memory_shares_profile_and_selects_queue_by_venue(self):
+        self.two_snapshots()
+        device = self.app.test_client()
+        path = "/api/player-profile-memory"
+        saved = device.post(path + self.b, json={"qq": "12345678", "client": "MOBILE"})
+        self.assertEqual(201, saved.status_code, saved.get_json())
+        self.assert_player_venue(saved.get_json(), self.second)
+        headers = {"Authorization": "Bearer " + saved.get_json()["memory_token"]}
+        for query, venue in ((self.a, self.first), (self.b, self.second)):
+            current = device.get(path + query, headers=headers).get_json()
+            self.assert_player_venue(current, venue)
+            self.assertEqual(saved.get_json()["profile"], current["profile"])
+        self.assert_player_queue_scope(device, path, headers)
 
     def test_multi_test_session_leaves_the_other_venue_live(self):
         self.two_snapshots()
