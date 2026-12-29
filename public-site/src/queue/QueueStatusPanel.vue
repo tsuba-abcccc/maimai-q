@@ -327,6 +327,10 @@ const venue = ref(null)
 // stage, so this state only pins requests to the venue already returned by the server.
 const playerVenueDirectory = ref(null)
 const playerVenue = ref(null)
+// UNKNOWN is the short window before the public directory has been read. LEGACY is an
+// explicitly confirmed old single-venue server (queue-venues returned 404). READY means the
+// directory was read, while WAITING or ERROR means no unscoped player request may be sent.
+const playerVenueDirectoryState = ref('UNKNOWN')
 const capabilities = ref({})
 const testData = ref(false)
 // The queue of the test that is or was shown.
@@ -1156,7 +1160,8 @@ async function loadQueue(silent = false) {
   const timeout = window.setTimeout(() => controller.abort(), 5000)
 
   try {
-    const response = await playerVenueRequest(QUEUE_API_URL, {
+    const request = playerVenueRequestFor(playerVenue.value)
+    const response = await request(QUEUE_API_URL, {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: controller.signal
@@ -1311,23 +1316,37 @@ function handlePlayerAccountQueueState(state) {
   if (state && playerAccountDialogVisible.value) loadQueue(true)
 }
 
-function playerVenueRequest(url, options = {}) {
-  const request = playerVenueFetch(playerVenue.value, (...args) => fetch(...args))
-  return request(url, options)
+function playerVenueRequestFor(targetVenue) {
+  if (!targetVenue && ['WAITING', 'ERROR'].includes(playerVenueDirectoryState.value)) {
+    throw new Error('Player venue is not selected')
+  }
+  return playerVenueFetch(targetVenue, (...args) => fetch(...args))
 }
 
 async function discoverPlayerVenueDirectory() {
   try {
     const directory = await readPlayerDirectory(QUEUE_API_URL)
-    if (!directory) return
+    if (!directory) {
+      playerVenueDirectoryState.value = 'LEGACY'
+      return
+    }
     playerVenueDirectory.value = directory
     const selected = resolvePlayerVenue(directory, {
       legacyCode: venue.value?.code || null
     })
-    if (selected.kind === 'SELECTED') playerVenue.value = selected.venue
+    if (selected.kind === 'SELECTED') {
+      playerVenue.value = selected.venue
+      playerVenueDirectoryState.value = 'READY'
+    } else if (selected.kind === 'CHOOSE') {
+      playerVenueDirectoryState.value = 'WAITING'
+    } else {
+      playerVenueDirectoryState.value = 'ERROR'
+    }
   } catch {
-    // Old single-venue servers and temporarily unavailable directories keep the existing
-    // unscoped request path. A directory error must not hide the public queue.
+    // Only a confirmed 404 is handled as an old single-venue server. Network and malformed
+    // directory responses must not silently fall back to an unscoped request on a multi-venue
+    // server. An already selected venue remains usable while the directory is unavailable.
+    playerVenueDirectoryState.value = playerVenue.value ? 'READY' : 'ERROR'
   }
 }
 
@@ -1382,7 +1401,8 @@ async function refreshLoggedInPlayerQueue() {
     return
   }
   try {
-    const response = await playerVenueRequest(`${PLAYER_ACCOUNT_API_URL}/queue`, {
+    const request = playerVenueRequestFor(playerVenue.value)
+    const response = await request(`${PLAYER_ACCOUNT_API_URL}/queue`, {
       credentials: 'include',
       cache: 'no-store',
       headers: { Accept: 'application/json' }
@@ -1401,7 +1421,8 @@ async function refreshLoggedInPlayerQueue() {
 async function refreshLoggedInPlayerSession() {
   if (playerAccountBindingToken.value) return
   try {
-    const response = await playerVenueRequest(PLAYER_ACCOUNT_API_URL, {
+    const request = playerVenueRequestFor(playerVenue.value)
+    const response = await request(PLAYER_ACCOUNT_API_URL, {
       credentials: 'include',
       cache: 'no-store',
       headers: { Accept: 'application/json' }
@@ -1462,11 +1483,12 @@ async function fetchLogs(targetQueueId, before = null, limit = 50, registrationI
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), 5000)
   try {
+    const request = playerVenueRequestFor(playerVenue.value)
     const response = await fetchApiResponse(url, {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: controller.signal
-    }, playerVenueRequest)
+    }, request)
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const data = await response.json()
     return {
@@ -1520,11 +1542,12 @@ async function fetchLogEntryLayout(event, targetQueueId) {
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), 5000)
   try {
+    const request = playerVenueRequestFor(playerVenue.value)
     const response = await fetchApiResponse(url, {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: controller.signal
-    }, playerVenueRequest)
+    }, request)
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const data = await response.json()
     return data?.log?.layout ?? null
