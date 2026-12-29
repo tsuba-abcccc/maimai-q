@@ -229,6 +229,38 @@ class QueueCloudSyncControllerTest {
         controller.setEnabled(false)
     }
 
+    @Test
+    fun contextSwitchQuiescesTheOldPublishBeforeReturning() = runBlocking {
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val publisher = RecordingPublisher(
+            beforeReturn = { state ->
+                if (state.revision == 1L) {
+                    firstStarted.complete(Unit)
+                    releaseFirst.await()
+                }
+            }
+        )
+        val controller = QueueCloudSyncController(
+            scope = this,
+            publisher = publisher,
+            onStatusChange = {}
+        )
+
+        controller.submit(state(revision = 1L))
+        firstStarted.await()
+        assertEquals(1L, publisher.publishedStates.receive().revision)
+        val quiescing = launch { controller.quiesceForContextSwitch() }
+        yield()
+        assertFalse(quiescing.isCompleted)
+
+        releaseFirst.complete(Unit)
+        withTimeout(1_000L) { quiescing.join() }
+        controller.refresh()
+        yield()
+        assertTrue(publisher.publishedStates.tryReceive().isFailure)
+    }
+
     private class RecordingPublisher(
         override val isConfigured: Boolean = true,
         private val publishResult: QueuePublishResult = QueuePublishResult.Success,

@@ -530,6 +530,10 @@ internal fun RegistrationApp() {
         mutableStateOf<Map<Int, PairedArrangementRecord>>(emptyMap())
     }
     var terminalInstallation by remember { mutableStateOf(initialTerminalInstallation) }
+    var loadedVenueContextKey by remember {
+        mutableStateOf(initialTerminalInstallation.venueContextOrNull()?.storageKey)
+    }
+    var venueRuntimeSwitching by remember { mutableStateOf(false) }
     // Terminal status, rollback and the terminal's own records, read at each upload (四, 六, 八).
     remember(queueStatePublisher) {
         queueStatePublisher.privateUploadExtras = { state, logs ->
@@ -788,9 +792,16 @@ internal fun RegistrationApp() {
     )
     val acceptingNewRegistrations = registrationOpen && !closingOccurrencePending
     val latestAcceptingNewRegistrations by rememberUpdatedState(acceptingNewRegistrations)
+    val activeVenueContextKey = terminalInstallation.venueContextOrNull()?.storageKey
+    val venueRuntimeReady = !venueRuntimeSwitching &&
+        loadedVenueContextKey == activeVenueContextKey
     val terminalOnlineAccessAllowed = cloudSyncAvailable &&
+        queuePersistenceReady &&
+        terminalCommandReceiptsLoaded &&
+        auditLogsLoaded &&
         queueRuleSettings.websiteSyncEnabled &&
-        terminalInstallation.allowsOnlineAccess(queueRuleSettings.queueSyncEndpoint)
+        terminalInstallation.allowsOnlineAccess(queueRuleSettings.queueSyncEndpoint) &&
+        venueRuntimeReady
     val terminalInstallationRuntimeBoundary = terminalInstallation.runtimeEffectBoundary()
 
     fun showHomeOperationFeedback(
@@ -1013,16 +1024,49 @@ internal fun RegistrationApp() {
         playerProfilesLoaded = true
     }
 
-    LaunchedEffect(auditLogRepository) {
-        val machineIdentities = auditMachineIdentities(initialQueueRuleSettings)
-        auditLogs = auditLogRepository.getLogs().map { entry ->
-            entry.withMachineIdentity(machineIdentities[entry.category])
+    LaunchedEffect(
+        queueStateRepository,
+        terminalCommandReceiptRepository,
+        auditLogRepository,
+        activeVenueContextKey
+    ) {
+        val switchingContext = !queuePersistenceReady ||
+            !terminalCommandReceiptsLoaded ||
+            !auditLogsLoaded ||
+            loadedVenueContextKey != activeVenueContextKey
+        if (switchingContext) {
+            venueRuntimeSwitching = true
+            cloudSyncController.quiesceForContextSwitch()
+            remoteTerminalCommandPollMutex.withLock { }
+            queuePersistenceReady = false
+            terminalCommandReceiptsLoaded = false
+            auditLogsLoaded = false
+            pendingQueueRestore = null
+            machineStates.reset(MachineId.entries)
         }
-        auditLogRepository.backfillMachineIdentities(machineIdentities)
-        auditLogsLoaded = true
-    }
 
-    LaunchedEffect(queueStateRepository, terminalCommandReceiptRepository) {
+        val latestSettings = normalizeQueueRuleSettingsForRuntime(
+            queueRuleSettingsRepository.getSettings(),
+            cloudSyncAvailable
+        )
+        queueRuleSettings = latestSettings
+        lastHandledClosingOccurrenceId = queueRuleSettingsRepository
+            .getLastHandledClosingOccurrenceId()
+        businessHoursSyncPending = queueRuleSettingsRepository.isBusinessHoursSyncPending()
+        pendingSyncDisableSnapshot = queueRuleSettingsRepository.getPendingSyncDisableSnapshot()
+        queueStatePublisher.updateConfiguration(
+            endpoint = latestSettings.queueSyncEndpoint,
+            token = latestSettings.queueSyncToken
+        )
+        queueCommandClient.updateConfiguration(
+            queueStatusEndpoint = latestSettings.queueSyncEndpoint,
+            token = latestSettings.queueSyncToken
+        )
+        terminalInstallationClient.updateConfiguration(
+            queueStatusEndpoint = latestSettings.queueSyncEndpoint,
+            token = latestSettings.queueSyncToken
+        )
+
         val savedState = queueStateRepository.getState()
         hadStoredQueueStateAtLaunch = savedState != null
         val standaloneReceipts = terminalCommandReceiptRepository.getReceipts()
@@ -1045,13 +1089,13 @@ internal fun RegistrationApp() {
             queueRevision.set(savedState.revision)
             nextKey = savedState.safeNextRegistrationKey
             val restoredMachineCount = machineCountNeededToRestore(
-                configuredMachineCount = queueRuleSettings.configuredMachineCount,
+                configuredMachineCount = latestSettings.configuredMachineCount,
                 savedState = savedState
             )
-            if (restoredMachineCount != queueRuleSettings.configuredMachineCount) {
+            if (restoredMachineCount != latestSettings.configuredMachineCount) {
                 queueRuleSettings = withUpdatedMachineConfigurationRevision(
-                    previous = queueRuleSettings,
-                    updated = queueRuleSettings.copy(
+                    previous = latestSettings,
+                    updated = latestSettings.copy(
                         configuredMachineCount = restoredMachineCount
                     )
                 )
@@ -1065,8 +1109,21 @@ internal fun RegistrationApp() {
                 )
                 registrationOpen = savedState.registrationOpen
             }
+        } else {
+            queueId = newQueueId()
+            queueRevision.set(0L)
+            nextKey = 1
+            registrationOpen = true
         }
         pendingQueueRestore = savedState?.takeIf(PersistedQueueState::hasMeaningfulState)
+        val machineIdentities = auditMachineIdentities(queueRuleSettings)
+        auditLogs = auditLogRepository.getLogs().map { entry ->
+            entry.withMachineIdentity(machineIdentities[entry.category])
+        }
+        auditLogRepository.backfillMachineIdentities(machineIdentities)
+        auditLogsLoaded = true
+        loadedVenueContextKey = activeVenueContextKey
+        venueRuntimeSwitching = false
         queuePersistenceReady = true
     }
 
@@ -1315,12 +1372,14 @@ internal fun RegistrationApp() {
         queueRuleSettings.machineConfigurationRevision,
         terminalInstallationRuntimeBoundary,
         businessHoursStatus,
-        activeClosingGracePeriod
+        activeClosingGracePeriod,
+        venueRuntimeReady
     ) {
         if (!terminalInstallation.onboardingCompleted ||
             !queuePersistenceReady ||
             !playerProfilesLoaded ||
-            pendingQueueRestore != null
+            pendingQueueRestore != null ||
+            !venueRuntimeReady
         ) {
             return@LaunchedEffect
         }
@@ -1376,7 +1435,8 @@ internal fun RegistrationApp() {
             (queueRuleSettings.websiteSyncEnabled && pendingIsCurrentEndpoint) ||
             !queuePersistenceReady ||
             !playerProfilesLoaded ||
-            pendingQueueRestore != null
+            pendingQueueRestore != null ||
+            !venueRuntimeReady
         ) {
             return@LaunchedEffect
         }
@@ -5966,8 +6026,10 @@ internal fun RegistrationApp() {
         terminalCommandReceiptsLoaded,
         queuePersistenceReady,
         pendingQueueRestore,
-        terminalInstallationRuntimeBoundary
+        terminalInstallationRuntimeBoundary,
+        venueRuntimeReady
     ) {
+        val pollVenueContextKey = activeVenueContextKey
         var nextCloudProfileRefreshAtMillis = 0L
         var lastCloudProfileFetchAtMillis = 0L
         var localWriteFailureDetail: String? = null
@@ -6209,7 +6271,8 @@ internal fun RegistrationApp() {
                 cloudSyncAvailable &&
                 queueRuleSettings.websiteSyncEnabled &&
                 queueCommandClient.isConfigured &&
-                terminalInstallation.allowsOnlineAccess(queueRuleSettings.queueSyncEndpoint)
+                terminalInstallation.allowsOnlineAccess(queueRuleSettings.queueSyncEndpoint) &&
+                venueRuntimeReady
             ) {
                 val nowMillis = System.currentTimeMillis()
                 // While a claim shows the code for creating a profile on a phone, every 5 s rather than 30.
@@ -6235,6 +6298,13 @@ internal fun RegistrationApp() {
                 val fetchedCommands = queueCommandClient.fetchPendingCommands(
                     terminalInstallation.expectedServerVenueId
                 )
+                if (
+                    pollVenueContextKey != terminalInstallationRepository.getIdentity()
+                        .venueContextOrNull()?.storageKey ||
+                    !venueRuntimeReady
+                ) {
+                    continue
+                }
                 remoteTerminalCommandPollMutex.withLock {
                     fetchedCommands?.let { commands ->
                         for (command in commands) {

@@ -2731,6 +2731,15 @@ internal class QueueCloudSyncController(
     }
 
     /**
+     * Stop the old venue's retry loop and wait for an in-flight request before
+     * local state is reloaded for another venue context.
+     */
+    suspend fun quiesceForContextSwitch() {
+        setEnabled(false)
+        awaitIdle()
+    }
+
+    /**
      * Run a one-off publish in the same critical section as the regular
      * publish loop. Callers use this for state transitions that must not race
      * with a newly enabled publish loop.
