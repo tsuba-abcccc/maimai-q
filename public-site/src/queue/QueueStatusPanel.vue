@@ -1384,6 +1384,13 @@ function savePlayerVenueKey(targetVenue) {
   }
 }
 
+const activeLogControllers = new Set()
+
+function abortActiveLogRequests() {
+  for (const controller of activeLogControllers) controller.abort()
+  activeLogControllers.clear()
+}
+
 function clearVenueScopedState() {
   queueLoadSerial += 1
   activeDirectoryController?.abort()
@@ -1392,6 +1399,7 @@ function clearVenueScopedState() {
   activeVersionController = null
   activeOnlineJoinProfileController?.abort()
   activeOnlineJoinProfileController = null
+  abortActiveLogRequests()
   playerVenueDirectoryNotice.value = ''
   clientVersions.value = null
   clientVersionsLoading.value = false
@@ -1750,6 +1758,7 @@ async function fetchLogs(targetQueueId, before = null, limit = 50, registrationI
   if (before) url.searchParams.set('before', String(before))
   if (registrationId) url.searchParams.set('registration_id', registrationId)
   const controller = new AbortController()
+  activeLogControllers.add(controller)
   const timeout = window.setTimeout(() => controller.abort(), 5000)
   try {
     const request = playerVenueRequestFor(playerVenue.value)
@@ -1767,6 +1776,7 @@ async function fetchLogs(targetQueueId, before = null, limit = 50, registrationI
     }
   } finally {
     window.clearTimeout(timeout)
+    activeLogControllers.delete(controller)
   }
 }
 
@@ -1809,6 +1819,7 @@ async function fetchLogEntryLayout(event, targetQueueId) {
   url.pathname = `${url.pathname.replace(/\/+$/, '')}/${encodeURIComponent(event.eventId)}`
   if (targetQueueId) url.searchParams.set('queue_id', targetQueueId)
   const controller = new AbortController()
+  activeLogControllers.add(controller)
   const timeout = window.setTimeout(() => controller.abort(), 5000)
   try {
     const request = playerVenueRequestFor(playerVenue.value)
@@ -1822,6 +1833,7 @@ async function fetchLogEntryLayout(event, targetQueueId) {
     return data?.log?.layout ?? null
   } finally {
     window.clearTimeout(timeout)
+    activeLogControllers.delete(controller)
   }
 }
 
@@ -5333,6 +5345,7 @@ onBeforeUnmount(() => {
   activeDirectoryController?.abort()
   activeVersionController?.abort()
   activeOnlineJoinProfileController?.abort()
+  abortActiveLogRequests()
   if (refreshTimer) window.clearInterval(refreshTimer)
   if (clockTimer) window.clearInterval(clockTimer)
   queueLoadSerial += 1
