@@ -54,7 +54,7 @@ function toggle(row) {
       <div v-else-if="venueDirectory?.venues" class="q-r">
         <span>当前机厅</span><b>当前没有可用的机厅</b>
       </div>
-      <div v-else class="q-r"><span>机厅名称</span><b>{{ venue?.name || '尚未提供' }}</b></div>
+      <div v-else class="q-r"><span>机厅名称</span><b>{{ venue?.name || '未命名机厅' }}</b></div>
       <div v-if="closesAt" class="q-r"><span>今日闭店</span><b>{{ closesAt }}</b></div>
       <div class="q-r"><span>机台</span><b>{{ machineCount }} 台</b></div>
       <div class="q-r"><span>现场终端</span><b><DotText :text="lastReport ? `${terminalStatus}·最后上报 ${lastReport}` : terminalStatus" /></b></div>

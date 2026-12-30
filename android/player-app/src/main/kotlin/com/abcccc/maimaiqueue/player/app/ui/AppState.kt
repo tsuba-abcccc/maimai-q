@@ -1046,9 +1046,6 @@ class AppState(private val context: Context) {
     private var scanJob: kotlinx.coroutines.Job? = null
     private var scanReadings = 0
 
-    /** At first use and across servers, a code for joining only picks the venue. */
-    private val QrLink.onlyPicksVenue: Boolean
-        get() = kind == QrLinkKind.MOBILE_REGISTRATION || kind == QrLinkKind.ON_SITE
     /** A code of 使用移动设备登记 read before signing in; 登录后继续 goes on with it. */
     private var linkAfterSignIn: QrLink? = null
 
@@ -1077,22 +1074,9 @@ class AppState(private val context: Context) {
                     // The first venue needs no question: the code names it (S1 扫码).
                     current == null -> {
                         useVenue(found)
-                        if (link.onlyPicksVenue) {
-                            // Maintainer 2026-11-30: at the start the scan only picks the venue, as
-                            // 输入机厅地址 does, and goes on to the next step; it does not lead into
-                            // the queue. The player joins by scanning again once inside the app.
-                            scanSheet = null
-                            linkAfterSignIn = null
-                            if (signedIn) {
-                                screen = Screen.Main
-                                tab = AppTab.QUEUE
-                            } else {
-                                screen = Screen.Login
-                            }
-                        } else {
-                            // The codes of 绑定玩家账户 and 创建玩家账户 are for that purpose.
-                            continueWith(link)
-                        }
+                        // Selecting the venue is only the routing step. Every terminal QR link
+                        // continues its original flow after the first venue is selected.
+                        continueWith(link)
                     }
                     else -> showScanSheet(ScanSheet.OtherVenue(link, found))
                 }
@@ -1137,18 +1121,11 @@ class AppState(private val context: Context) {
         tab = AppTab.SCAN
     }
 
-    /** A same-server switch resumes the scan. Across servers joining still only picks a venue. */
+    /** A confirmed venue switch resumes the original scan flow. */
     fun switchVenue(sheet: ScanSheet.OtherVenue) {
         if (scanSheet != sheet) return
-        val resume = venue?.sameServer(sheet.venue) == true
         scanSheet = null
         useVenue(sheet.venue)
-        if (!resume && sheet.link.onlyPicksVenue) {
-            linkAfterSignIn = null
-            screen = Screen.Main
-            tab = AppTab.QUEUE
-            return
-        }
         readScan { continueWith(sheet.link) }
     }
 

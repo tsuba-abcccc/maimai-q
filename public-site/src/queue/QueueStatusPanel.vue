@@ -459,6 +459,8 @@ const playerAccountFocusRegistrationId = ref('')
 // player confirms it, including when the link was opened directly instead of scanned here.
 const qrVenueConfirmation = ref(null)
 const qrVenueError = ref(null)
+const qrDialog = ref(null)
+const qrDialogReturnFocus = ref(null)
 // Keep QR tokens outside the rendered flows until the directory and the player agree.
 let pendingQrLink = null
 const venueReady = computed(() => (
@@ -1438,6 +1440,7 @@ function clearVenueScopedState() {
 
 function selectPlayerVenue(targetVenue) {
   if (!targetVenue || queueCommandRun.value || playerQueueActionRun.value) return
+  const closingQrDialog = Boolean(qrVenueConfirmation.value)
   playerVenuePickerOpen.value = false
   if (targetVenue.key === playerVenue.value?.key && venueReady.value) return
   clearVenueScopedState()
@@ -1446,6 +1449,7 @@ function selectPlayerVenue(targetVenue) {
   playerVenueDirectoryState.value = 'READY'
   qrVenueConfirmation.value = null
   startVenuePage()
+  if (closingQrDialog) restoreQrDialogFocus()
 }
 
 async function discoverPlayerVenueDirectory() {
@@ -1495,6 +1499,9 @@ async function discoverPlayerVenueDirectory() {
     })
     if (target?.kind === 'CONFIRM_SCAN') {
       playerVenuePickerOpen.value = false
+      qrDialogReturnFocus.value = document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
       qrVenueConfirmation.value = target.venue
       await nextTick()
       qrCancelButton.value?.focus()
@@ -1510,6 +1517,40 @@ async function discoverPlayerVenueDirectory() {
 
 let activeDirectoryController = null
 const qrCancelButton = ref(null)
+
+function restoreQrDialogFocus() {
+  const previous = qrDialogReturnFocus.value
+  qrDialogReturnFocus.value = null
+  nextTick(() => {
+    if (previous && document.contains(previous)) {
+      previous.focus()
+      return
+    }
+    document.querySelector('.q-venue-title, .q-venue-row')?.focus()
+  })
+}
+
+function handleQrDialogKeydown(event) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    cancelQrVenueFlow()
+    return
+  }
+  if (event.key !== 'Tab') return
+  const focusable = [...(qrDialog.value?.querySelectorAll(
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  ) || [])]
+  if (!focusable.length) return
+  const first = focusable[0]
+  const last = focusable[focusable.length - 1]
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
 
 function qrVenueUnavailableError() {
   return {
@@ -5258,7 +5299,8 @@ onBeforeUnmount(() => {
   <div v-if="!venueReady" class="q-app q-white">
     <div class="q-shell">
       <div v-if="qrVenueConfirmation" class="q-dim" @click.self="cancelQrVenueFlow" @keydown.esc="cancelQrVenueFlow">
-        <section class="q-dialog" role="alertdialog" aria-modal="true" aria-labelledby="qr-venue-title">
+        <section ref="qrDialog" class="q-dialog" role="alertdialog" aria-modal="true" aria-labelledby="qr-venue-title"
+          @keydown.stop="handleQrDialogKeydown">
           <h2 id="qr-venue-title" class="q-dialog-title">切换到这个机厅？</h2>
           <div class="q-rows is-framed">
             <div class="q-r"><span>机厅名称</span><b>{{ qrVenueConfirmation.name || '未命名机厅' }}</b></div>
@@ -5266,7 +5308,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="q-confirm-row">
             <button class="q-secondary" type="button" ref="qrCancelButton" @click="cancelQrVenueFlow">取消</button>
-            <button class="q-primary" type="button" @click="selectPlayerVenue(qrVenueConfirmation)">确认并切换机厅</button>
+            <button ref="qrConfirmButton" class="q-primary" type="button" @click="selectPlayerVenue(qrVenueConfirmation)">确认并切换机厅</button>
           </div>
         </section>
       </div>
@@ -5284,7 +5326,13 @@ onBeforeUnmount(() => {
       <section v-else class="q-state" aria-live="polite">
         <h2 v-if="playerVenueDirectoryState === 'UNKNOWN'">正在读取机厅列表</h2>
         <template v-else>
-          <h2>{{ playerVenueUnavailable ? '当前没有可用的机厅' : '无法连接服务端' }}</h2>
+          <template v-if="playerVenueUnavailable">
+            <h2>当前没有可用的机厅</h2>
+          </template>
+          <template v-else>
+            <h2>暂时无法读取机厅列表</h2>
+            <p>请稍后重试。</p>
+          </template>
           <button class="q-secondary" type="button" @click="discoverPlayerVenueDirectory">重试</button>
           <button v-if="pendingQrLink" class="q-secondary" type="button" @click="cancelQrVenueFlow">返回排队状态</button>
         </template>
