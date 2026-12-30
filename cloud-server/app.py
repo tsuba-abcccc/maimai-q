@@ -3638,7 +3638,8 @@ def register_routes(app: Flask) -> None:
                     "error": "database_unavailable",
                 }
             ), 503
-        return jsonify({"status": "ok", "service": "maimai-queue-status"})
+        # This instance-wide probe works even with no active venue, or several.
+        return jsonify({"status": "ok", "service": "maimai-queue-status", "version": SERVER_VERSION})
 
     @app.route("/api/queue-status", methods=["GET", "POST", "OPTIONS"])
     def queue_status():

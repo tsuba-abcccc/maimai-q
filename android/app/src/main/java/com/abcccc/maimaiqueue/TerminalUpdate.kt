@@ -42,9 +42,10 @@ private class HttpStatus(val code: Int) : java.io.IOException()
 private class UpdateSiteProblem(message: String) : java.io.IOException(message)
 
 /** [read] also gets the length the server announces, or -1 when it does not say. */
-private fun <T> readUrl(url: URL, read: (java.io.InputStream, Long) -> T): T {
+private fun <T> readUrl(url: URL, venueId: String? = null, read: (java.io.InputStream, Long) -> T): T {
     val connection = url.openConnection() as HttpURLConnection
     connection.instanceFollowRedirects = false
+    venueId?.let { connection.setRequestProperty("X-Queue-Venue-ID", it) }
     connection.connectTimeout = 15000
     connection.readTimeout = 30000
     try {
@@ -57,7 +58,7 @@ private fun <T> readUrl(url: URL, read: (java.io.InputStream, Long) -> T): T {
     }
 }
 
-private fun readMetadata(url: URL): String = readUrl(url) { stream, _ ->
+private fun readMetadata(url: URL, venueId: String? = null): String = readUrl(url, venueId) { stream, _ ->
     val bytes = ByteArray(8193)
     var used = 0
     while (used < bytes.size) {
@@ -103,15 +104,15 @@ internal fun parseServerVersions(raw: String): ServerVersions {
  * Every part's version as the venue server reports it (/api/versions), for the 各端版本 list of
  * 应用详情; null when it cannot be read (an older server). The formatting of times is not used.
  */
-internal fun readVersionList(directory: URL): VersionList? = try {
-    parseVersionList(readMetadata(URL(directory, "/api/versions"))) { "" }
+internal fun readVersionList(directory: URL, venueId: String? = null): VersionList? = try {
+    parseVersionList(readMetadata(URL(directory, "/api/versions"), venueId)) { "" }
 } catch (_: Exception) {
     null
 }
 
 /** The versions the venue server reports, or null when it cannot be read (an older server). */
-internal fun readServerVersions(directory: URL): ServerVersions? = try {
-    parseServerVersions(readMetadata(URL(directory, "/api/versions")))
+internal fun readServerVersions(directory: URL, venueId: String? = null): ServerVersions? = try {
+    parseServerVersions(readMetadata(URL(directory, "/api/versions"), venueId))
 } catch (_: Exception) {
     null
 }
@@ -119,13 +120,13 @@ internal fun readServerVersions(directory: URL): ServerVersions? = try {
 // Says which terminal the project has released, so that a missing manifest is plain. Older
 // servers only have the version matrix; either is for information, an install always requires
 // a complete OTA manifest.
-private fun unpublishedNotice(directory: URL, reason: String): String {
-    val published = readServerVersions(directory)?.publishedTerminal
+private fun unpublishedNotice(directory: URL, venueId: String?, reason: String): String {
+    val published = readServerVersions(directory, venueId)?.publishedTerminal
     val reported = if (published != null) {
         "项目最新发布的现场终端版本为 $published。"
     } else {
         try {
-            val matrix = JSONObject(readMetadata(URL(directory, "/api/queue-versions")))
+            val matrix = JSONObject(readMetadata(URL(directory, "/api/queue-versions"), venueId))
             matrix.getJSONObject("components").getJSONObject("terminal").getString("latest_version")
                 .takeIf { it.matches(versionText) }
                 ?.let { "服务端记录的最新终端版本为 $it。" }
@@ -136,15 +137,15 @@ private fun unpublishedNotice(directory: URL, reason: String): String {
     return listOfNotNull(reason, reported).joinToString("")
 }
 
-internal fun checkUpdate(directory: URL): Update? {
+internal fun checkUpdate(directory: URL, venueId: String? = null): Update? {
     val raw = try {
         readMetadata(URL(directory, "terminal-update.json"))
     } catch (failure: HttpStatus) {
         if (failure.code != 404) throw failure
-        throw UpdateSiteProblem(unpublishedNotice(directory, "服务端尚未提供更新清单（HTTP 404），请联系管理员。"))
+        throw UpdateSiteProblem(unpublishedNotice(directory, venueId, "服务端尚未提供更新清单（HTTP 404），请联系管理员。"))
     }
     if (raw.startsWith("<")) {
-        throw UpdateSiteProblem(unpublishedNotice(directory, "更新地址返回了网页，请联系管理员核对更新地址。"))
+        throw UpdateSiteProblem(unpublishedNotice(directory, venueId, "更新地址返回了网页，请联系管理员核对更新地址。"))
     }
     val manifest = JSONObject(raw)
     val code = manifest.getLong("versionCode")
@@ -260,7 +261,7 @@ internal object TerminalUpdater {
             else -> "安装更新"
         }
 
-    fun act(context: Context) {
+    fun act(context: Context, venueId: String?) {
         val target = directory ?: return
         if (busy) return
         val appContext = context.applicationContext
@@ -275,7 +276,7 @@ internal object TerminalUpdater {
             try {
                 if (candidate == null) {
                     status = "正在检查更新。"
-                    val result = withContext(Dispatchers.IO) { checkUpdate(target) }
+                    val result = withContext(Dispatchers.IO) { checkUpdate(target, venueId) }
                     update = result
                     status = if (result == null) "当前已是最新版本。" else "发现新版本 ${result.version}。"
                 } else {
@@ -315,12 +316,13 @@ internal object TerminalUpdater {
     suspend fun checkForManagement(
         context: Context,
         target: URL,
+        venueId: String?,
         waitMillis: Long = 5_000L
     ): Pair<Boolean, String> {
         bind(target)
         if (directory != target) return false to "暂时无法连接服务端，请稍后重试。"
         update?.let { found -> return true to "发现新版本 ${found.version}。" }
-        if (!busy) act(context)
+        if (!busy) act(context, venueId)
         withTimeoutOrNull(waitMillis) { while (busy) delay(200) }
         update?.let { found -> return true to "发现新版本 ${found.version}。" }
         return when {
@@ -351,6 +353,7 @@ internal object TerminalUpdater {
 @Composable
 internal fun TerminalUpdateRow(
     endpoint: String,
+    venueId: String?,
     /** The button of the dialog it stands in: what it says, whether it can be used, what it does. */
     button: @Composable (text: String, enabled: Boolean, onClick: () -> Unit) -> Unit
 ) {
@@ -365,7 +368,7 @@ internal fun TerminalUpdateRow(
     val updater = TerminalUpdater
     val shownStatus = updater.progress?.let { "正在下载安装包，已完成 $it%。" } ?: updater.status
     UpdateRowFrame(shownStatus.ifEmpty { "尚未检查更新。" }) {
-        button(updater.action, !updater.busy) { updater.act(context) }
+        button(updater.action, !updater.busy) { updater.act(context, venueId) }
     }
 }
 

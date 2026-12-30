@@ -60,6 +60,7 @@ if "--two-venues" in sys.argv:
     case.make_two_venues()
     case.register_second()
     second_snapshot = case.remote_ready_snapshot(revision=5)
+    second_snapshot["terminal"]["app_version"] = "1.7.1"
     second_snapshot["private_player_profiles"].append(
         dict(case.player_profile(), profile_id=case.second_profile_id, nickname="待绑定玩家", qq_number="87654321")
     )

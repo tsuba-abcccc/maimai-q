@@ -5985,7 +5985,7 @@ internal fun RegistrationApp() {
         override suspend fun checkForUpdate(): Pair<Boolean, String> {
             val directory = terminalUpdateDirectory(queueRuleSettings.queueSyncEndpoint)
                 ?: return false to "请先在设置中填写有效的 HTTPS 服务端地址。"
-            return TerminalUpdater.checkForManagement(context, directory)
+            return TerminalUpdater.checkForManagement(context, directory, terminalInstallation.expectedServerVenueId)
         }
         override val currentProfiles: List<PlayerProfile> get() = playerProfiles
         override fun nicknameConflictsWithQueue(nickname: String, profileId: String?): Boolean =
@@ -24727,9 +24727,9 @@ private fun MoreMenu(
 
 /** 各端版本 of 应用详情: one line per part, in the order and with the names the server gives. */
 @Composable
-private fun AppVersionRows(directory: java.net.URL) {
-    val rows by produceState<List<VersionRow>?>(null, directory) {
-        value = withContext(Dispatchers.IO) { readVersionList(directory)?.rows.orEmpty() }
+private fun AppVersionRows(directory: java.net.URL, venueId: String?) {
+    val rows by produceState<List<VersionRow>?>(null, directory, venueId) {
+        value = withContext(Dispatchers.IO) { readVersionList(directory, venueId)?.rows.orEmpty() }
     }
     val list = rows
     if (list.isNullOrEmpty()) {
@@ -24789,7 +24789,7 @@ private fun AppDetailsDialog(
                         // Every part's version (docs/plans/version-api-plan.md), from /api/versions.
                         terminalUpdateDirectory(queueSyncEndpoint)?.takeIf { BuildConfig.CLOUD_SYNC_AVAILABLE }?.let { directory ->
                             AppDetailDivider()
-                            AppVersionRows(directory)
+                            AppVersionRows(directory, terminalInstallation.expectedServerVenueId)
                         }
                     }
                     DialogHeading("安装与更新")
@@ -24797,7 +24797,7 @@ private fun AppDetailsDialog(
                         var first = true
                         if (BuildConfig.CLOUD_SYNC_AVAILABLE) {
                             key(queueSyncEndpoint) {
-                                TerminalUpdateRow(queueSyncEndpoint) { text, enabled, onClick ->
+                                TerminalUpdateRow(queueSyncEndpoint, terminalInstallation.expectedServerVenueId) { text, enabled, onClick ->
                                     AppDetailRowLink(text, enabled, onClick)
                                 }
                             }

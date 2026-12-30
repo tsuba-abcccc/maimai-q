@@ -42,7 +42,6 @@ async function exercise(browser) {
         if (url.pathname === queue) return route.fulfill({ json: legacySnapshot })
         return route.fulfill({ status: 401, json: {} })
       }
-      if (url.pathname.endsWith('versions')) return route.fulfill({ status: 404 })
       return route.continue()
     }
     const file = path.resolve(root, '.' + url.pathname.replace(/\/$/, '/index.html'))
@@ -75,7 +74,7 @@ async function exercise(browser) {
     assert.deepEqual(errors, [])
   }
   const scoped = (venue) => {
-    const reads = calls.filter((call) => call.url !== directoryPath && !call.url.endsWith('versions'))
+    const reads = calls.filter((call) => call.url !== directoryPath)
     assert.ok(reads.length && reads.every((call) => call.venue === venue.id), JSON.stringify(reads))
     assert.deepEqual(errors, [])
   }
@@ -92,9 +91,19 @@ async function exercise(browser) {
   assert.equal(await saved(), key(a))
   scoped(a)
 
-  await button('机厅与系统').click()
+  const terminalVersion = async (response) => {
+    assert.equal(response.status(), 200)
+    return (await response.json()).components.find((entry) => entry.key === 'terminal').current.version
+  }
+  const [firstVersions] = await Promise.all([waitFor('/api/versions', a), button('机厅与系统').click()])
+  const firstVersion = await terminalVersion(firstVersions)
+  scoped(a)
   await page.locator('.q-venue-row').click()
-  const [empty] = await Promise.all([waitFor(accountQueue, b), row(b).click()])
+  const [empty, secondVersions] = await Promise.all([
+    waitFor(accountQueue, b), waitFor('/api/versions', b), row(b).click()
+  ])
+  assert.equal(await terminalVersion(secondVersions), '1.7.1')
+  assert.notEqual(firstVersion, '1.7.1')
   assert.equal((await empty.json()).registrations.length, 0)
   await page.goBack()
   await page.locator('.q-venue-title').filter({ hasText: b.name }).waitFor()

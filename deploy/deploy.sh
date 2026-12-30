@@ -118,46 +118,10 @@ fetch() { curl -fsS --max-time 30 -H 'Cache-Control: no-cache' "$1?deploy=$(date
 problems=0
 parts="${only:-server,site,terminal,mobile}"
 if [ "$action" = "apply" ] && [[ "$parts" == *server* ]]; then
-  if fetch "$SITE_URL/queue-api-healthz" >/dev/null; then echo "健康检查：正常"; else echo "健康检查：失败"; problems=1; fi
-  body="$(fetch "$SITE_URL/api/versions" 2>/dev/null || true)"
-  # Without the Nginx route a site often answers with its own page (HTML), not an error.
-  running="$(printf '%s' "$body" | python3 -c 'import json,sys
-try:
-    d = json.load(sys.stdin)
-    print(next(((c.get("current") or {}).get("version", "?") for c in d["components"] if c["key"] == "server"), "?"))
-except Exception:
-    print("")' 2>/dev/null)"
-  if [ -n "$running" ]; then
-    echo "版本信息接口：服务端 ${running}"
-    [ "$running" = "$version" ] || problems=1
-  else
-    echo "版本信息接口：站点上访问不到 /api/versions。"
-    echo "  请把发布包 nginx/server-locations.conf.example 里的 location = /api/versions 加进站点的 Nginx 配置，"
-    echo "  然后 nginx -t 并重载。在此之前网页端会退回旧的版本接口，其余功能不受影响。"
+  if ! python3 "$here/server_apply.py" --config "$config" verify-server "$SITE_URL" "$version"; then
+    echo "请核对发布包 nginx/server-locations.conf.example 中的转发规则和站点缓存。"
     problems=1
   fi
-fi
-# These public reads need no account or real event. A missing location can look healthy
-# (HTTP 200 with the site HTML), while the expected 401/404 responses are JSON.
-if [ "$action" = "apply" ] && [[ "$parts" == *server* ]] &&
-    python3 -c 'import sys; sys.exit(tuple(map(int, sys.argv[1].split("."))) < (1, 4, 0))' "$version"; then
-  for route in /api/queue-logs/00000000-0000-0000-0000-000000000000 /api/player-profile-memory /api/player-profile-memory/status; do
-    if curl -sS --max-time 15 -H 'Accept: application/json' -H 'Cache-Control: no-cache' \
-        -o "$local_dir/probe.json" -w '%{http_code}' "$SITE_URL$route?deploy=$(date +%s)" |
-        python3 -c 'import json, sys
-try:
-    status = sys.stdin.read().strip()
-    body = json.load(open(sys.argv[1], encoding="utf-8"))
-    ok = isinstance(body, dict) and (status == "404" if sys.argv[2].startswith("/api/queue-logs/") else status == "401")
-except (OSError, ValueError):
-    ok = False
-sys.exit(not ok)' "$local_dir/probe.json" "$route"; then
-      echo "接口转发正常：$route"
-    else
-      echo "接口核对失败：$route。请核对发布包 nginx/server-locations.conf.example 中的相应规则和站点缓存。"
-      problems=1
-    fi
-  done
 fi
 if [ "$action" = "apply" ] && [[ "$parts" == *site* ]]; then
   seen="$(fetch "$SITE_URL/queue-client-version.json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version"))' || echo '?')"

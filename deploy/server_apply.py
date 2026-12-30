@@ -10,7 +10,7 @@ Run on the server as root, usually through deploy.sh or server-apply.sh:
     server_apply.py --config venue.env list-backups
     server_apply.py --config venue.env status
 
-Every step stops at the first failure and puts back what it had already changed. The venue's own
+On failure, undo compatible changes without ever rewinding the database automatically. The venue's own
 settings (tokens, domain) stay in the server's environment file; this script never reads it.
 Python 3.8 or later, standard library only.
 """
@@ -29,6 +29,8 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from contextlib import closing, contextmanager
+from pathlib import Path
 
 PROJECT_CERTIFICATE_SHA256 = "daa2e919d2f8d956c0a93417aae601e6ec658edc5ae7c9673830c53f649ec925"
 BACKUP_MARKER = ".maimai-q-backup"
@@ -168,8 +170,11 @@ def set_tree_modes(root, owner=None):
             chown_like(path, owner)
 
 
-def http_get(url, timeout=5):
-    request = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+def http_get(url, timeout=5, venue_id=None):
+    headers = {"Cache-Control": "no-cache", "Accept": "application/json"}
+    if venue_id:
+        headers["X-Queue-Venue-ID"] = venue_id
+    request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, response.read()
@@ -309,31 +314,90 @@ def backup_root(config):
     return root
 
 
+@contextmanager
+def live_database(path):
+    owner = owner_of(path)
+    try:
+        with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as source:
+            yield source
+    finally:
+        # Opening the database as root must not leave files the service can no longer write.
+        for suffix in ("-wal", "-shm"):
+            if os.path.exists(path + suffix):
+                chown_like(path + suffix, owner)
+
+
 def backup_database(config, target):
     path = config["DATABASE_PATH"]
     if not os.path.isfile(path):
         return False
-    before = {suffix: owner_of(path + suffix) for suffix in ("", "-wal", "-shm")
-              if os.path.exists(path + suffix)}
-    source = sqlite3.connect("file:{}?mode=ro".format(path), uri=True, timeout=30)
-    try:
-        destination = sqlite3.connect(target)
-        try:
-            source.backup(destination)
-            result = destination.execute("PRAGMA integrity_check").fetchone()[0]
-        finally:
-            destination.close()
-    finally:
-        source.close()
+    with live_database(path) as source, closing(sqlite3.connect(target)) as destination:
+        source.backup(destination)
+        result = destination.execute("PRAGMA integrity_check").fetchone()[0]
     os.chmod(target, 0o600)
-    # Opening the database as root must not leave files the service can no longer write.
-    owner = before.get("")
-    for suffix in ("-wal", "-shm"):
-        if os.path.exists(path + suffix) and owner is not None:
-            chown_like(path + suffix, owner)
     if result != "ok":
         raise Failure("数据库备份的完整性检查未通过：{}".format(result))
     return True
+
+
+def check_server_schema(directory, database):
+    # The last single-venue release and the first multi-venue development build can have
+    # the same SERVER_VERSION. A healthy old server can silently serve the wrong venue.
+    saved = Path(directory) / "server" / "app.py"
+    if not saved.is_file():
+        raise Failure("服务端备份缺少 app.py，无法核对数据库版本。")
+    match = re.search(r"^DATABASE_SCHEMA_VERSION\s*=\s*(\d+)\b", saved.read_text(encoding="utf-8"), re.M)
+    supported = int(match.group(1)) if match else 8
+    if database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").fetchone():
+        version = database.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+        if version and version > supported:
+            raise Failure(
+                "数据库版本 {} 高于备份中服务端支持的版本 {}，已停止退回服务端。"
+                "请先保留现有数据，确认能放弃备份后的写入，再用 --with-database 恢复配套备份。"
+                .format(version, supported)
+            )
+
+
+def check_code_rollback(config, directory):
+    path = config["DATABASE_PATH"]
+    if os.path.isfile(path):
+        try:
+            with live_database(path) as database:
+                check_server_schema(directory, database)
+        except (sqlite3.Error, OSError) as error:
+            raise Failure("无法核对当前数据库版本，已停止退回服务端。") from error
+
+
+def restore_database(config, directory, files, restoring_server):
+    if not files.get("database"):
+        raise Failure("这份备份没有数据库，无法使用 --with-database。")
+    path = config["DATABASE_PATH"]
+    # Prepare a complete, verified replacement on the same filesystem before stopping
+    # the service. Until the stop succeeds, neither the database nor its WAL is touched.
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(path))) as work:
+        staged = Path(work) / "queue.db"
+        try:
+            shutil.copyfile(os.path.join(directory, files["database"]), staged)
+            os.chmod(staged, 0o600)
+            chown_like(staged, owner_of(path) if os.path.exists(path) else None)
+            with closing(sqlite3.connect(staged.as_uri() + "?mode=ro&immutable=1", uri=True)) as database:
+                database.execute("SELECT queue_id FROM queue_snapshot LIMIT 0")
+                if database.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise Failure("数据库备份的完整性检查未通过，未停止服务。")
+                if restoring_server:
+                    check_server_schema(directory, database)
+        except (sqlite3.Error, OSError) as error:
+            raise Failure("无法准备或验证数据库备份，未停止服务。") from error
+        say("停止服务并换回数据库（备份之后写入的数据会丢失）")
+        stop = config["STOP_COMMAND"] or "systemctl stop {}".format(config["SERVICE_NAME"])
+        if subprocess.run(stop, shell=True).returncode != 0:
+            raise Failure("停止服务失败，未替换数据库。")
+        try:
+            os.replace(staged, path)
+            for suffix in ("-wal", "-shm", "-journal"):
+                Path(path + suffix).unlink(missing_ok=True)
+        except OSError as error:
+            raise Failure("数据库替换未完成，服务已停止。请核对数据库和日志文件后再启动。") from error
 
 
 def make_backup(config, version, parts, state):
@@ -395,33 +459,89 @@ def restart_service(config):
         raise Failure("重启服务失败：{}".format(command))
 
 
+def server_version(data):
+    for component in data.get("components") or []:
+        if isinstance(component, dict) and component.get("key") == "server":
+            return (component.get("current") or {}).get("version")
+    return None
+
+
+def probe_json(base, route, expected=200, venue_id=None, timeout=15):
+    status, body = http_get(base + route, timeout=timeout, venue_id=venue_id)
+    if status != expected:
+        raise Failure("{} 返回 {}，预期为 {}。".format(route, status, expected))
+    try:
+        data = json.loads(body)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise Failure("{} 未返回 JSON 对象，请核对站点的转发规则。".format(route))
+    return data
+
+
+def read_health(base, route):
+    health = probe_json(base, route, timeout=5)
+    if health.get("service") != "maimai-queue-status" or health.get("status") != "ok":
+        raise Failure("服务端未通过健康检查。")
+    return health.get("version")
+
+
 def wait_until_healthy(config, expected_version=None):
     deadline = time.time() + int(config["HEALTH_TIMEOUT_SECONDS"])
     base = "http://127.0.0.1:{}".format(config["SERVER_PORT"])
     last = "没有响应"
     while time.time() < deadline:
         try:
-            status, _ = http_get(base + "/healthz", timeout=3)
-            if status == 200:
-                if expected_version is None:
-                    return
-                status, body = http_get(base + "/api/versions", timeout=10)
-                if status == 200:
-                    data = json.loads(body.decode("utf-8"))
-                    server = next((item for item in data.get("components", [])
-                                   if item.get("key") == "server"), {})
-                    running = (server.get("current") or {}).get("version")
-                    if running == expected_version:
-                        return
-                    last = "运行中的服务端版本是 {}".format(running)
-                else:
-                    last = "/api/versions 返回 {}".format(status)
-            else:
-                last = "健康检查返回 {}".format(status)
-        except (OSError, ValueError) as error:
+            running = read_health(base, "/healthz")
+            if expected_version is None:
+                return
+            # Older single-venue releases did not include a version in /healthz.
+            if running is None:
+                running = server_version(probe_json(base, "/api/versions", timeout=10))
+            if running == expected_version:
+                return
+            last = "运行中的服务端版本是 {}".format(running)
+        except (Failure, OSError, ValueError) as error:
             last = str(error)
         time.sleep(1)
     raise Failure("服务端没有正常启动（{}）。".format(last))
+
+
+def verify_site_apis(base, expected_version):
+    """External checks after deployment. Public reads only, independent of the caller's session."""
+    version = read_health(base, "/queue-api-healthz")
+    venue_id = None
+    empty = False
+    if version is not None:
+        if version != expected_version:
+            raise Failure("健康检查返回版本 {}，应为 {}。".format(version, expected_version))
+        instance = probe_json(base, "/api/queue-instance").get("instance")
+        directory = probe_json(base, "/api/queue-venues")
+        venues = directory.get("venues")
+        if (not isinstance(instance, dict) or not instance.get("instance_id")
+                or instance != directory.get("instance") or not isinstance(venues, list)):
+            raise Failure("公开机厅目录与服务端实例不一致。")
+        empty = not venues
+        if venues:
+            # Only a read-only probe. The selected venue is not saved anywhere.
+            venue_id = venues[0].get("id") if isinstance(venues[0], dict) else None
+            if not isinstance(venue_id, str) or not re.fullmatch(r"[0-9a-f-]{36}", venue_id):
+                raise Failure("公开机厅目录缺少有效的机厅标识。")
+        say("服务端实例与机厅目录一致，已启用 {} 家机厅。".format(len(venues)))
+    versions = probe_json(base, "/api/versions", 409 if empty else 200, venue_id)
+    if empty:
+        if versions.get("code") != "NO_ACTIVE_VENUES":
+            raise Failure("版本接口没有正确识别空机厅目录。")
+    elif server_version(versions) != expected_version:
+        raise Failure("版本信息接口与发布包版本不符。")
+    if tuple(map(int, expected_version.split("."))) >= (1, 4, 0):
+        log = probe_json(base, "/api/queue-logs/00000000-0000-0000-0000-000000000000",
+                         409 if empty else 404, venue_id)
+        if empty and log.get("code") != "NO_ACTIVE_VENUES":
+            raise Failure("日志接口没有正确识别空机厅目录。")
+        for route in ("/api/player-profile-memory", "/api/player-profile-memory/status"):
+            probe_json(base, route, 401, venue_id)
+    say("服务端 {} 的公开接口检查通过。".format(expected_version))
 
 
 # ---------------------------------------------------------------- the parts
@@ -442,6 +562,7 @@ def deploy_server(config, root, release, backup_dir, undo):
                             or sha256_of(old_requirements) != sha256_of(new_requirements))
 
     def put_back():
+        check_code_rollback(config, backup_dir)
         for name in SERVER_FILES:
             saved = os.path.join(backup_dir, "server", name)
             if os.path.isfile(saved):
@@ -674,12 +795,16 @@ def command_apply(config, args):
                 deploy_update(config, "mobile", root, release, backup_dir, undo, False, args.force)
         except BaseException as error:
             say("出错：{}".format(error))
+            failed = []
             for label, put_back in reversed(undo):
                 try:
                     put_back()
                     say("  已退回{}。".format(label))
                 except BaseException as undo_error:  # keep undoing the rest
+                    failed.append(label)
                     say("  退回{}失败：{}。备份在 {}".format(label, undo_error, backup_dir))
+            if failed:
+                raise Failure("部署未完成，{}未能自动退回，请核对当前状态。".format("、".join(failed)))
             raise Failure("部署未完成，已改的部分已退回。")
         after = current_state(config)
         say("")
@@ -687,7 +812,13 @@ def command_apply(config, args):
         for key in PARTS:
             say("  {}：{} → {}".format(LABELS[key], before[key], after[key]))
         say("备份：{}".format(os.path.basename(backup_dir)))
-        say("整体退回：deploy.sh --config <机厅配置> --rollback {}".format(os.path.basename(backup_dir)))
+        try:
+            if "server" in wanted:
+                check_code_rollback(config, backup_dir)
+        except Failure as error:
+            say("退回提示：" + str(error))
+        else:
+            say("退回命令：deploy.sh --config <机厅配置> --rollback {}".format(os.path.basename(backup_dir)))
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -727,17 +858,16 @@ def command_rollback(config, args):
         raise Failure("没有名为 {} 的部署备份。可用 --list-backups 查看。".format(args.name))
     parts = record.get("parts") or []
     files = record.get("files") or {}
-    if args.with_database and files.get("database"):
-        say("停止服务并换回数据库（备份之后写入的数据会丢失）")
-        stop = config["STOP_COMMAND"] or "systemctl stop {}".format(config["SERVICE_NAME"])
-        subprocess.run(stop, shell=True, check=False)
-        path = config["DATABASE_PATH"]
-        owner = owner_of(path) if os.path.exists(path) else None
-        for suffix in ("-wal", "-shm"):
-            if os.path.exists(path + suffix):
-                os.remove(path + suffix)
-        install_file(os.path.join(directory, files["database"]), path, mode=0o600, owner=owner)
-    if "server" in parts and files.get("server"):
+    restoring_server = "server" in parts
+    if restoring_server:
+        saved = files.get("server") or []
+        if "app.py" not in saved or any(not (Path(directory) / "server" / name).is_file() for name in saved):
+            raise Failure("备份中缺少服务端文件，已停止退回。")
+    if args.with_database:
+        restore_database(config, directory, files, restoring_server)
+    elif restoring_server:
+        check_code_rollback(config, directory)
+    if restoring_server:
         for name in files["server"]:
             target = os.path.join(config["SERVER_DIR"], name)
             install_file(os.path.join(directory, "server", name), target,
@@ -795,6 +925,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--config", required=True)
     commands = parser.add_subparsers(dest="command", required=True)
+    verify = commands.add_parser("verify-server")
+    verify.add_argument("site_url")
+    verify.add_argument("version")
     apply = commands.add_parser("apply")
     apply.add_argument("package")
     apply.add_argument("--only")
@@ -810,6 +943,12 @@ def main(argv=None):
     commands.add_parser("status")
     args = parser.parse_args(argv)
     try:
+        if args.command == "verify-server":
+            try:
+                verify_site_apis(args.site_url, args.version)
+            except (ValueError, OSError) as error:
+                raise Failure("站点接口检查失败。{}".format(error)) from error
+            return 0
         config = read_config(args.config)
         handler = {"apply": command_apply, "open-terminal": command_open_terminal,
                    "rollback": command_rollback, "list-backups": command_list_backups,

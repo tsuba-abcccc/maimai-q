@@ -39,6 +39,40 @@ class TerminalUpdateCheckTest {
         }
     }
 
+    @Test fun onlyVenueVersionApisReceiveTheSelectedVenue() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String?>>()
+        val versions = """{"components":[{"key":"terminal","name":"现场终端","current":{"version":"1.7.1"}}]}"""
+        server.createContext("/") { exchange ->
+            val path = exchange.requestURI.path
+            val id = exchange.requestHeaders.getFirst("X-Queue-Venue-ID")
+            requests.add(path to id)
+            val body = when (path) {
+                "/api/versions" -> versions.takeIf { id == "venue-a" }
+                "/api/queue-versions" -> """{"components":{"terminal":{"latest_version":"1.7.0"}}}"""
+                else -> null
+            }
+            val bytes = body.orEmpty().toByteArray()
+            exchange.sendResponseHeaders(if (body == null) 404 else 200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val url = URL("http://127.0.0.1:${server.address.port}$directory")
+            assertEquals("1.7.1", readVersionList(url, "venue-a")?.rows?.single()?.lines?.first()?.value)
+            val error = assertThrows(Exception::class.java) { checkUpdate(url, "venue-b") }
+            assertTrue(updateCheckFailure(error).contains("1.7.0"))
+            assertEquals(listOf(
+                "/api/versions" to "venue-a",
+                directory + "terminal-update.json" to null,
+                "/api/versions" to "venue-b",
+                "/api/queue-versions" to "venue-b"
+            ), requests.toList())
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun offersOnlyNewerPublishedBuilds() {
         site(200, published) { assertEquals(URL(it, "v2/terminal.apk"), checkUpdate(it)?.apk) }
         site(200, published.replace("999", "1")) { assertNull(checkUpdate(it)) }

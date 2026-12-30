@@ -1232,31 +1232,34 @@ function normalizeClientVersion(value) {
 }
 
 async function loadClientVersions() {
-  if (clientVersionsLoading.value) return
+  if (clientVersionsLoading.value || !venueReady.value) return
+  const serial = queueLoadSerial
+  const venueRequest = playerVenueRequestFor(playerVenue.value)
   clientVersionsLoading.value = true
   clientVersionsError.value = false
   const controller = new AbortController()
   // The venue server may ask GitHub for the project's latest release first (up to 5 seconds).
   const timeout = window.setTimeout(() => controller.abort(), 9000)
   try {
-    const request = (url) => fetch(url, {
+    const request = (url) => venueRequest(url, {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: controller.signal
     })
     let response = await request(VERSIONS_API_URL)
+    if (serial !== queueLoadSerial) return
     if (response.status === 404) response = await request(QUEUE_VERSIONS_API_URL)
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const data = await response.json()
     if (!data?.components || typeof data.components !== 'object') {
       throw new Error('Invalid version response')
     }
-    clientVersions.value = data
+    if (serial === queueLoadSerial) clientVersions.value = data
   } catch {
-    clientVersionsError.value = true
+    if (serial === queueLoadSerial) clientVersionsError.value = true
   } finally {
     window.clearTimeout(timeout)
-    clientVersionsLoading.value = false
+    if (serial === queueLoadSerial) clientVersionsLoading.value = false
   }
 }
 
@@ -1374,6 +1377,9 @@ function savePlayerVenueKey(targetVenue) {
 
 function clearVenueScopedState() {
   queueLoadSerial += 1
+  clientVersions.value = null
+  clientVersionsLoading.value = false
+  clientVersionsError.value = false
   queueReloadQueued = false
   activeQueueController?.abort()
   activeQueueController = null
@@ -5207,7 +5213,10 @@ async function startVenuePage() {
   await loadQueue()
   if (serial !== queueLoadSerial) return
   if (!playerAccountSessionReady.value) await refreshLoggedInPlayerSession()
-  if (serial !== queueLoadSerial || refreshTimer) return
+  if (serial !== queueLoadSerial) return
+  // A switch inside 机厅与系统 keeps the same route and timers, but changes the terminal.
+  if (pageRoute.name === 'venue') loadClientVersions()
+  if (refreshTimer) return
   // A page opened directly (a bookmark, a reload) starts as its entry would.
   playerAccountDialogVisible.value = pageRoute.name === 'account'
   if (!knownPage.value) {
@@ -5216,7 +5225,6 @@ async function startVenuePage() {
     if (onlineRegistrationAvailable.value) openOnlineJoin()
     else replacePage('')
   } else if (pageRoute.name === 'venue') {
-    loadClientVersions()
     loadMobileDownload()
   } else if (pageRoute.name === 'mine' && pageRoute.segments[1] && pageRoute.segments[1] !== 'log') {
     replacePage('mine')
