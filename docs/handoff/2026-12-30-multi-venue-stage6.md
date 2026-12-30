@@ -329,3 +329,10 @@ bash deploy/deploy.sh --config tmp/claude-work/venues/queue.abcccc.top.env \
 ```
 
 - 已核对 `https://queue.abcccc.top/queue-client-version.json` 为 1.8.0，终端更新清单为构建 99，移动端更新清单为构建 23。服务健康检查返回版本 1.8.0，线上实例和机厅目录接口均返回 JSON。
+
+## 2026-12-30 1.8.0 发布页新功能文章
+
+- 新增 `project-site/content/posts/1.8.0-multi-venue.md`，标题为“一个服务端管理多个机厅”。文章沿用既有新功能页结构，说明玩家端选择机厅、二维码切换、管理端多机厅以及离线玩家资料字段合并。
+- `project-site/covers.mjs` 新增多机厅示意头图，`project-site/build.mjs` 将文章排在新功能页最前。项目网站构建生成 58 个页面和 36 篇文章，发布页链接和文章页面均已通过公网核对。
+- 文章源文件提交为 `c0b9d1e` 并推送到 `main`。由于 `v1.8.0` 标签已经对应正式发布包，本次从 `main` 构建并单独同步项目网站，没有改写发布标签和 GitHub Release 资产。
+- 项目网站远端旧目录备份为 `dist-before-1.8.0-article-20261230120345`。
