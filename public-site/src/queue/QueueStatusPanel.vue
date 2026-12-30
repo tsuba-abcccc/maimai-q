@@ -478,6 +478,7 @@ let onlineCommandTimer
 let onlineJoinPendingRequest = null
 // Readings of the online registration's result in a row that got no answer.
 let onlineJoinPollFailures = 0
+let onlineJoinReadSerial = 0
 const operationFeedbackTimers = new Map()
 
 function addOperationFeedback(kind, title, detail, retry = false) {
@@ -1244,6 +1245,7 @@ async function loadClientVersions() {
   clientVersionsLoading.value = true
   clientVersionsError.value = false
   const controller = new AbortController()
+  activeVersionController = controller
   // The venue server may ask GitHub for the project's latest release first (up to 5 seconds).
   const timeout = window.setTimeout(() => controller.abort(), 9000)
   try {
@@ -1265,6 +1267,7 @@ async function loadClientVersions() {
     if (serial === queueLoadSerial) clientVersionsError.value = true
   } finally {
     window.clearTimeout(timeout)
+    if (activeVersionController === controller) activeVersionController = null
     if (serial === queueLoadSerial) clientVersionsLoading.value = false
   }
 }
@@ -1385,6 +1388,10 @@ function clearVenueScopedState() {
   queueLoadSerial += 1
   activeDirectoryController?.abort()
   activeDirectoryController = null
+  activeVersionController?.abort()
+  activeVersionController = null
+  activeOnlineJoinProfileController?.abort()
+  activeOnlineJoinProfileController = null
   playerVenueDirectoryNotice.value = ''
   clientVersions.value = null
   clientVersionsLoading.value = false
@@ -1417,6 +1424,7 @@ function clearVenueScopedState() {
   onlineJoinCommandId.value = null
   onlineJoinPendingRequest = null
   onlineJoinVisible.value = false
+  onlineJoinReadSerial += 1
   onlineJoinStep.value = 'LOOKUP'
   onlineJoinError.value = ''
   onlineJoinClosingWarning.value = null
@@ -1525,6 +1533,8 @@ async function discoverPlayerVenueDirectory() {
 }
 
 let activeDirectoryController = null
+let activeVersionController = null
+let activeOnlineJoinProfileController = null
 const qrCancelButton = ref(null)
 
 function restoreQrDialogFocus() {
@@ -3207,6 +3217,9 @@ function firstAvailableOnlineMachineId() {
 }
 
 function resetOnlineJoin(audience = 'OTHER') {
+  onlineJoinReadSerial += 1
+  activeOnlineJoinProfileController?.abort()
+  activeOnlineJoinProfileController = null
   if (onlineCommandTimer) window.clearTimeout(onlineCommandTimer)
   onlineCommandTimer = null
   onlineJoinStep.value = 'LOOKUP'
@@ -3337,6 +3350,7 @@ function selectOnlineJoinPreference(preference) {
 }
 
 async function queryOnlineProfile() {
+  const readSerial = ++onlineJoinReadSerial
   if (!onlineRegistrationAvailable.value) {
     onlineJoinError.value = `${onlineRegistrationSummary.value}，请等待页面刷新后重试。`
     return
@@ -3348,15 +3362,20 @@ async function queryOnlineProfile() {
   }
   onlineJoinLoading.value = true
   onlineJoinError.value = ''
+  const controller = new AbortController()
+  activeOnlineJoinProfileController = controller
+  const timeout = window.setTimeout(() => controller.abort(), 15000)
   try {
     const request = playerVenueRequestFor(playerVenue.value)
     const response = await request(QUEUE_ONLINE_PROFILE_API_URL, {
       method: 'POST',
       cache: 'no-store',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ qq: qqNumber })
+      body: JSON.stringify({ qq: qqNumber }),
+      signal: controller.signal
     })
     const data = await readJsonResponse(response)
+    if (readSerial !== onlineJoinReadSerial) return
     const profile = normalizeOnlineProfile(data.profile)
     if (!profile) throw new Error('服务端返回的玩家资料不完整，请在现场终端检查资料。')
     onlineJoinProfile.value = profile
@@ -3388,12 +3407,15 @@ async function queryOnlineProfile() {
     }
     onlineJoinStep.value = onlineJoinExistingRegistration.value ? 'EXISTING' : 'CONFIRM'
   } catch (error) {
+    if (readSerial !== onlineJoinReadSerial) return
     if (onlineJoinAudience.value === 'SELF' && onlineJoinStep.value === 'SELF_LOADING') {
       onlineJoinStep.value = 'SELF_ERROR'
     }
     onlineJoinError.value = error?.message || '暂时无法查询玩家资料，请稍后重试。'
   } finally {
-    onlineJoinLoading.value = false
+    window.clearTimeout(timeout)
+    if (activeOnlineJoinProfileController === controller) activeOnlineJoinProfileController = null
+    if (readSerial === onlineJoinReadSerial) onlineJoinLoading.value = false
   }
 }
 
@@ -5309,6 +5331,8 @@ async function startVenuePage() {
 
 onBeforeUnmount(() => {
   activeDirectoryController?.abort()
+  activeVersionController?.abort()
+  activeOnlineJoinProfileController?.abort()
   if (refreshTimer) window.clearInterval(refreshTimer)
   if (clockTimer) window.clearInterval(clockTimer)
   queueLoadSerial += 1
