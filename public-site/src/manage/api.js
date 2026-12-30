@@ -35,9 +35,17 @@ export class ManageNetworkError extends Error {
 
 let venueId = null
 let contextSerial = 0
+const contextControllers = new Set()
+
+function abortContextRequests() {
+  for (const controller of contextControllers) controller.abort()
+  contextControllers.clear()
+}
+
 export function setVenue(id) {
   venueId = id
   contextSerial += 1
+  abortContextRequests()
 }
 
 let csrfToken = ''
@@ -63,6 +71,7 @@ export function onUnauthorized(handler) {
 export function setTestSession(sessionId) {
   testSessionId = sessionId || null
   contextSerial += 1
+  abortContextRequests()
 }
 
 /**
@@ -83,6 +92,8 @@ export function requestId() {
 
 async function request(url, { method = 'GET', body, session = false, venue = false } = {}) {
   const controller = new AbortController()
+  const followsContext = !session
+  if (followsContext) contextControllers.add(controller)
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   const headers = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json; charset=utf-8'
@@ -103,9 +114,13 @@ async function request(url, { method = 'GET', body, session = false, venue = fal
       signal: controller.signal
     })
   } catch (error) {
+    if (error?.name === 'AbortError' && !session && contextSerial !== serial) {
+      throw new ManageApiError(409, '机厅已切换。', 'CONTEXT_CHANGED')
+    }
     throw new ManageNetworkError(error?.name === 'AbortError' ? 'timeout' : 'network')
   } finally {
     clearTimeout(timer)
+    if (followsContext) contextControllers.delete(controller)
   }
   const text = await response.text().catch(() => '')
   let data = {}
