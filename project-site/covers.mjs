@@ -18,6 +18,9 @@ const OPEN = '允许他人加入'
 
 const bell = (cx, cy) => `<path d="M${cx - 9} ${cy + 6}h18c-2-2-3-4-3-9a6 6 0 0 0-12 0c0 5-1 7-3 9zM${cx - 2.5} ${cy + 10}a2.6 2.6 0 0 0 5 0" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
 export const covers = {
+  'multi-venue': card(22, 38, 120, 112) + T(82, 68, '机厅 A', 16, { w: 600, a: 'middle' }) + T(82, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(82, 120, '机厅 ID  ABC12345', 9.5, { c: C.ter, a: 'middle' }) +
+    card(189, 38, 120, 112) + T(249, 68, '机厅 B', 16, { w: 600, a: 'middle' }) + T(249, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(249, 120, '机厅 ID  EFG67890', 9.5, { c: C.ter, a: 'middle' }) +
+    R(139, 78, 53, 32, 10, C.soft) + T(165.5, 94, '服务端', 11, { w: 600, c: C.blue, a: 'middle' }) + `<path d="M142 94h-10M189 94h10" stroke="${C.blue}" stroke-width="2" stroke-linecap="round"/>`,
   notifications: card(36, 30, 259, 62) + R(48, 43, 36, 36, 12, C.soft) + bell(66, 61) + T(98, 51, '即将轮到这份登记', 14, { w: 600 }) + T(98, 72, '约 6 分钟后游玩', 11.5, { c: C.sec }) + card(36, 100, 259, 62) + R(48, 113, 36, 36, 12, C.soft) + bell(66, 131) + T(98, 121, '现在轮到本人游玩', 14, { w: 600 }) + T(98, 142, '请前往 左侧·机台 A', 11.5, { c: C.sec }),
   'recommended-order': ['Mika', 'Rin', 'Kai'].map((n, i) => card(54, 26 + i * 47, 223, 42) + disc(80, 47 + i * 47, 13, n[0], AV[i]) + T(104, 47 + i * 47, n, 14, { w: 600 }) + mid(254, 47 + i * 47, String(i + 1), 13, { w: 600, c: i ? C.ter : C.blue })).join(''),
   'synced-settings': card(28, 46, 112, 98) + R(62, 64, 44, 32, 5, 'none', C.blue, 2) + mid(84, 121, '现场终端', 13, { w: 600 }) + `<path d="M152 88h27M172 82l7 6-7 6M179 106h-27M159 100l-7 6 7 6" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` + card(191, 46, 112, 98) + R(227, 62, 40, 15, 4, 'none', C.blue, 2) + R(227, 81, 40, 15, 4, 'none', C.blue, 2) + mid(247, 121, '服务端', 13, { w: 600 }),
