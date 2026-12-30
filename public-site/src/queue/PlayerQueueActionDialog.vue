@@ -3,8 +3,8 @@
 // management console's sheets; 2026-12-22): the title with the operation's icon and what to make
 // sure of, a line, the choices where there are any, what will happen as a list, then 取消 beside
 // 确认. One line more than the terminal names who acts, as the player's phone does it, not the
-// terminal. [step].kind is endRound (结束本轮, with its three ways), remove, noShow (记录……未到场),
-// advance (推进至此位置), withdraw (撤回至等待顺序) or moveIntoPlaying (补入至游玩位置). One
+// terminal. [step].kind is endRound (结束本轮, with its three ways), enterPlaying, remove,
+// noShow (记录……未到场), advance (推进至此位置), withdraw (撤回至等待顺序) or moveIntoPlaying (补入至游玩位置). One
 // registration of another player is a list of one: the singular sentences follow from it.
 // Emits `go` with the next step, `back` (取消) and `send` with { action, resolution }.
 import { computed, ref, watch } from 'vue'
@@ -19,6 +19,7 @@ import {
   advanceDialog,
   departureRows,
   endRoundDialog,
+  enterPlayingDialog,
   fixedPartnerAt,
   moveIntoPlayingDialog,
   withdrawDialog
@@ -35,6 +36,7 @@ import {
   NO_SHOW_DEFER_GROUP,
   NO_SHOW_MOVE_TO_TAIL,
   NO_SHOW_REMOVE,
+  QUEUE_CHANGED_TEXT,
   operatorNote,
   removalNoShowExplanation,
   removalOperatorNote,
@@ -88,6 +90,9 @@ const round = computed(() => (props.step.kind === 'endRound'
       closingGrace: props.closingGrace,
       nowMillis: props.nowMillis
     })
+  : null))
+const enter = computed(() => (props.step.kind === 'enterPlaying'
+  ? enterPlayingDialog({ machine: props.machine, next: props.next, nextName: props.nextName })
   : null))
 function confirmRound() {
   if (roundBlocked.value) return
@@ -227,6 +232,7 @@ const title = computed(() => {
     case 'advance': return '推进至此位置？'
     case 'withdraw': return '撤回至等待顺序？'
     case 'moveIntoPlaying': return '补入至游玩位置？'
+    case 'enterPlaying': return '进入游玩位置'
     default: return ''
   }
 })
@@ -268,6 +274,26 @@ function send(action, resolution = null) {
         </button>
         <button v-else class="q-primary" :class="{ 'is-off': roundBlocked }" type="button" :disabled="busy || roundBlocked" @click="confirmRound">
           <OperationIcon name="end-round" :size="18" />确认
+        </button>
+      </div>
+    </template>
+
+    <!-- 进入游玩位置 -->
+    <template v-else-if="step.kind === 'enterPlaying'">
+      <div class="q-dialog-top">
+        <h2 class="q-dialog-title"><OperationIcon name="enter-playing" :size="22" />{{ title }}</h2>
+        <p v-if="enter.changed">{{ QUEUE_CHANGED_TEXT }}</p>
+      </div>
+      <template v-if="!enter.changed">
+        <span class="q-label">{{ CHANGES_TITLE }}</span>
+        <OperationResultList :rows="enter.rows" />
+        <p class="q-note-line">{{ affectedOperatorNote(name) }}</p>
+      </template>
+      <div class="q-confirm-row">
+        <button class="q-secondary" type="button" @click="emit('back')">取消</button>
+        <button class="q-primary" :class="{ 'is-off': enter.changed }" type="button" :disabled="busy || enter.changed"
+          @click="send('ENTER_PLAYING_POSITION')">
+          <OperationIcon name="enter-playing" :size="18" />确认
         </button>
       </div>
     </template>

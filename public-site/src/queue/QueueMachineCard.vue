@@ -47,7 +47,7 @@ function keptTogether(status) {
       </div>
       <button v-if="text.roundButton?.(machine)" class="q-m-round" :class="{ 'is-off': !text.roundButton(machine).enabled }"
         type="button" :aria-disabled="text.roundButton(machine).enabled ? 'false' : 'true'" @click="emit('round', machine)">
-        <OperationIcon name="end-round" :size="16" />结束本轮
+        <OperationIcon :name="text.roundButton(machine).icon || 'end-round'" :size="16" />{{ text.roundButton(machine).title || '结束本轮' }}
       </button>
       <div v-else-if="machine.operational && text.newWaitText(machine)" class="q-m-wait">
         <span>新登记预计等待</span>

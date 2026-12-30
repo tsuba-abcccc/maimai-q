@@ -210,6 +210,20 @@ export function endRoundDialog({ machine, next, nextName, choice, closingGrace, 
   }
 }
 
+/** 进入游玩位置: the next group that enters an empty playing position. */
+export function enterPlayingDialog({ machine, next, nextName }) {
+  const label = playingPositionName(machine)
+  return {
+    changed: machine.playing.length > 0 || next.length === 0,
+    rows: next.length ? [{
+      icon: 'enter-playing',
+      tone: 'blue',
+      name: names(next),
+      outcomes: [{ text: nextName ? `从${nextName} 进入${label}` : `进入${label}`, tone: 'blue' }]
+    }] : []
+  }
+}
+
 /** 撤回至等待顺序？ for the whole playing position, or for one of its two registrations. */
 export function withdrawDialog({ machine, registrations }) {
   const label = playingPositionName(machine)

@@ -246,6 +246,18 @@ function dropKeptData() {
   dataSwitchListeners.forEach((listener) => listener())
 }
 
+/**
+ * A venue or test-data switch discards every page and sheet. Close the browser history entry at
+ * the same time, instead of leaving the post-state watcher to do it after the old page has been
+ * rendered once more. The popstate handler ignores the matching history.back() event.
+ */
+function closeOverlayForDataSwitch() {
+  if (!overlayEntry) return
+  overlayEntry = false
+  ignoreNextPop = true
+  if (typeof window !== 'undefined') history.back()
+}
+
 function endSession(message = '') {
   directoryRead += 1
   sessionGeneration += 1
@@ -490,6 +502,7 @@ export async function loadDirectory({ initial = true } = {}) {
 function switchData(sessionId, reload = true) {
   sessionGeneration += 1
   dropKeptData()
+  closeOverlayForDataSwitch()
   state.testSessionId = sessionId
   state.unsynced = false
   state.loading = false

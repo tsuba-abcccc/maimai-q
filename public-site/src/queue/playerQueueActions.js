@@ -210,6 +210,7 @@ export function successTitle(action, { startsNext = false } = {}) {
     case 'ADVANCE_TO_WAITING_POSITION': return '游玩轮次已补记'
     case 'RETURN_PLAYING_TO_WAITING_FRONT': return '登记已撤回至等待顺序'
     case 'MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND': return '登记已补入至游玩位置'
+    case 'ENTER_PLAYING_POSITION': return '登记已进入游玩位置'
     default: return '操作已完成'
   }
 }
@@ -222,8 +223,8 @@ export const NO_SHOW_DEFER_GROUP = 'DEFER_GROUP_ONE_ROUND'
 export const NO_SHOW_MOVE_TO_TAIL = 'MOVE_TO_TAIL'
 export const NO_SHOW_REMOVE = 'REMOVE'
 
-/** The three ways of ending a round name no registration (contract 六). */
-const ROUND_ACTIONS = new Set(['FINISH_ROUND', 'REMOVE_CURRENT_ROUND_AND_START_NEXT', 'END_ROUND_ONLY'])
+/** The round actions whose request names no registration (contract 六). */
+const ROUND_ACTIONS = new Set(['FINISH_ROUND', 'REMOVE_CURRENT_ROUND_AND_START_NEXT', 'END_ROUND_ONLY', 'ENTER_PLAYING_POSITION'])
 
 /** The internal 3 minutes of plan 4.3, never shown. */
 const ROUND_JUST_STARTED_MILLIS = 180 * 1000
@@ -244,8 +245,8 @@ export function readPlayerQueueAccess(queue) {
     reasonText: typeof source.reason_text === 'string' ? source.reason_text.trim() : '',
     operatorName: String(source.operator_name || '').trim(),
     registrationId: typeof source.registration_id === 'string' ? source.registration_id : null,
-    // The actions the terminal carries out for players (1.4.1): 补入至游玩位置 is offered only
-    // where it lists MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND; empty before 1.4.1.
+    // The actions the terminal carries out for players (1.4.1): each is offered only where the
+    // terminal lists it.
     operations: Array.isArray(source.operations)
       ? source.operations.filter((item) => typeof item === 'string').map((item) => item.trim().toUpperCase()).filter(Boolean)
       : []
@@ -254,6 +255,8 @@ export function readPlayerQueueAccess(queue) {
 
 /** 补入至游玩位置 (1.4.1): only where the access's operations list it. */
 export const MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND = 'MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND'
+/** 进入游玩位置: only where the access's operations list it. */
+export const ENTER_PLAYING_POSITION = 'ENTER_PLAYING_POSITION'
 
 /**
  * Why nothing can be sent now, as the top of the position dialog shows it (plan 2.4, W4):
@@ -702,6 +705,25 @@ export function machineRoundButton({ access, machine, nowMillis, terminalOnline,
   const gate = accessGate(access, { terminalOnline, busy })
   const part = endRoundPart(access, machine, nowMillis, !gate, closingGrace)
   return { enabled: part.enabled, reason: part.reason, gate }
+}
+
+/**
+ * 进入游玩位置 beside a machine's name while its playing position is empty. The terminal lists
+ * this operation separately from 结束本轮, and the player page follows that distinction.
+ */
+export function enterPlayingButton({ access, machine, extras, terminalOnline, busy }) {
+  if (!access || !machine || !access.operations?.includes(ENTER_PLAYING_POSITION) || machine.playing.length) return null
+  if (!nextWaitingGroup(machine, extras).length) return null
+  const gate = accessGate(access, { terminalOnline, busy })
+  const reason = machine.operational ? '' : QUEUE_MACHINE_STOPPED_REASON
+  return {
+    action: ENTER_PLAYING_POSITION,
+    title: '进入游玩位置',
+    icon: 'enter-playing',
+    enabled: gate === null && reason === '',
+    reason: gate === null ? reason : '',
+    gate
+  }
 }
 
 // --- the confirmations ----------------------------------------------------------------------------

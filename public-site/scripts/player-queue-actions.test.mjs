@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CLOSING_WARNING_CONFIRM, closingWarningText } from '../src/queue/waitEstimateCopy.js'
 import { leaveConfirmation, postponeConfirmation } from '../src/queue/queueActionAvailability.js'
-import { operationBandItems } from '../src/queue/operationDialogs.js'
-import { endRoundTexts, noShowConfirmation, ownActions, sendPlayerQueueAction, successTitle } from '../src/queue/playerQueueActions.js'
+import { enterPlayingDialog, operationBandItems } from '../src/queue/operationDialogs.js'
+import { endRoundTexts, enterPlayingButton, noShowConfirmation, ownActions, playerQueueActionBody, sendPlayerQueueAction, successTitle } from '../src/queue/playerQueueActions.js'
 import { queueSelfStatusTitle, queueSelfStatusDetail, staleNoticeText } from '../src/queue/queueSnapshot.js'
 
 test('closing warnings distinguish selecting a machine from submitting a registration', () => {
@@ -61,6 +61,28 @@ test('leaving ends a registration while finishing a round normally keeps it', ()
   assert.match(round.remove, /“甲”的登记将立即进入游玩位置 A/)
   assert.match(endRoundTexts({ machine, next, nextName: '', closingGrace: false }).main, /下方的登记将立即进入游玩位置/)
   assert.equal(endRoundTexts({ machine, next, closingGrace: true }).main, '结束本轮后，本轮玩家的登记不会回到队尾。')
+})
+
+test('an empty playing position can start the next round when the terminal lists it', () => {
+  const next = { registrationId: 'next', displayId: '北川', onlineRegistrationPendingCheckIn: false }
+  const machine = {
+    id: 'A', operational: true, playing: [],
+    waitingPositions: [{ registrations: [next] }]
+  }
+  const access = { allowed: true, reason: null, operations: ['ENTER_PLAYING_POSITION'] }
+  const button = enterPlayingButton({ access, machine, extras: new Map(), terminalOnline: true, busy: false })
+  assert.equal(button.action, 'ENTER_PLAYING_POSITION')
+  assert.equal(button.title, '进入游玩位置')
+  assert.equal(button.enabled, true)
+  assert.deepEqual(enterPlayingDialog({ machine, next: [next], nextName: '位置 A1' }).rows, [{
+    icon: 'enter-playing', tone: 'blue', name: '北川',
+    outcomes: [{ text: '从位置 A1 进入游玩位置 A', tone: 'blue' }]
+  }])
+  const body = playerQueueActionBody({
+    action: 'ENTER_PLAYING_POSITION', machine, queueId: 'queue', queueRevision: 3,
+    machineConfigurationRevision: 1, registrationIds: [next.registrationId]
+  })
+  assert.deepEqual(body.registration_ids, [])
 })
 
 test('only a stale snapshot suspends estimates, even if the connection drops', () => {

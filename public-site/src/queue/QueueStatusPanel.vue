@@ -45,6 +45,7 @@ import {
 } from './operationDialogs.js'
 import {
   CONFIRMING_OPERATION_NOTICE,
+  ENTER_PLAYING_POSITION,
   MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND,
   ON_SITE_CONFIRMATION_TEXT,
   ON_SITE_CONFIRMATION_TITLE,
@@ -52,6 +53,7 @@ import {
   SUBMITTED_NOTICE,
   accessGate,
   collectRegistrationExtras,
+  enterPlayingButton,
   machineRoundButton,
   nextWaitingGroup,
   onSiteConfirmationOutcome,
@@ -4500,7 +4502,8 @@ function startPlayerQueueAction(kind, { machine = null, registrations = null, is
   const detail = selectedDetail.value
   const targetMachine = machine || detail?.machine
   const targetRegistrations = registrations || detail?.registrations
-  if (!targetMachine || !targetRegistrations?.length || playerQueueActionRun.value) return
+  const canStartEmptyPosition = kind === 'enterPlaying'
+  if (!targetMachine || (!targetRegistrations?.length && !canStartEmptyPosition) || playerQueueActionRun.value) return
   detailActionError.value = ''
   playerQueueAction.value = {
     steps: [{ kind }],
@@ -4562,6 +4565,14 @@ function startPositionEndRound() {
 
 // 结束本轮 in place of a machine's 新登记预计等待 (spec 二.3), or null.
 function machineRoundView(machine) {
+  const enter = enterPlayingButton({
+    access: playerQueueAccess.value,
+    machine,
+    extras: registrationExtras.value,
+    terminalOnline: terminalOnline.value,
+    busy: playerQueueActionRun.value !== null
+  })
+  if (enter) return enter
   return machineRoundButton({
     access: playerQueueAccess.value,
     machine,
@@ -4577,11 +4588,20 @@ function tapMachineRound(machine) {
   const button = machineRoundView(machine)
   if (!button) return
   if (button.enabled) {
-    startPlayerQueueAction('endRound', { machine, registrations: machine.playing, isPlaying: true })
+    startPlayerQueueAction(button.action === ENTER_PLAYING_POSITION ? 'enterPlaying' : 'endRound', {
+      machine,
+      registrations: button.action === ENTER_PLAYING_POSITION ? [] : machine.playing,
+      isPlaying: true
+    })
     return
   }
   if (button.gate?.kind === 'scan') showOnSiteGate()
-  else playerQueueGate.value = { kind: 'reason', title: '结束本轮', icon: 'end-round', text: button.gate?.text || button.reason }
+  else playerQueueGate.value = {
+    kind: 'reason',
+    title: button.title || '结束本轮',
+    icon: button.icon || 'end-round',
+    text: button.gate?.text || button.reason
+  }
 }
 
 // 在现场扫码后可以操作 on a tap of a grey button (spec 二.4), or why 结束本轮 of a machine's heading

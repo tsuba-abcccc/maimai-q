@@ -309,7 +309,7 @@ for (const name of SNAPSHOT_NAMES) {
   }
 }
 
-for (const action of ['FINISH_ROUND', 'END_ROUND_ONLY', 'REMOVE_CURRENT_ROUND_AND_START_NEXT', 'REMOVE_REGISTRATIONS', 'ADVANCE_TO_WAITING_POSITION', 'RETURN_PLAYING_TO_WAITING_FRONT', 'MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND', 'MARK_NO_SHOW', 'OTHER']) {
+for (const action of ['FINISH_ROUND', 'END_ROUND_ONLY', 'REMOVE_CURRENT_ROUND_AND_START_NEXT', 'ENTER_PLAYING_POSITION', 'REMOVE_REGISTRATIONS', 'ADVANCE_TO_WAITING_POSITION', 'RETURN_PLAYING_TO_WAITING_FRONT', 'MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND', 'MARK_NO_SHOW', 'OTHER']) {
   for (const startsNext of [false, true]) add('successTitle', { action, startsNext }, actions.successTitle(action, { startsNext }))
 }
 for (const [name, group] of [['北川', false], ['北川', true]]) {
