@@ -18,6 +18,8 @@ export function parsePlayerDirectory(payload) {
       id: row.id,
       code: row.code,
       name: typeof row.name === 'string' ? row.name : '',
+      city: typeof row.city === 'string' ? row.city : '',
+      description: typeof row.description === 'string' ? row.description : '',
       key: `${instanceId}:${row.id}`,
     })
   })

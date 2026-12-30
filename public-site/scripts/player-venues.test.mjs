@@ -3,12 +3,17 @@ import test from 'node:test'
 import { parsePlayerDirectory, playerVenueFetch, readPlayerDirectory, resolvePlayerVenue } from '../src/queue/playerVenues.js'
 
 const instance = { instance_id: '00000000-0000-0000-0000-000000000001' }
-const a = { id: '00000000-0000-0000-0000-000000000002', name: '同名店', code: 'AA234567', status: 'ACTIVE' }
+const a = {
+  id: '00000000-0000-0000-0000-000000000002', name: '同名店', code: 'AA234567',
+  city: '杭州', description: '靠近车站。', status: 'ACTIVE'
+}
 const b = { ...a, id: '00000000-0000-0000-0000-000000000003', code: 'BB234567' }
 const directory = parsePlayerDirectory({ instance, venues: [a, b] })
 
 test('selection uses stable ids, confirms other venues, and never guesses a replacement', () => {
   const [one, two] = directory.venues
+  assert.equal(one.city, '杭州')
+  assert.equal(one.description, '靠近车站。')
   const currentKey = one.key
   assert.equal(resolvePlayerVenue(directory).kind, 'CHOOSE')
   assert.equal(resolvePlayerVenue(directory, { legacyCode: b.code }).venue, two)

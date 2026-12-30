@@ -16,7 +16,9 @@ data class SavedVenue(
     val origin: String,
     val name: String,
     val code: String,
-    val key: PlayerVenueKey? = null
+    val key: PlayerVenueKey? = null,
+    val city: String = "",
+    val description: String = ""
 ) {
     val queueKey: String get() = key?.storageKey ?: origin
     // Keep credentials bound to their network origin even if a different host advertises the same id.
@@ -25,6 +27,8 @@ data class SavedVenue(
         ?: "queue-${origin.hashCode()}.json"
 
     fun toJson(): JSONObject = JSONObject().put("origin", origin).put("name", name).put("code", code).apply {
+        put("city", city)
+        put("description", description)
         key?.let { put("instance_id", it.instanceId).put("venue_id", it.venueId) }
     }
 
@@ -35,7 +39,14 @@ data class SavedVenue(
                 runCatching { PlayerVenueKey(source.getString("instance_id"), source.getString("venue_id")) }
                     .getOrNull() ?: return null
             } else null
-            return SavedVenue(origin, source.optString("name"), source.optString("code"), key)
+            return SavedVenue(
+                origin,
+                source.optString("name"),
+                source.optString("code"),
+                key,
+                source.optString("city"),
+                source.optString("description")
+            )
         }
     }
 }
@@ -56,7 +67,7 @@ internal fun PlayerVenueDirectory.lookup(
         is VenueChoice.ConfirmScan -> choice.target
         VenueChoice.Choose, VenueChoice.Unavailable -> return null
     }
-    return SavedVenue(origin, target.name, target.code, target.key)
+    return SavedVenue(origin, target.name, target.code, target.key, target.city, target.description)
 }
 
 /** An address may have no active venues, a single automatic choice, or a list to show.
@@ -64,7 +75,7 @@ internal fun PlayerVenueDirectory.lookup(
 internal data class AddressVenues(val choices: List<SavedVenue>, val automatic: SavedVenue?)
 
 internal fun PlayerVenueDirectory.entriesAt(origin: String): List<SavedVenue> =
-    venues.map { SavedVenue(origin, it.name, it.code, it.key) }
+    venues.map { SavedVenue(origin, it.name, it.code, it.key, it.city, it.description) }
 
 internal fun PlayerVenueDirectory.addressVenues(origin: String, previous: SavedVenue?): AddressVenues {
     val choices = entriesAt(origin)

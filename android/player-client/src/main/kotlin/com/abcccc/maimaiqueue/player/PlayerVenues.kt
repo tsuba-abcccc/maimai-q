@@ -14,7 +14,13 @@ data class PlayerVenueKey(val instanceId: String, val venueId: String) {
     val storageKey: String get() = "$instanceId:$venueId"
 }
 
-data class PlayerVenue(val key: PlayerVenueKey, val code: String, val name: String)
+data class PlayerVenue(
+    val key: PlayerVenueKey,
+    val code: String,
+    val name: String,
+    val city: String = "",
+    val description: String = ""
+)
 
 sealed interface VenueChoice {
     data class Selected(val venue: PlayerVenue) : VenueChoice
@@ -56,7 +62,15 @@ class PlayerVenueDirectory private constructor(val instanceId: String, val venue
                     val id = requireNotNull(entry.string("id"))
                     val code = requireNotNull(entry.string("code"))
                     require(PUBLIC_VENUE_CODE.matches(code))
-                    add(PlayerVenue(PlayerVenueKey(instanceId, id), code, entry.string("name").orEmpty()))
+                    add(
+                        PlayerVenue(
+                            PlayerVenueKey(instanceId, id),
+                            code,
+                            entry.string("name").orEmpty(),
+                            entry.string("city").orEmpty(),
+                            entry.string("description").orEmpty()
+                        )
+                    )
                 }
             }
             require(venues.distinctBy { it.code }.size == venues.size)

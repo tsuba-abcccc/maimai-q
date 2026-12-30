@@ -572,6 +572,7 @@ const activeMachineGroup = computed(() => (
 
 const visibleMachines = computed(() => activeMachineGroup.value?.machines ?? machines.value)
 const playerVenueDisplay = computed(() => playerVenue.value || venueHeading.value)
+const playerVenueDetails = computed(() => playerVenue.value || venue.value || venueHeading.value)
 const playerVenueSelectionRequired = computed(() => (
   playerVenueDirectoryState.value === 'WAITING' && !playerVenue.value
 ))
@@ -5954,7 +5955,7 @@ onBeforeUnmount(() => {
         @source-filter="(value) => (logSourceFilter = value)"
         @reload="loadCurrentLogs(true)" @more="loadCurrentLogs(false)" />
       <QueueVenuePage v-else-if="pageRoute.name === 'venue'"
-        :venue="venueHeading" :venue-directory="playerVenueDirectory" :current-venue="playerVenueDisplay"
+        :venue="venueHeading" :venue-details="playerVenueDetails" :venue-directory="playerVenueDirectory" :current-venue="playerVenueDisplay"
         :venue-picker-open="playerVenuePickerOpen" :disabled="Boolean(queueCommandRun || playerQueueActionRun)"
         :terminal-status="terminalStatusLabel" :last-report="terminalLastReportText" :machine-count="machines.length"
         :closes-at="venueClosesAtText"

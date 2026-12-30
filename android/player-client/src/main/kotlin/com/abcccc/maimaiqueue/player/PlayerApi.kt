@@ -5,10 +5,22 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.UUID
 
-data class Venue(val id: String?, val code: String?, val name: String?) {
+data class Venue(
+    val id: String?,
+    val code: String?,
+    val name: String?,
+    val city: String? = null,
+    val description: String? = null
+) {
     companion object {
         fun fromJson(source: JSONObject?): Venue =
-            Venue(source?.string("id"), source?.string("code"), source?.string("name"))
+            Venue(
+                source?.string("id"),
+                source?.string("code"),
+                source?.string("name"),
+                source?.string("city"),
+                source?.string("description")
+            )
     }
 }
 

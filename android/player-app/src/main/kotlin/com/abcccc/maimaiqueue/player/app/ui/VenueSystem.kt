@@ -89,8 +89,18 @@ fun VenueSystemScreen(
         val fields = snapshot?.fields
         FormTitle("机厅信息")
         FormCard {
-            FormInfoRow("机厅名称", fields?.venue?.name?.takeIf(String::isNotEmpty) ?: current?.name?.takeIf(String::isNotEmpty) ?: "未命名机厅")
-            FormInfoRow("机厅 ID", fields?.venue?.code?.takeIf(String::isNotEmpty) ?: current?.code?.takeIf(String::isNotEmpty) ?: "尚未分配")
+            val venueName = fields?.venue?.name?.takeIf(String::isNotEmpty)
+                ?: current?.name?.takeIf(String::isNotEmpty) ?: "未命名机厅"
+            val venueCode = fields?.venue?.code?.takeIf(String::isNotEmpty)
+                ?: current?.code?.takeIf(String::isNotEmpty) ?: "尚未分配"
+            val venueCity = fields?.venue?.city?.takeIf(String::isNotEmpty)
+                ?: current?.city?.takeIf(String::isNotEmpty)
+            val venueDescription = fields?.venue?.description?.takeIf(String::isNotEmpty)
+                ?: current?.description?.takeIf(String::isNotEmpty)
+            FormInfoRow("机厅名称", venueName)
+            venueCity?.let { FormInfoRow("城市", it) }
+            venueDescription?.let { FormInfoRow("机厅简介", it) }
+            FormInfoRow("机厅 ID", venueCode)
             FormInfoRow("现场终端名称", data.terminalName ?: "尚未上报")
             val pageState = snapshot?.let { QueueSnapshot.pageState(it, System.currentTimeMillis(), loading = false, loadError = data.loadError) }
             FormInfoRow(

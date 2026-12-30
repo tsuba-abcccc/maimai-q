@@ -15,8 +15,8 @@ import org.junit.Test
 class SavedVenueTest {
     private val origin = "https://queue.test"
     private val instance = "00000000-0000-0000-0000-000000000001"
-    private val a = SavedVenue(origin, "同名店", "AA234567", PlayerVenueKey(instance, instance.dropLast(1) + "2"))
-    private val b = SavedVenue(origin, "同名店", "BB234567", PlayerVenueKey(instance, instance.dropLast(1) + "3"))
+    private val a = SavedVenue(origin, "同名店", "AA234567", PlayerVenueKey(instance, instance.dropLast(1) + "2"), "杭州", "靠近车站。")
+    private val b = SavedVenue(origin, "同名店", "BB234567", PlayerVenueKey(instance, instance.dropLast(1) + "3"), "杭州", "靠近河边。")
 
     @Test
     fun sameAddressAndNameCanKeepTwoQueueKeysAndOneLogin() {
@@ -32,6 +32,8 @@ class SavedVenueTest {
         val renamed = a.copy(name = "新名称")
         assertEquals(listOf(b, renamed), updatedVenues(list, renamed))
         assertEquals(renamed, SavedVenue.fromJson(renamed.toJson()))
+        assertEquals("杭州", SavedVenue.fromJson(renamed.toJson())?.city)
+        assertEquals("靠近车站。", SavedVenue.fromJson(renamed.toJson())?.description)
     }
 
     @Test

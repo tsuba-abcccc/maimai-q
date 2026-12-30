@@ -13,7 +13,8 @@ class PlayerVenuesTest {
     private val a = PlayerVenueKey(instance, instance.dropLast(1) + "2")
     private val b = PlayerVenueKey(instance, instance.dropLast(1) + "3")
     private val first = JSONObject().put("id", a.venueId).put("name", "同名店")
-        .put("status", "ACTIVE").put("code", "AA234567")
+        .put("status", "ACTIVE").put("code", "AA234567").put("city", "杭州")
+        .put("description", "靠近车站。")
     private val second = JSONObject().put("id", b.venueId).put("name", "同名店")
         .put("status", "ACTIVE").put("code", "BB234567")
     private fun payload(vararg rows: JSONObject) = JSONObject()
@@ -24,6 +25,8 @@ class PlayerVenuesTest {
     fun resolvesSavedIdentityAndLegacyLinksWithoutGuessing() {
         val directory = PlayerVenueDirectory.parse(payload(first, second))
         val (one, two) = directory.venues
+        assertEquals("杭州", one.city)
+        assertEquals("靠近车站。", one.description)
         assertEquals(VenueChoice.Choose, directory.resolve())
         assertEquals(VenueChoice.Selected(two), directory.resolve(legacyCode = second.getString("code")))
         assertEquals(VenueChoice.Selected(one), directory.resolve(a, scannedCode = one.code))

@@ -110,7 +110,12 @@ data class BusinessHours(
     val registrationClosesAt: Long? = null
 )
 
-data class QueueVenue(val name: String, val code: String)
+data class QueueVenue(
+    val name: String,
+    val code: String,
+    val city: String = "",
+    val description: String = ""
+)
 
 /** What the terminal can do, as the snapshot's capabilities say. */
 data class SnapshotCapabilities(

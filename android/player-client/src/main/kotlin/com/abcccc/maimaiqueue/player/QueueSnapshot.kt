@@ -592,7 +592,9 @@ object QueueSnapshot {
             venue = when (venue) {
                 is JSONObject -> QueueVenue(
                     name = jsTrim(jsString(jsOr(venue.value("name"), ""))),
-                    code = jsTrim(jsString(jsOr(venue.value("code"), "")))
+                    code = jsTrim(jsString(jsOr(venue.value("code"), ""))),
+                    city = jsTrim(jsString(jsOr(venue.value("city"), ""))),
+                    description = jsTrim(jsString(jsOr(venue.value("description"), "")))
                 )
                 is JSONArray -> QueueVenue("", "")
                 else -> null

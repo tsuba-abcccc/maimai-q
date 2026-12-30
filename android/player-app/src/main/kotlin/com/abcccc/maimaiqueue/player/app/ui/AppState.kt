@@ -770,7 +770,13 @@ class AppState(private val context: Context) {
         val snapshot = runCatching {
             QueueSnapshot.normalizeSnapshotFields(api.readQueueStatus(), System.currentTimeMillis())
         }.getOrNull()
-        return SavedVenue(origin, snapshot?.venue?.name.orEmpty(), snapshot?.venue?.code.orEmpty())
+        return SavedVenue(
+            origin,
+            snapshot?.venue?.name.orEmpty(),
+            snapshot?.venue?.code.orEmpty(),
+            city = snapshot?.venue?.city.orEmpty(),
+            description = snapshot?.venue?.description.orEmpty()
+        )
     }
 
     /** Only resolve an unambiguous target. A directory may require an explicit choice. */
