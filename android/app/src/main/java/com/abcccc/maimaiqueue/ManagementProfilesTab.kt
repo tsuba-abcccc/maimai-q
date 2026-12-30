@@ -219,7 +219,7 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
     var forgetVisible by remember { mutableStateOf(false) }
     // What a switch was set to while the terminal is waited for and the data read again after
     // it, so that it does not spring back meanwhile; the profile's own value otherwise.
-    var visitedRequested by remember(profile.id, profile.visitedVenuesPublic) { mutableStateOf<Boolean?>(null) }
+    var venueVisitVisibilityRequested by remember(profile.id, profile.venueVisitVisibility) { mutableStateOf<VenueVisitVisibility?>(null) }
     var editingRequested by remember(profile.id, profile.terminalEditingAllowed) { mutableStateOf<Boolean?>(null) }
     // 允许操作现场队列 (玩家操作现场队列, 1.4.0): the same list as 不允许操作的玩家 in 设置, done by the server.
     var queueActionsRequested by remember(profile.id, profile.playerQueueActionsBlocked) { mutableStateOf<Boolean?>(null) }
@@ -227,12 +227,12 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
     // data when it arrives (the remember keys above).
     LaunchedEffect(state.banner) {
         if (state.banner?.kind == BannerKind.FAILURE) {
-            visitedRequested = null
+            venueVisitVisibilityRequested = null
             editingRequested = null
             queueActionsRequested = null
         }
     }
-    val visitedShown = visitedRequested ?: profile.visitedVenuesPublic
+    val venueVisitVisibilityShown = venueVisitVisibilityRequested ?: profile.venueVisitVisibility
     val editingShown = editingRequested ?: profile.terminalEditingAllowed
 
     FullPage(title = "", onBack = { state.back() }) {
@@ -290,16 +290,26 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
             }
         }
 
-        // Both switches only apply to a profile with a player account (2026-12-13 end-to-end run):
+        // These settings only apply to a profile with a player account (2026-12-13 end-to-end run):
         // an unbound profile can always be edited on the terminal (canEditOnTerminal), and the
         // server keeps its visited venues public, so neither switch could change there. Each
         // switch sends only its own field (submitProfile sends the fields that changed).
         if (profile.webAccountBound) {
             SectionLabel("隐私与权限")
             RowGroup {
-                SwitchRow("公开到访的机厅", "允许网页端展示这名玩家的机厅记录。", visitedShown, enabled = editable) { value ->
-                    visitedRequested = value
-                    submitProfile(state, profile, profile.copy(visitedVenuesPublic = value))
+                RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.PRIVATE, "不公开", "不展示这名玩家的机厅使用记录。", enabled = editable) {
+                    venueVisitVisibilityRequested = VenueVisitVisibility.PRIVATE
+                    submitProfile(state, profile, profile.copy(venueVisitVisibility = VenueVisitVisibility.PRIVATE))
+                }
+                RowDivider()
+                RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.FREQUENT, "仅公开常去的机厅", "展示这名玩家最近 30 天内使用较多的机厅。", enabled = editable) {
+                    venueVisitVisibilityRequested = VenueVisitVisibility.FREQUENT
+                    submitProfile(state, profile, profile.copy(venueVisitVisibility = VenueVisitVisibility.FREQUENT))
+                }
+                RowDivider()
+                RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.FULL, "公开完整机厅使用情况", "展示这名玩家有使用记录的机厅、累计使用次数和最近到访。", enabled = editable) {
+                    venueVisitVisibilityRequested = VenueVisitVisibility.FULL
+                    submitProfile(state, profile, profile.copy(venueVisitVisibility = VenueVisitVisibility.FULL))
                 }
                 RowDivider()
                 SwitchRow(
@@ -736,7 +746,7 @@ private fun submitProfile(
             defaultPreference = changed.defaultPreference.takeIf { it != current.defaultPreference },
             qqVisibility = changed.qqVisibility.takeIf { it != current.qqVisibility },
             terminalEditingAllowed = changed.terminalEditingAllowed.takeIf { it != current.terminalEditingAllowed },
-            visitedVenuesPublic = changed.visitedVenuesPublic.takeIf { it != current.visitedVenuesPublic }
+            venueVisitVisibility = changed.venueVisitVisibility.takeIf { it != current.venueVisitVisibility }
         )
     }
 }

@@ -14,6 +14,7 @@ import SheetActions from '../components/SheetActions.vue'
 import SheetText from '../components/SheetText.vue'
 import SheetTitle from '../components/SheetTitle.vue'
 import SwitchRow from '../components/SwitchRow.vue'
+import ChoiceList from '../components/ChoiceList.vue'
 import * as api from '../api.js'
 import { TERMINAL_NOT_UPDATED } from '../model.js'
 import { canOperate, direct, isPending, joinDetail, open, state, track } from '../store.js'
@@ -48,9 +49,9 @@ const sheet = ref(null)
 
 // What a switch was set to while the terminal is waited for and the data read again after it, so
 // that it does not spring back meanwhile; the profile's own value otherwise.
-const visitedRequested = ref(null)
+const venueVisitVisibilityRequested = ref(null)
 const editingRequested = ref(null)
-watch([() => profile.value?.id, () => profile.value?.visitedVenuesPublic], () => { visitedRequested.value = null })
+watch([() => profile.value?.id, () => profile.value?.venueVisitVisibility], () => { venueVisitVisibilityRequested.value = null })
 watch([() => profile.value?.id, () => profile.value?.terminalEditingAllowed], () => { editingRequested.value = null })
 // 允许操作现场队列 (玩家操作现场队列, 1.4.0): the same as 不允许操作的玩家 in 设置, done by the server.
 const queueActionsRequested = ref(null)
@@ -59,12 +60,17 @@ watch([() => profile.value?.id, () => profile.value?.playerQueueActionsBlocked],
 // when it arrives (the watches above).
 watch(() => state.banner, (banner) => {
   if (banner?.kind === 'FAILURE') {
-    visitedRequested.value = null
+    venueVisitVisibilityRequested.value = null
     editingRequested.value = null
     queueActionsRequested.value = null
   }
 })
-const visitedShown = computed(() => visitedRequested.value ?? profile.value?.visitedVenuesPublic)
+const venueVisitVisibilityShown = computed(() => venueVisitVisibilityRequested.value ?? profile.value?.venueVisitVisibility)
+const venueVisitChoices = computed(() => [
+  { key: 'PRIVATE', title: '不公开', description: '不展示这名玩家的机厅使用记录。', enabled: editable.value },
+  { key: 'FREQUENT', title: '仅公开常去的机厅', description: '展示这名玩家最近 30 天内使用较多的机厅。', enabled: editable.value },
+  { key: 'FULL', title: '公开完整机厅使用情况', description: '展示这名玩家有使用记录的机厅、累计使用次数和最近到访。', enabled: editable.value }
+])
 const editingShown = computed(() => editingRequested.value ?? profile.value?.terminalEditingAllowed)
 const queueActionsShown = computed(() => queueActionsRequested.value ?? profile.value?.playerQueueActionsBlocked === false)
 
@@ -74,9 +80,9 @@ function openField(field) {
   open({ kind: 'profileField', profileId: profile.value.id, field })
 }
 
-function setVisited(value) {
-  visitedRequested.value = value
-  submitProfile(profile.value, { visitedVenuesPublic: value })
+function setVenueVisitVisibility(value) {
+  venueVisitVisibilityRequested.value = value
+  submitProfile(profile.value, { venueVisitVisibility: value })
 }
 
 function setEditing(value) {
@@ -177,8 +183,8 @@ function unbind() {
          sends only its own field. -->
     <template v-if="profile.webAccountBound">
       <SectionLabel text="隐私与权限" />
+      <ChoiceList :choices="venueVisitChoices" :selected="venueVisitVisibilityShown" @select="setVenueVisitVisibility" />
       <RowGroup>
-        <SwitchRow title="公开到访的机厅" description="允许网页端展示这名玩家的机厅记录。" :checked="visitedShown" :enabled="editable" @change="setVisited" />
         <SwitchRow title="允许现场终端编辑资料" description="关闭后，在现场终端编辑这份资料前，须由玩家本人扫码认证；玩家本人和管理端可以直接修改。"
           :checked="editingShown" :enabled="editable" @change="setEditing" />
       </RowGroup>

@@ -18961,6 +18961,7 @@ private fun PlayerProfileBrowseScreen(
                 }
             )
         }
+        PlayerVisitedVenuesSection(profile)
         FlowActions {
             // A grey button says why beside it, as on the join pages (review item 2).
             joinDisabledReason?.let { FlowBlockedReason(it) }
@@ -18971,6 +18972,67 @@ private fun PlayerProfileBrowseScreen(
                 disabledReason = joinDisabledReason,
                 icon = OperationIcon.JOIN_QUEUE
             )
+        }
+    }
+}
+
+@Composable
+private fun PlayerVisitedVenuesSection(profile: PlayerProfile) {
+    when (profile.venueVisitVisibility) {
+        VenueVisitVisibility.PRIVATE -> return
+        VenueVisitVisibility.FREQUENT -> {
+            FlowSectionLabel("常去的机厅", caption = "按最近 30 天到访次数排序")
+            if (profile.publicVisitedVenues.isEmpty()) {
+                FlowNote("最近 30 天内没有记录")
+                return
+            }
+        }
+        VenueVisitVisibility.FULL -> {
+            FlowSectionLabel("机厅使用情况", caption = "按累计使用次数排序")
+            if (profile.publicVisitedVenues.isEmpty()) {
+                FlowNote("还没有机厅使用记录")
+                return
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    FlowListGroup {
+        profile.publicVisitedVenues.forEachIndexed { index, venue ->
+            Column(
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = QueueSpacing.L, vertical = QueueSpacing.M)
+            ) {
+                Text(
+                    venue.name.ifBlank { "未命名机厅" },
+                    color = PrimaryText,
+                    fontSize = QueueTextSize.Control,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                venue.city?.takeIf { it.isNotBlank() }?.let { city ->
+                    Spacer(Modifier.height(2.dp))
+                    Text(city, color = SecondaryText, fontSize = QueueTextSize.Caption, lineHeight = 17.sp)
+                }
+                venue.description?.takeIf { it.isNotBlank() }?.let { description ->
+                    Spacer(Modifier.height(2.dp))
+                    Text(description, color = SecondaryText, fontSize = QueueTextSize.Caption, lineHeight = 17.sp)
+                }
+                if (profile.venueVisitVisibility == VenueVisitVisibility.FULL) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "累计使用 ${venue.usageCount} 次 · 最近到访 ${venue.lastVisitAtMillis?.let(::formatRegistrationTime) ?: "暂无记录"}",
+                        color = SecondaryText,
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+            if (index > 0) {
+                HorizontalDivider(
+                    Modifier.padding(start = FlowTextDividerInset),
+                    color = Separator.copy(alpha = .6f)
+                )
+            }
         }
     }
 }

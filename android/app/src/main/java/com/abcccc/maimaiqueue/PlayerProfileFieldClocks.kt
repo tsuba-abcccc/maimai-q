@@ -51,7 +51,8 @@ internal fun playerProfileFieldValues(profile: PlayerProfile): Map<String, Any?>
     PlayerProfileSyncField.DEFAULT_PREFERENCE to profile.defaultPreference,
     PlayerProfileSyncField.QQ_NUMBER to profile.normalizedQqNumber(),
     PlayerProfileSyncField.QQ_VISIBILITY to profile.qqVisibility,
-    PlayerProfileSyncField.NOTIFICATION_PREFERENCES to profile.notificationPreferences
+    PlayerProfileSyncField.NOTIFICATION_PREFERENCES to profile.notificationPreferences,
+    PlayerProfileSyncField.VENUE_VISIT_VISIBILITY to profile.venueVisitVisibility
 )
 
 /**
@@ -106,6 +107,9 @@ internal fun reconcileClockedProfile(local: PlayerProfile, cloud: PlayerProfile)
         notificationPreferences = if (localWins(PlayerProfileSyncField.NOTIFICATION_PREFERENCES)) {
             local.notificationPreferences
         } else cloud.notificationPreferences,
+        venueVisitVisibility = if (localWins(PlayerProfileSyncField.VENUE_VISIT_VISIBILITY)) {
+            local.venueVisitVisibility
+        } else cloud.venueVisitVisibility,
         fieldClocks = clocks.toMap(),
         setupVersion = maxOf(local.setupVersion, cloud.setupVersion),
         usageCount = maxOf(local.usageCount, cloud.usageCount),
@@ -129,5 +133,6 @@ internal object PlayerProfileSyncField {
     const val TERMINAL_EDITING_ALLOWED = "terminal_editing_allowed"
     const val TERMINAL_OPERATION_ALLOWED = "terminal_operation_allowed"
     const val VISITED_VENUES_PUBLIC = "visited_venues_public"
+    const val VENUE_VISIT_VISIBILITY = "venue_visit_visibility"
     const val LAST_JOINED_MACHINE = "last_joined_machine"
 }

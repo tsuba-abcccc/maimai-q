@@ -22,6 +22,7 @@ import com.abcccc.maimaiqueue.player.OnlineJoinContext
 import com.abcccc.maimaiqueue.player.OnlineJoinStep
 import com.abcccc.maimaiqueue.player.PlayerApi
 import com.abcccc.maimaiqueue.player.PlayerApiException
+import com.abcccc.maimaiqueue.player.VenueVisitVisibility
 import com.abcccc.maimaiqueue.player.QrLink
 import com.abcccc.maimaiqueue.player.QrLinkKind
 import com.abcccc.maimaiqueue.player.QrLinks
@@ -348,6 +349,27 @@ class AppState(private val context: Context) {
             try {
                 withContext(Dispatchers.IO) {
                     api.updateProfile(org.json.JSONObject().put(field, value), account.profile.profileRevision)
+                }
+            } catch (error: Exception) {
+                privacyError = messageOf(error)
+            }
+            repository?.markAccountStale()
+            repository?.refresh()
+        }
+    }
+
+    /** The three public venue-visit ranges are saved as one account setting. */
+    fun setVenueVisitVisibility(value: VenueVisitVisibility) {
+        val api = api() ?: return
+        val account = repository?.state?.value?.account ?: return
+        privacyError = ""
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    api.updateProfile(
+                        org.json.JSONObject().put("venue_visit_visibility", value.name),
+                        account.profile.profileRevision
+                    )
                 }
             } catch (error: Exception) {
                 privacyError = messageOf(error)

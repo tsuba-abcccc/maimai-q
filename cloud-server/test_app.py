@@ -690,6 +690,74 @@ class QueueStatusApiTest(unittest.TestCase):
             ]
             self.assertEqual(count, profiles[0]["usage_count"])
 
+    def test_terminal_profile_sync_exposes_public_venues_from_recent_thirty_days(self):
+        self.two_snapshots()
+        self.client.patch(
+            self.path_a,
+            headers=self.admin_a,
+            json={"city": "北京", "description": "一层入口"},
+        )
+        now = int(time.time() * 1000)
+        recent = now - 3 * 24 * 60 * 60 * 1000
+        old = now - 31 * 24 * 60 * 60 * 1000
+        scope = self.app.config["PROFILE_SCOPE_ID"]
+        visits = [
+            ("visit-a-1", scope, self.profile_id, self.first["id"], recent, "REGISTRATION", now),
+            ("visit-a-2", scope, self.profile_id, self.first["id"], recent + 1, "REGISTRATION", now),
+            ("visit-b-1", scope, self.profile_id, self.second["id"], recent + 2, "REGISTRATION", now),
+            ("visit-b-old", scope, self.profile_id, self.second["id"], old, "REGISTRATION", now),
+        ]
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.executemany(
+                """INSERT INTO player_venue_visit
+                   (visit_id, profile_scope_id, profile_id, venue_id, used_at, source, recorded_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                visits,
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        self.sql(
+            "UPDATE player_profile SET venue_visit_visibility = 'FREQUENT', visited_venues_public = 1 WHERE profile_id = ?",
+            (self.profile_id,),
+        )
+        response = self.client.get("/api/queue-terminal/profiles", headers=self.headers)
+        self.assertEqual(200, response.status_code, response.get_json())
+        profile = next(
+            item for item in response.get_json()["profiles"] if item["profile_id"] == self.profile_id
+        )
+        self.assertEqual(
+            [self.first["id"], self.second["id"]],
+            [item["venue_id"] for item in profile["public_venue_usage"]],
+        )
+        self.assertEqual([2, 1], [item["usage_count"] for item in profile["public_venue_usage"]])
+        self.assertEqual("北京", profile["public_venue_usage"][0]["city"])
+        self.assertEqual("一层入口", profile["public_venue_usage"][0]["description"])
+
+        self.sql(
+            "UPDATE player_profile SET venue_visit_visibility = 'FULL', visited_venues_public = 1 WHERE profile_id = ?",
+            (self.profile_id,),
+        )
+        full = self.client.get("/api/queue-terminal/profiles", headers=self.headers)
+        full_profile = next(
+            item for item in full.get_json()["profiles"] if item["profile_id"] == self.profile_id
+        )
+        self.assertEqual(
+            [self.second["id"], self.first["id"]],
+            [item["venue_id"] for item in full_profile["public_venue_usage"]],
+        )
+        self.assertEqual([3, 3], [item["usage_count"] for item in full_profile["public_venue_usage"]])
+        self.assertEqual(recent + 2, full_profile["public_venue_usage"][0]["last_visit_at"])
+
+        self.sql(
+            "UPDATE player_profile SET venue_visit_visibility = 'PRIVATE', visited_venues_public = 0 WHERE profile_id = ?",
+            (self.profile_id,),
+        )
+        hidden = self.client.get("/api/queue-terminal/profiles", headers=self.headers)
+        self.assertEqual([], hidden.get_json()["profiles"][0]["public_venue_usage"])
+
     def test_multi_private_schema_eight_terminal_commands_and_cancel(self):
         self.make_two_venues()
         self.register_second()

@@ -55,7 +55,7 @@ const SECTIONS = ['profile', 'notifications', 'privacy', 'password']
 const SECTION_FIELDS = {
   profile: ['nickname', 'gender', 'default_preference', 'qq_number', 'qq_visibility'],
   notifications: ['notification_enabled', ...NOTIFICATION_KINDS.map((kind) => kind.field)],
-  privacy: ['visited_venues_public', 'terminal_editing_allowed', 'terminal_operation_allowed']
+  privacy: ['venue_visit_visibility', 'terminal_editing_allowed', 'terminal_operation_allowed']
 }
 const UNSAVED_LEAVE_CONFIRMATION = '离开后，未保存的修改将丢失。是否离开？'
 
@@ -142,7 +142,9 @@ function createProfileDraft(profile) {
     ...('terminal_operation_allowed' in profile
       ? { terminal_operation_allowed: profile.terminal_operation_allowed !== false }
       : {}),
-    visited_venues_public: profile.visited_venues_public !== false
+    venue_visit_visibility: ['PRIVATE', 'FREQUENT', 'FULL'].includes(profile.venue_visit_visibility)
+      ? profile.venue_visit_visibility
+      : (profile.visited_venues_public !== false ? 'FULL' : 'PRIVATE')
   }
 }
 
@@ -900,12 +902,18 @@ onMounted(() => {
       <!-- 隐私与权限 -->
       <form v-else-if="page === 'privacy' && profileDraft" @submit.prevent="saveSection">
         <h1 class="q-page-title">隐私与权限</h1>
-        <div class="q-list">
-          <button class="q-li account-switch-row" type="button" role="switch"
-            :aria-checked="profileDraft.visited_venues_public ? 'true' : 'false'"
-            @click="profileDraft.visited_venues_public = !profileDraft.visited_venues_public">
-            <span class="q-li-main"><b>公开到访过的机厅</b><span>允许网页端展示你的机厅记录。</span></span>
-            <span class="q-switch" :class="{ 'is-on': profileDraft.visited_venues_public }" aria-hidden="true"></span>
+        <p class="q-label">公开机厅到访情况</p>
+        <div class="q-list" role="radiogroup" aria-label="公开机厅到访情况">
+          <button v-for="choice in [
+            { key: 'PRIVATE', title: '不公开', detail: '不展示你的机厅使用记录。' },
+            { key: 'FREQUENT', title: '仅公开常去的机厅', detail: '展示最近 30 天内使用较多的机厅。' },
+            { key: 'FULL', title: '公开完整机厅使用情况', detail: '展示有使用记录的机厅、累计使用次数和最近到访。' }
+          ]" :key="choice.key" class="q-li q-choice" type="button" role="radio"
+            :class="{ 'is-on': profileDraft.venue_visit_visibility === choice.key }"
+            :aria-checked="profileDraft.venue_visit_visibility === choice.key ? 'true' : 'false'"
+            @click="profileDraft.venue_visit_visibility = choice.key">
+            <span class="q-radio" :class="{ 'is-on': profileDraft.venue_visit_visibility === choice.key }" aria-hidden="true"></span>
+            <span class="q-li-main"><b>{{ choice.title }}</b><span>{{ choice.detail }}</span></span>
           </button>
           <button class="q-li account-switch-row" type="button" role="switch"
             :aria-checked="profileDraft.terminal_editing_allowed ? 'true' : 'false'"

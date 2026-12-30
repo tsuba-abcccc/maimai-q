@@ -126,6 +126,7 @@ internal data class PlayerProfileUpdateCommand(
     val terminalEditingAllowed: Boolean? = null,
     val terminalOperationAllowed: Boolean? = null,
     val visitedVenuesPublic: Boolean? = null,
+    val venueVisitVisibility: VenueVisitVisibility? = null,
     val setupVersion: Int = 0,
     val expectedRevision: Long = 1L
 ) : RemoteTerminalCommand, ManagementSourcedCommand
@@ -334,6 +335,8 @@ internal fun decidePlayerProfileUpdate(
             profile.terminalOperationAllowed == command.terminalOperationAllowed) &&
         (command.visitedVenuesPublic == null ||
             profile.visitedVenuesPublic == command.visitedVenuesPublic) &&
+        (command.venueVisitVisibility == null ||
+            profile.venueVisitVisibility == command.venueVisitVisibility) &&
         profile.setupVersion == command.setupVersion
     if (
         profile.revision != command.expectedRevision ||
@@ -376,6 +379,10 @@ internal fun decidePlayerProfileUpdate(
                     ?: profile.terminalOperationAllowed,
                 visitedVenuesPublic = command.visitedVenuesPublic
                     ?: profile.visitedVenuesPublic,
+                venueVisitVisibility = command.venueVisitVisibility
+                    ?: if (command.visitedVenuesPublic == null) profile.venueVisitVisibility
+                    else if (command.visitedVenuesPublic) VenueVisitVisibility.FULL
+                    else VenueVisitVisibility.PRIVATE,
                 setupVersion = command.setupVersion,
                 revision = profile.revision + 1L,
                 updatedAtMillis = nowMillis
@@ -1540,6 +1547,15 @@ private fun parseSyncedPlayerProfile(source: JSONObject?): PlayerProfile? {
         } else {
             source.getString("qq_number")
         }
+        val venueVisitVisibility = source.optString("venue_visit_visibility", "")
+            .let { raw ->
+                VenueVisitVisibility.entries.firstOrNull { it.name == raw }
+                    ?: if (source.optBoolean("visited_venues_public", true)) {
+                        VenueVisitVisibility.FULL
+                    } else {
+                        VenueVisitVisibility.PRIVATE
+                    }
+            }
         PlayerProfile(
             id = source.getString("profile_id"),
             publicPlayerId = source.optionalNonBlankString("public_player_id")
@@ -1589,7 +1605,9 @@ private fun parseSyncedPlayerProfile(source: JSONObject?): PlayerProfile? {
             webAccountBound = source.optBoolean("web_account_bound", false),
             terminalEditingAllowed = source.optBoolean("terminal_editing_allowed", true),
             terminalOperationAllowed = source.optBoolean("terminal_operation_allowed", true),
-            visitedVenuesPublic = source.optBoolean("visited_venues_public", true),
+            visitedVenuesPublic = venueVisitVisibility != VenueVisitVisibility.PRIVATE,
+            venueVisitVisibility = venueVisitVisibility,
+            publicVisitedVenues = parsePublicVisitedVenues(source),
             fieldClocks = source.optJSONObject("field_clocks")?.let { clocks ->
                 buildMap {
                     clocks.keys().forEach { field ->
@@ -1628,6 +1646,29 @@ private fun parseSyncedPlayerProfile(source: JSONObject?): PlayerProfile? {
             (profile.qqNumber == null || isValidQqNumber(profile.qqNumber))
     }
 }
+
+private fun parsePublicVisitedVenues(source: JSONObject): List<PlayerVenueUsageSummary> =
+    source.optJSONArray("public_venue_usage")?.let { venues ->
+        buildList {
+            repeat(venues.length()) { index ->
+                val item = venues.optJSONObject(index) ?: return@repeat
+                val venueId = item.optString("venue_id").trim()
+                val name = item.optString("name").trim()
+                if (venueId.isBlank() || name.isBlank()) return@repeat
+                add(
+                    PlayerVenueUsageSummary(
+                        venueId = venueId,
+                        name = name,
+                        city = item.optionalNonBlankString("city"),
+                        description = item.optionalNonBlankString("description"),
+                        usageCount = item.optInt("usage_count", 0).coerceAtLeast(0),
+                        lastVisitAtMillis = item.optLong("last_visit_at", 0L)
+                            .takeIf { it > 0L }
+                    )
+                )
+            }
+        }
+    }.orEmpty()
 
 private fun parsePlayerProfileAliases(
     source: JSONObject?,
@@ -1742,6 +1783,8 @@ private fun parsePlayerProfileUpdate(command: JSONObject?): PlayerProfileUpdateC
             } else {
                 null
             },
+            venueVisitVisibility = payload.optString("venue_visit_visibility", "")
+                .let { raw -> VenueVisitVisibility.entries.firstOrNull { it.name == raw } },
             setupVersion = payload.optInt("setup_version", 0).coerceAtLeast(0),
             expectedRevision = payload.optLong("expected_profile_revision", 1L)
         )
@@ -2939,6 +2982,7 @@ internal fun buildQueueSyncSnapshot(
                             put("terminal_editing_allowed", profile.terminalEditingAllowed)
                             // Only the player sets it; the server corrects a stale value.
                             put("terminal_operation_allowed", profile.terminalOperationAllowed)
+                            put("venue_visit_visibility", profile.venueVisitVisibility.name)
                             put("visited_venues_public", profile.visitedVenuesPublic)
                             put("web_profile_revision", profile.webProfileRevision)
                         }

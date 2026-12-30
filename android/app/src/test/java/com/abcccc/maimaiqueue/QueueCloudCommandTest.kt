@@ -82,6 +82,47 @@ class QueueCloudCommandTest {
     }
 
     @Test
+    fun playerProfileSyncParsesPublicVisitedVenues() {
+        val parsed = parsePlayerProfileSyncPayload(
+            """
+            {"profiles": [{
+              "profile_id": "00000000-0000-0000-0000-000000000902",
+              "nickname": "当前资料", "gender": "UNDISCLOSED",
+              "default_preference": "OPEN_TO_JOIN", "qq_number": null,
+              "usage_count": 0, "last_used_at": null,
+              "visited_venues_public": true,
+              "venue_visit_visibility": "FULL",
+              "public_venue_usage": [{
+                "venue_id": "00000000-0000-0000-0000-000000000111",
+                "name": "星海游戏厅", "city": "杭州", "description": "靠近车站。",
+                "usage_count": 4, "last_visit_at": 1700000000000
+              }],
+              "qq_visibility": "TERMINAL_ONLY", "notification_enabled": true,
+              "notify_queue_changes": true, "notify_playing_position": false,
+              "notify_online_check_in": true, "notify_absence": true,
+              "notify_machine_status": false, "setup_version": 1,
+              "profile_revision": 1, "created_at": 100, "updated_at": 100
+            }], "profile_aliases": {}, "bot_qq": null}
+            """.trimIndent()
+        )
+
+        assertEquals(
+            listOf(
+                PlayerVenueUsageSummary(
+                    venueId = "00000000-0000-0000-0000-000000000111",
+                    name = "星海游戏厅",
+                    city = "杭州",
+                    description = "靠近车站。",
+                    usageCount = 4,
+                    lastVisitAtMillis = 1_700_000_000_000L
+                )
+            ),
+            parsed.profiles.single().publicVisitedVenues
+        )
+        assertEquals(VenueVisitVisibility.FULL, parsed.profiles.single().venueVisitVisibility)
+    }
+
+    @Test
     fun playerProfileSyncParsesSchemaNineFieldClocks() {
         val parsed = parsePlayerProfileSyncPayload(
             """

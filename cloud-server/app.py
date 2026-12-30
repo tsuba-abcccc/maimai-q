@@ -66,9 +66,12 @@ PLAYER_PROFILE_FIELD_CLOCKS = {
     "notification_preferences",
     "terminal_editing_allowed",
     "terminal_operation_allowed",
+    "venue_visit_visibility",
     "visited_venues_public",
     "last_joined_machine",
 }
+VENUE_VISIT_VISIBILITIES = ("PRIVATE", "FREQUENT", "FULL")
+DEFAULT_VENUE_VISIT_VISIBILITY = "FULL"
 MAX_FIELD_CLOCK_WRITER_ID_LENGTH = 128
 MAX_FIELD_CLOCK_CHANGE_ID_LENGTH = 36
 MAX_RECENT_PLAYER_USAGE_EVENTS = 16
@@ -217,6 +220,7 @@ PROFILE_UPDATE_COMMAND = "UPDATE_PLAYER_PROFILE"
 # 1.4.0 允许现场终端操作登记; contract 九).
 PROFILE_ACCOUNT_SETTING_FIELDS = (
     "terminal_editing_allowed",
+    "venue_visit_visibility",
     "visited_venues_public",
     "terminal_operation_allowed",
 )
@@ -644,6 +648,7 @@ REQUIRED_DATABASE_COLUMNS = {
         "web_account_bound",
         "terminal_editing_allowed",
         "terminal_operation_allowed",
+        "venue_visit_visibility",
         "visited_venues_public",
         "web_profile_revision",
         "paired_machine_queueing_introduced",
@@ -2284,6 +2289,7 @@ def initialize_database(
                 terminal_editing_allowed INTEGER NOT NULL DEFAULT 1,
                 terminal_operation_allowed INTEGER NOT NULL DEFAULT 1,
                 visited_venues_public INTEGER NOT NULL DEFAULT 1,
+                venue_visit_visibility TEXT NOT NULL DEFAULT 'FULL',
                 web_profile_revision INTEGER NOT NULL DEFAULT 0,
                 paired_machine_queueing_introduced INTEGER NOT NULL DEFAULT 0,
                 last_allows_passing INTEGER NOT NULL DEFAULT 0,
@@ -2318,6 +2324,7 @@ def initialize_database(
             ("terminal_editing_allowed", "INTEGER NOT NULL DEFAULT 1"),
             ("terminal_operation_allowed", "INTEGER NOT NULL DEFAULT 1"),
             ("visited_venues_public", "INTEGER NOT NULL DEFAULT 1"),
+            ("venue_visit_visibility", "TEXT NOT NULL DEFAULT 'FULL'"),
             ("web_profile_revision", "INTEGER NOT NULL DEFAULT 0"),
             ("recent_usage_at", "TEXT NOT NULL DEFAULT '[]'"),
             ("paired_machine_queueing_introduced", "INTEGER NOT NULL DEFAULT 0"),
@@ -2330,6 +2337,16 @@ def initialize_database(
                 connection.execute(
                     f"ALTER TABLE player_profile ADD COLUMN {column_name} {declaration}"
                 )
+                if column_name == "venue_visit_visibility":
+                    connection.execute(
+                        """
+                        UPDATE player_profile
+                        SET venue_visit_visibility = CASE
+                            WHEN visited_venues_public = 1 THEN 'FULL'
+                            ELSE 'PRIVATE'
+                        END
+                        """
+                    )
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS player_profile_field_clock (
@@ -4861,7 +4878,12 @@ def serialize_player_account(connection: sqlite3.Connection, account: sqlite3.Ro
             "web_account_bound": bool(account["web_account_bound"]),
             "terminal_editing_allowed": bool(account["terminal_editing_allowed"]),
             "terminal_operation_allowed": bool(account["terminal_operation_allowed"]),
-            "visited_venues_public": bool(account["visited_venues_public"]),
+            "venue_visit_visibility": account["venue_visit_visibility"]
+            if account["venue_visit_visibility"] in VENUE_VISIT_VISIBILITIES
+            else venue_visit_visibility_from_legacy(bool(account["visited_venues_public"])),
+            "visited_venues_public": venue_visit_visibility_is_public(
+                account["venue_visit_visibility"]
+            ),
             "web_profile_revision": account["web_profile_revision"],
             "paired_machine_queueing_introduced": bool(
                 account["paired_machine_queueing_introduced"]
@@ -5214,6 +5236,7 @@ def complete_player_binding_session(binding_token: str):
                 SET web_account_bound = 1,
                     terminal_editing_allowed = 0,
                     terminal_operation_allowed = 1,
+                    venue_visit_visibility = 'FULL',
                     visited_venues_public = 1,
                     web_profile_revision = web_profile_revision + 1,
                     profile_revision = profile_revision + 1,
@@ -5741,10 +5764,10 @@ def complete_player_profile_creation_session(session_token: str):
                  profile_revision, created_at, profile_updated_at,
                  public_player_id, avatar_reference, web_account_bound,
                  terminal_editing_allowed, visited_venues_public,
-                 web_profile_revision, received_at)
+                 venue_visit_visibility, web_profile_revision, received_at)
             VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 'PUBLIC_WEBSITE', ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
-                    1, 1, ?, ?, ?, NULL, 1, 0, 1, 1, ?)
+                    1, 1, ?, ?, ?, NULL, 1, 0, 1, 1, 1, ?)
             """,
             (
                 profile_scope_id,
@@ -5870,7 +5893,8 @@ def read_player_account_by_id(
                profile.setup_version, profile.profile_revision,
                profile.web_account_bound, profile.terminal_editing_allowed,
                profile.terminal_operation_allowed,
-               profile.visited_venues_public, profile.web_profile_revision,
+               profile.visited_venues_public, profile.venue_visit_visibility,
+               profile.web_profile_revision,
                profile.paired_machine_queueing_introduced,
                profile.last_allows_passing, profile.passing_introduced,
                profile.profile_updated_at
@@ -6178,9 +6202,14 @@ def update_current_player_account_profile():
         for field in (*NOTIFICATION_FIELDS, *NOTICE_SETTING_FIELDS.values()):
             if field in source:
                 requested[field] = read_boolean(source, field)
-        for field in PROFILE_ACCOUNT_SETTING_FIELDS:
+        for field in ("terminal_editing_allowed", "terminal_operation_allowed"):
             if field in source:
                 requested[field] = read_boolean(source, field)
+        if "venue_visit_visibility" in source or "visited_venues_public" in source:
+            requested["venue_visit_visibility"] = read_venue_visit_visibility(source)
+            requested["visited_venues_public"] = venue_visit_visibility_is_public(
+                requested["venue_visit_visibility"]
+            )
     except ValidationError as error:
         return jsonify(validation_error_payload(error)), 400
 
@@ -6328,7 +6357,12 @@ def update_current_player_account_profile():
             "qq_visibility": account["qq_visibility"],
             "terminal_editing_allowed": bool(account["terminal_editing_allowed"]),
             "terminal_operation_allowed": bool(account["terminal_operation_allowed"]),
-            "visited_venues_public": bool(account["visited_venues_public"]),
+            "venue_visit_visibility": account["venue_visit_visibility"]
+            if account["venue_visit_visibility"] in VENUE_VISIT_VISIBILITIES
+            else venue_visit_visibility_from_legacy(bool(account["visited_venues_public"])),
+            "visited_venues_public": venue_visit_visibility_is_public(
+                account["venue_visit_visibility"]
+            ),
             **requested,
         }
         # As they stand, unless this save is about them: a profile nobody has asked about its
@@ -6364,6 +6398,7 @@ def update_current_player_account_profile():
                     notify_turn = ?, notify_check_in = ?,
                     notify_registration = ?, notify_venue = ?,
                     terminal_editing_allowed = ?, visited_venues_public = ?,
+                    venue_visit_visibility = ?,
                     terminal_operation_allowed = ?,
                     web_profile_revision = web_profile_revision + 1,
                     profile_revision = profile_revision + 1,
@@ -6388,6 +6423,7 @@ def update_current_player_account_profile():
                     ),
                     int(update_values["terminal_editing_allowed"]),
                     int(update_values["visited_venues_public"]),
+                    update_values["venue_visit_visibility"],
                     int(update_values["terminal_operation_allowed"]),
                     updated_at,
                     account["profile_scope_id"],
@@ -10102,6 +10138,7 @@ PROFILE_CLOCK_COLUMNS = {
     "default_preference": ("default_preference",),
     "qq_number": ("qq_number",),
     "qq_visibility": ("qq_visibility",),
+    "venue_visit_visibility": ("venue_visit_visibility", "visited_venues_public"),
     "notification_preferences": (*NOTIFICATION_FIELDS, *NOTICE_SETTING_FIELDS.values()),
 }
 # Existing unversioned values precede the first edit made by any writer. This
@@ -10342,7 +10379,7 @@ def upsert_player_profiles(
                    notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                    web_account_bound, terminal_editing_allowed,
                    terminal_operation_allowed,
-                   visited_venues_public, web_profile_revision
+                   visited_venues_public, venue_visit_visibility, web_profile_revision
             FROM player_profile
             WHERE device_id = ? AND profile_id = ?
             """,
@@ -10450,6 +10487,7 @@ def upsert_player_profiles(
                         "avatar_reference",
                         "qq_number",
                         "terminal_editing_allowed",
+                        "venue_visit_visibility",
                         "visited_venues_public",
                         "web_profile_revision",
                     )
@@ -10471,6 +10509,7 @@ def upsert_player_profiles(
                     "terminal_operation_allowed": bool(
                         current["terminal_operation_allowed"]
                     ),
+                    "venue_visit_visibility": current["venue_visit_visibility"],
                     "visited_venues_public": bool(current["visited_venues_public"]),
                     "web_profile_revision": current["web_profile_revision"],
                     "usage_count": max(profile["usage_count"], current["usage_count"]),
@@ -10503,6 +10542,7 @@ def upsert_player_profiles(
                     "web_account_bound": False,
                     "terminal_editing_allowed": True,
                     "terminal_operation_allowed": True,
+                    "venue_visit_visibility": DEFAULT_VENUE_VISIT_VISIBILITY,
                     "visited_venues_public": True,
                     "web_profile_revision": 0,
                 }
@@ -10616,7 +10656,7 @@ def upsert_player_profiles(
                 profile["web_account_bound"]
                 or not profile["terminal_editing_allowed"]
                 or profile.get("terminal_operation_allowed") is False
-                or not profile["visited_venues_public"]
+                or profile.get("venue_visit_visibility") != DEFAULT_VENUE_VISIT_VISIBILITY
                 or profile["web_profile_revision"] > 0
             )
             profile = {
@@ -10625,6 +10665,7 @@ def upsert_player_profiles(
                 "web_account_bound": False,
                 "terminal_editing_allowed": True,
                 "terminal_operation_allowed": True,
+                "venue_visit_visibility": DEFAULT_VENUE_VISIT_VISIBILITY,
                 "visited_venues_public": True,
                 "web_profile_revision": 0,
             }
@@ -10720,6 +10761,7 @@ def upsert_player_profiles(
                         web_account_bound = 0,
                         terminal_editing_allowed = 1,
                         terminal_operation_allowed = 1,
+                        venue_visit_visibility = 'FULL',
                         visited_venues_public = 1,
                         web_profile_revision = 0,
                         profile_revision = profile_revision + 1
@@ -10741,10 +10783,10 @@ def upsert_player_profiles(
                  profile_revision, created_at, profile_updated_at,
                  public_player_id, avatar_reference, web_account_bound,
                  terminal_editing_allowed, terminal_operation_allowed,
-                 visited_venues_public, web_profile_revision,
+                 visited_venues_public, venue_visit_visibility, web_profile_revision,
                  paired_machine_queueing_introduced, last_allows_passing,
                  passing_introduced, last_joined_machine, last_joined_at, received_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(device_id, profile_id) DO UPDATE SET
                 nickname = excluded.nickname,
                 gender = excluded.gender,
@@ -10781,6 +10823,7 @@ def upsert_player_profiles(
                 terminal_editing_allowed = excluded.terminal_editing_allowed,
                 terminal_operation_allowed = excluded.terminal_operation_allowed,
                 visited_venues_public = excluded.visited_venues_public,
+                venue_visit_visibility = excluded.venue_visit_visibility,
                 web_profile_revision = excluded.web_profile_revision,
                 -- Once the player has been shown the explanation this stays set: the
                 -- terminal only ever reports it as true, and the server may have noted
@@ -10846,6 +10889,7 @@ def upsert_player_profiles(
                 int(profile["terminal_editing_allowed"]),
                 int(profile["terminal_operation_allowed"]),
                 int(profile["visited_venues_public"]),
+                profile["venue_visit_visibility"],
                 profile["web_profile_revision"],
                 int(profile["paired_machine_queueing_introduced"]),
                 int(profile["last_allows_passing"]),
@@ -13159,6 +13203,74 @@ def find_superseded_contactless_profiles(profiles: list[sqlite3.Row]) -> dict[st
     return superseded
 
 
+def read_public_profile_venue_usage(
+    connection: sqlite3.Connection,
+    *,
+    profile_scope_id: str,
+    now_millis: int,
+) -> dict[str, list[dict[str, Any]]]:
+    """Return public venue visits from the rolling 30-day window for terminal profile details.
+
+    FREQUENT returns only visits in the rolling 30-day window. FULL returns every venue with a
+    usage record and its cumulative count, together with the latest recorded visit.
+    """
+    window_start = now_millis - 30 * 24 * 60 * 60 * 1000
+    recent_rows = connection.execute(
+        """
+        SELECT p.profile_id, v.venue_id, v.display_name, v.city, v.description,
+               COUNT(*) AS window_visit_count, MAX(visits.used_at) AS window_last_visit
+        FROM player_profile p
+        JOIN player_venue_visit visits
+          ON visits.profile_scope_id = p.device_id AND visits.profile_id = p.profile_id
+        JOIN venue v
+          ON v.profile_scope_id = visits.profile_scope_id AND v.venue_id = visits.venue_id
+        WHERE p.device_id = ? AND p.venue_visit_visibility = 'FREQUENT'
+          AND visits.used_at >= ? AND visits.used_at <= ?
+        GROUP BY p.profile_id, v.venue_id, v.display_name, v.city, v.description
+        ORDER BY p.profile_id, window_visit_count DESC, window_last_visit DESC, v.venue_id
+        """,
+        (profile_scope_id, window_start, now_millis),
+    ).fetchall()
+    full_rows = connection.execute(
+        """
+        SELECT p.profile_id, v.venue_id, v.display_name, v.city, v.description,
+               COALESCE(u.usage_count, 0) AS total_usage_count,
+               COALESCE(visits.last_visit, u.last_used_at) AS total_last_visit
+        FROM player_profile p
+        JOIN venue v ON v.profile_scope_id = p.device_id
+        LEFT JOIN player_venue_usage u
+          ON u.profile_scope_id = p.device_id AND u.profile_id = p.profile_id
+         AND u.venue_id = v.venue_id
+        LEFT JOIN (
+            SELECT profile_scope_id, profile_id, venue_id, MAX(used_at) AS last_visit
+            FROM player_venue_visit
+            GROUP BY profile_scope_id, profile_id, venue_id
+        ) visits
+          ON visits.profile_scope_id = p.device_id AND visits.profile_id = p.profile_id
+         AND visits.venue_id = v.venue_id
+        WHERE p.device_id = ? AND p.venue_visit_visibility = 'FULL'
+          AND (u.venue_id IS NOT NULL OR visits.last_visit IS NOT NULL)
+        ORDER BY p.profile_id, total_usage_count DESC, total_last_visit DESC, v.venue_id
+        """,
+        (profile_scope_id,),
+    ).fetchall()
+    result: dict[str, list[dict[str, Any]]] = {}
+    for row in (*recent_rows, *full_rows):
+        usage_count_key = "window_visit_count" if "window_visit_count" in row.keys() else "total_usage_count"
+        last_visit_key = "window_last_visit" if "window_last_visit" in row.keys() else "total_last_visit"
+        result.setdefault(row["profile_id"], []).append(
+            {
+                "venue_id": row["venue_id"],
+                "name": row["display_name"] or "未命名机厅",
+                "city": row["city"] or None,
+                "description": row["description"] or None,
+                "usage_count": row[usage_count_key],
+                "last_visit_at": row[last_visit_key],
+            }
+        )
+    return result
+
+
 def read_synced_profiles(*, allow_qq_filter: bool):
     if allow_qq_filter:
         qq_number, filter_error = read_private_qq_filter()
@@ -13195,7 +13307,7 @@ def read_synced_profiles(*, allow_qq_filter: bool):
                    profile_revision, created_at, profile_updated_at,
                    public_player_id, avatar_reference, web_account_bound,
                    terminal_editing_allowed, terminal_operation_allowed,
-                   visited_venues_public,
+                   visited_venues_public, venue_visit_visibility,
                    web_profile_revision, paired_machine_queueing_introduced,
                    last_allows_passing, passing_introduced,
                    last_joined_machine, last_joined_at, received_at
@@ -13253,6 +13365,11 @@ def read_synced_profiles(*, allow_qq_filter: bool):
                     for key, default in (("usage_count", 0), ("last_used_at", None), ("recent_usage_at", "[]"))
                 }} for row in canonical_rows
             ]
+        public_venue_usage_by_profile = read_public_profile_venue_usage(
+            connection,
+            profile_scope_id=profile_scope_id,
+            now_millis=int(time.time() * 1000),
+        )
         identity = connection.execute(
             """
             SELECT bot_qq FROM service_identity WHERE profile_scope_id = ?
@@ -13298,7 +13415,15 @@ def read_synced_profiles(*, allow_qq_filter: bool):
                     # 允许现场终端操作登记 (1.4.0, contract 九): shown on the terminal, changed
                     # by the player only.
                     "terminal_operation_allowed": bool(row["terminal_operation_allowed"]),
-                    "visited_venues_public": bool(row["visited_venues_public"]),
+                    "venue_visit_visibility": row["venue_visit_visibility"]
+                    if row["venue_visit_visibility"] in VENUE_VISIT_VISIBILITIES
+                    else venue_visit_visibility_from_legacy(bool(row["visited_venues_public"])),
+                    "visited_venues_public": venue_visit_visibility_is_public(
+                        row["venue_visit_visibility"]
+                    ),
+                    "public_venue_usage": public_venue_usage_by_profile.get(
+                        row["profile_id"], []
+                    ) if venue_visit_visibility_is_public(row["venue_visit_visibility"]) else [],
                     "web_profile_revision": row["web_profile_revision"],
                     "paired_machine_queueing_introduced": bool(
                         row["paired_machine_queueing_introduced"]
@@ -18526,7 +18651,7 @@ def find_player_profile_by_id(
                notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                profile_revision, created_at, profile_updated_at,
                public_player_id, web_account_bound, terminal_editing_allowed,
-               visited_venues_public, web_profile_revision,
+               visited_venues_public, venue_visit_visibility, web_profile_revision,
                paired_machine_queueing_introduced, last_allows_passing,
                passing_introduced, received_at
         FROM player_profile
@@ -18549,7 +18674,7 @@ def find_player_profile_by_qq(connection: sqlite3.Connection, qq_number: str):
                notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                profile_revision, created_at, profile_updated_at,
                public_player_id, web_account_bound, terminal_editing_allowed,
-               visited_venues_public, web_profile_revision,
+               visited_venues_public, venue_visit_visibility, web_profile_revision,
                paired_machine_queueing_introduced, last_allows_passing,
                passing_introduced, last_joined_machine, last_joined_at, received_at
         FROM player_profile
@@ -18620,7 +18745,12 @@ def serialize_player_profile(profile: sqlite3.Row) -> dict[str, Any]:
             if "terminal_operation_allowed" in profile.keys()
             else True
         ),
-        "visited_venues_public": bool(profile["visited_venues_public"]),
+        "venue_visit_visibility": profile["venue_visit_visibility"]
+        if profile["venue_visit_visibility"] in VENUE_VISIT_VISIBILITIES
+        else venue_visit_visibility_from_legacy(bool(profile["visited_venues_public"])),
+        "visited_venues_public": venue_visit_visibility_is_public(
+            profile["venue_visit_visibility"]
+        ),
         "web_profile_revision": profile["web_profile_revision"],
         "paired_machine_queueing_introduced": (
             "paired_machine_queueing_introduced" in profile.keys()
@@ -18823,7 +18953,9 @@ def create_profile_update_command(
         *NOTICE_SETTING_FIELDS.values(),
     }
     if management_request:
-        allowed_update_fields.update({"terminal_editing_allowed", "visited_venues_public"})
+        allowed_update_fields.update({
+            "terminal_editing_allowed", "venue_visit_visibility", "visited_venues_public"
+        })
         # 修改 QQ 号 (management additions 五): the new number, or empty to clear it.
         allowed_update_fields.add("qq_number")
     supplied_update_fields = allowed_update_fields.intersection(source)
@@ -18859,11 +18991,18 @@ def create_profile_update_command(
         ):
             if key in source:
                 requested_update[key] = read_boolean(source, key)
-        for key in ("terminal_editing_allowed", "visited_venues_public"):
+        for key in ("terminal_editing_allowed",):
             if key in source:
                 if not management_request:
-                    raise ValidationError("QQ Bot 不能修改是否允许现场终端编辑资料和是否公开去过的机厅。")
+                    raise ValidationError("QQ Bot 不能修改是否允许现场终端编辑资料和公开机厅到访情况。")
                 requested_update[key] = read_boolean(source, key)
+        if "venue_visit_visibility" in source or "visited_venues_public" in source:
+            if not management_request:
+                raise ValidationError("QQ Bot 不能修改公开机厅到访情况。")
+            requested_update["venue_visit_visibility"] = read_venue_visit_visibility(source)
+            requested_update["visited_venues_public"] = venue_visit_visibility_is_public(
+                requested_update["venue_visit_visibility"]
+            )
         if "qq_number" in source:
             requested_update["qq_number"] = read_optional_qq_number(source, "qq_number") or ""
     except ValidationError as error:
@@ -18917,7 +19056,8 @@ def create_profile_update_command(
                    notify_absence, notify_machine_status,
                    notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                    profile_revision, profile_updated_at,
-                   terminal_editing_allowed, visited_venues_public, web_account_bound
+                   terminal_editing_allowed, visited_venues_public, venue_visit_visibility,
+                   web_account_bound
             FROM player_profile
             WHERE device_id = ? AND profile_id = ?
             """,
@@ -18993,12 +19133,20 @@ def create_profile_update_command(
                 if management_request
                 else None
             ),
+            "venue_visit_visibility": (
+                requested_update.get(
+                    "venue_visit_visibility", profile["venue_visit_visibility"]
+                )
+                if management_request
+                else None
+            ),
             "setup_version": profile["setup_version"],
             "_request": request_identity,
         }
         if not management_request:
             desired.pop("terminal_editing_allowed", None)
             desired.pop("visited_venues_public", None)
+            desired.pop("venue_visit_visibility", None)
 
         duplicate_nickname = connection.execute(
             """
@@ -19056,15 +19204,21 @@ def apply_management_account_settings(
         return
     values = {
         field: requested[field]
-        for field in PROFILE_ACCOUNT_SETTING_FIELDS
+        for field in ("terminal_editing_allowed", "terminal_operation_allowed")
         if isinstance(requested.get(field), bool)
     }
+    if requested.get("venue_visit_visibility") in VENUE_VISIT_VISIBILITIES:
+        values["venue_visit_visibility"] = requested["venue_visit_visibility"]
+        values["visited_venues_public"] = venue_visit_visibility_is_public(
+            requested["venue_visit_visibility"]
+        )
     if not values:
         return
     profile_scope_id = active_profile_scope_id(connection)
     profile = connection.execute(
         """
         SELECT web_account_bound, terminal_editing_allowed, visited_venues_public,
+               venue_visit_visibility,
                terminal_operation_allowed
         FROM player_profile WHERE device_id = ? AND profile_id = ?
         """,
@@ -19072,14 +19226,16 @@ def apply_management_account_settings(
     ).fetchone()
     if profile is None or not profile["web_account_bound"]:
         return
-    if all(bool(profile[field]) == value for field, value in values.items()):
+    if all(profile[field] == value for field, value in values.items()):
         return
     connection.execute(
         f"""
         UPDATE player_profile SET {", ".join(f"{field} = ?" for field in values)}
         WHERE device_id = ? AND profile_id = ?
         """,
-        (*(int(value) for value in values.values()), profile_scope_id, payload["profile_id"]),
+        tuple(
+            (int(value) if isinstance(value, bool) else value for value in values.values())
+        ) + (profile_scope_id, payload["profile_id"]),
     )
 
 
@@ -21168,10 +21324,8 @@ def normalize_private_profiles(
                 read_boolean(value, "terminal_editing_allowed")
                 if "terminal_editing_allowed" in value else True
             )
-            visited_venues_public = (
-                read_boolean(value, "visited_venues_public")
-                if "visited_venues_public" in value else True
-            )
+            venue_visit_visibility = read_venue_visit_visibility(value)
+            visited_venues_public = venue_visit_visibility_is_public(venue_visit_visibility)
             # 允许现场终端操作登记 (1.4.0; contract 九). None from a terminal that does not know
             # it, so that an older terminal's upload never counts as a change of it.
             terminal_operation_allowed = (
@@ -21189,6 +21343,7 @@ def normalize_private_profiles(
             web_account_bound = False
             terminal_editing_allowed = True
             terminal_operation_allowed = None
+            venue_visit_visibility = DEFAULT_VENUE_VISIT_VISIBILITY
             visited_venues_public = True
             web_profile_revision = 0
         # Whether the player has been shown the explanation of letting the system arrange a
@@ -21252,6 +21407,7 @@ def normalize_private_profiles(
                 "web_account_bound": web_account_bound,
                 "terminal_editing_allowed": terminal_editing_allowed,
                 "terminal_operation_allowed": terminal_operation_allowed,
+                "venue_visit_visibility": venue_visit_visibility,
                 "visited_venues_public": visited_venues_public,
                 "web_profile_revision": web_profile_revision,
                 "field_clocks": field_clocks,
@@ -23362,6 +23518,25 @@ def read_boolean(source: dict[str, Any], key: str) -> bool:
     if type(value) is not bool:
         raise ValidationError(f"{key} 必须是布尔值。")
     return value
+
+
+def venue_visit_visibility_from_legacy(value: bool) -> str:
+    """Map the 1.8.0 boolean to the new three-level visibility setting."""
+    return "FULL" if value else "PRIVATE"
+
+
+def read_venue_visit_visibility(
+    source: dict[str, Any], *, default: str = DEFAULT_VENUE_VISIT_VISIBILITY
+) -> str:
+    if "venue_visit_visibility" in source:
+        return read_choice(source, "venue_visit_visibility", set(VENUE_VISIT_VISIBILITIES))
+    if "visited_venues_public" in source:
+        return venue_visit_visibility_from_legacy(read_boolean(source, "visited_venues_public"))
+    return default
+
+
+def venue_visit_visibility_is_public(value: str | None) -> bool:
+    return value in {"FREQUENT", "FULL"}
 
 
 def read_optional_flag(source: dict[str, Any], key: str) -> bool:
@@ -25956,7 +26131,8 @@ def finalize_player_account_unbinding(
     connection.execute(
         """
         UPDATE player_profile
-        SET web_account_bound = 0, terminal_editing_allowed = 1, visited_venues_public = 1,
+        SET web_account_bound = 0, terminal_editing_allowed = 1,
+            venue_visit_visibility = 'FULL', visited_venues_public = 1,
             terminal_operation_allowed = 1,
             web_profile_revision = 0, avatar_reference = NULL
         WHERE device_id = ? AND profile_id = ?

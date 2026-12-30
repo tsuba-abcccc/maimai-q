@@ -26,6 +26,12 @@ enum class QqVisibility {
     PUBLIC_WEBSITE
 }
 
+enum class VenueVisitVisibility {
+    PRIVATE,
+    FREQUENT,
+    FULL
+}
+
 /** Which of the four kinds of 排队通知 a player is told of (PlayerNoticeCategory). */
 data class QueueNotificationPreferences(
     val enabled: Boolean = true,
@@ -66,6 +72,17 @@ data class QueueNotificationPreferences(
 
 const val CURRENT_PLAYER_PROFILE_SETUP_VERSION = 1
 
+/** Public venue information shown in the terminal profile detail when the player agrees. */
+data class PlayerVenueUsageSummary(
+    val venueId: String,
+    val name: String,
+    val city: String? = null,
+    val description: String? = null,
+    val usageCount: Int = 0,
+    val lastUsedAtMillis: Long? = null,
+    val lastVisitAtMillis: Long? = null
+)
+
 data class PlayerProfile(
     val id: String,
     val publicPlayerId: String? = null,
@@ -90,6 +107,8 @@ data class PlayerProfile(
      */
     val terminalOperationAllowed: Boolean = true,
     val visitedVenuesPublic: Boolean = true,
+    val venueVisitVisibility: VenueVisitVisibility = VenueVisitVisibility.FULL,
+    val publicVisitedVenues: List<PlayerVenueUsageSummary> = emptyList(),
     /** Field-level clocks are added by the schema-9 profile sync protocol. */
     val fieldClocks: Map<String, PlayerProfileFieldClock> = emptyMap(),
     val webProfileRevision: Long = 0L,

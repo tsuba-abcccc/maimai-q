@@ -885,6 +885,7 @@ private fun MainTabs(state: AppState) {
                                     }
                                 },
                                 onPrivacyChange = state::setPrivacy,
+                                onVenueVisitVisibilityChange = state::setVenueVisitVisibility,
                                 onChangePassword = { state.openProfilePage(ProfilePage.PASSWORD) },
                                 onSignOut = { state.signOutVisible = true },
                                 onVenue = state::openVenueSystem,

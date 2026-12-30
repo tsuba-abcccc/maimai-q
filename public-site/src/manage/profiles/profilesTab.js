@@ -123,7 +123,7 @@ export function submitProfile(current, changes, onDone = null) {
     defaultPreference: differs('defaultPreference') ? changes.defaultPreference : null,
     qqVisibility: differs('qqVisibility') ? changes.qqVisibility : null,
     terminalEditingAllowed: differs('terminalEditingAllowed') ? changes.terminalEditingAllowed : null,
-    visitedVenuesPublic: differs('visitedVenuesPublic') ? changes.visitedVenuesPublic : null
+    venueVisitVisibility: differs('venueVisitVisibility') ? changes.venueVisitVisibility : null
   }
   // Nothing to send (the server refuses an empty change): the page simply closes.
   if (Object.values(fields).every((value) => value === null)) {

@@ -476,6 +476,9 @@ function parseProfiles(source) {
     // Devices the bound account is signed in on; null from a server that does not say.
     accountSessionCount: Number.isInteger(profile?.account_session_count) && profile.account_session_count >= 0 ? profile.account_session_count : null,
     terminalEditingAllowed: optBoolean(profile, 'terminal_editing_allowed', true),
+    venueVisitVisibility: ['PRIVATE', 'FREQUENT', 'FULL'].includes(optString(profile, 'venue_visit_visibility', ''))
+      ? optString(profile, 'venue_visit_visibility', '')
+      : (optBoolean(profile, 'visited_venues_public', true) ? 'FULL' : 'PRIVATE'),
     visitedVenuesPublic: optBoolean(profile, 'visited_venues_public', true),
     profileRevision: optInt(profile, 'profile_revision', 1),
     updatedAtMillis: optInt(profile, 'updated_at', 0),

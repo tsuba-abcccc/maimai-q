@@ -5,6 +5,7 @@ import com.abcccc.maimaiqueue.phone.*
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -38,6 +39,7 @@ import com.abcccc.maimaiqueue.player.NotificationKind
 import com.abcccc.maimaiqueue.player.NotificationSettings
 import com.abcccc.maimaiqueue.player.PlayerAccount
 import com.abcccc.maimaiqueue.player.PlayerProfile
+import com.abcccc.maimaiqueue.player.VenueVisitVisibility
 import com.abcccc.maimaiqueue.player.app.BuildConfig
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -58,6 +60,7 @@ class ProfileCallbacks(
     val onEditRow: (ProfileRow) -> Unit,
     val onRemindersChange: (Boolean) -> Unit,
     val onPrivacyChange: (field: String, value: Boolean) -> Unit,
+    val onVenueVisitVisibilityChange: (VenueVisitVisibility) -> Unit,
     val onChangePassword: () -> Unit,
     val onSignOut: () -> Unit,
     val onVenue: () -> Unit,
@@ -112,8 +115,31 @@ fun ProfileTab(
     }
     NotificationSection(profile, remindersEnabled, remindersError, callbacks)
     ProfileSection("隐私与权限") {
-        FormSwitchRow("公开到访过的机厅", "允许网页端展示你的机厅记录。", profile.visitedVenuesPublic) {
-            callbacks.onPrivacyChange("visited_venues_public", it)
+        Text(
+            "公开机厅到访情况",
+            color = SecondaryText,
+            style = playerTextStyles.subtitle,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+        Column(Modifier.selectableGroup()) {
+            ChoiceRow(
+                selected = profile.venueVisitVisibility == VenueVisitVisibility.PRIVATE,
+                title = "不公开",
+                summary = "不展示你的机厅使用记录。",
+                onClick = { callbacks.onVenueVisitVisibilityChange(VenueVisitVisibility.PRIVATE) }
+            )
+            ChoiceRow(
+                selected = profile.venueVisitVisibility == VenueVisitVisibility.FREQUENT,
+                title = "仅公开常去的机厅",
+                summary = "展示最近 30 天内使用较多的机厅。",
+                onClick = { callbacks.onVenueVisitVisibilityChange(VenueVisitVisibility.FREQUENT) }
+            )
+            ChoiceRow(
+                selected = profile.venueVisitVisibility == VenueVisitVisibility.FULL,
+                title = "公开完整机厅使用情况",
+                summary = "展示有使用记录的机厅、累计使用次数和最近到访。",
+                onClick = { callbacks.onVenueVisitVisibilityChange(VenueVisitVisibility.FULL) }
+            )
         }
         FormSwitchRow("允许现场终端编辑资料", "关闭后，在现场终端编辑资料前，须由本人扫码认证。如需修改 QQ 号，请在移动设备上登录玩家账户。", profile.terminalEditingAllowed) {
             callbacks.onPrivacyChange("terminal_editing_allowed", it)

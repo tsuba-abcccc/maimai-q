@@ -381,13 +381,14 @@ export async function reorderQueue({ queueId, machine, expectedOrder, desiredOrd
  * the profile has one, the server (400) and the terminal refuse an empty one with “请输入 QQ 号。”
  * (contract, 服务端实现时的调整 4).
  */
-export async function updateProfile(profileId, { nickname, gender, defaultPreference, qqVisibility, terminalEditingAllowed, visitedVenuesPublic, qqNumber } = {}) {
+export async function updateProfile(profileId, { nickname, gender, defaultPreference, qqVisibility, terminalEditingAllowed, venueVisitVisibility, visitedVenuesPublic, qqNumber } = {}) {
   const body = { request_id: requestId() }
   if (nickname != null) body.nickname = nickname.trim()
   if (gender != null) body.gender = gender
   if (defaultPreference != null) body.default_preference = defaultPreference
   if (qqVisibility != null) body.qq_visibility = qqVisibility
   if (terminalEditingAllowed != null) body.terminal_editing_allowed = terminalEditingAllowed
+  if (venueVisitVisibility != null) body.venue_visit_visibility = venueVisitVisibility
   if (visitedVenuesPublic != null) body.visited_venues_public = visitedVenuesPublic
   if (qqNumber != null) body.qq_number = qqNumber.trim()
   return parseCommandResult(await request(`${MANAGEMENT}/profiles/${encodeURIComponent(profileId)}`, { method: 'PATCH', body }))

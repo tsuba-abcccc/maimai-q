@@ -213,6 +213,36 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
                 terminalEditingAllowed = item.optBoolean("terminalEditingAllowed", true),
                 terminalOperationAllowed = item.optBoolean("terminalOperationAllowed", true),
                 visitedVenuesPublic = item.optBoolean("visitedVenuesPublic", true),
+                venueVisitVisibility = item.optString("venueVisitVisibility", "")
+                    .let { raw ->
+                        VenueVisitVisibility.entries.firstOrNull { it.name == raw }
+                            ?: if (item.optBoolean("visitedVenuesPublic", true)) {
+                                VenueVisitVisibility.FULL
+                            } else {
+                                VenueVisitVisibility.PRIVATE
+                            }
+                    },
+                publicVisitedVenues = item.optJSONArray("publicVisitedVenues")?.let { venues ->
+                    buildList {
+                        repeat(venues.length()) { venueIndex ->
+                            val venue = venues.optJSONObject(venueIndex) ?: return@repeat
+                            val venueId = venue.optString("venueId").trim()
+                            val name = venue.optString("name").trim()
+                            if (venueId.isBlank() || name.isBlank()) return@repeat
+                            add(
+                                PlayerVenueUsageSummary(
+                                    venueId = venueId,
+                                    name = name,
+                                    city = venue.optNullableString("city"),
+                                    description = venue.optNullableString("description"),
+                                    usageCount = venue.optInt("usageCount", 0).coerceAtLeast(0),
+                                    lastUsedAtMillis = venue.optLongOrNull("lastUsedAtMillis"),
+                                    lastVisitAtMillis = venue.optLongOrNull("lastVisitAtMillis")
+                                )
+                            )
+                        }
+                    }
+                }.orEmpty(),
                 fieldClocks = item.optJSONObject("fieldClocks")?.let { clocks ->
                     buildMap {
                         clocks.keys().forEach { field ->
@@ -291,6 +321,25 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
                     put("terminalEditingAllowed", profile.terminalEditingAllowed)
                     put("terminalOperationAllowed", profile.terminalOperationAllowed)
                     put("visitedVenuesPublic", profile.visitedVenuesPublic)
+                    put("venueVisitVisibility", profile.venueVisitVisibility.name)
+                    put(
+                        "publicVisitedVenues",
+                        JSONArray().apply {
+                            profile.publicVisitedVenues.forEach { venue ->
+                                put(
+                                    JSONObject().apply {
+                                        put("venueId", venue.venueId)
+                                        put("name", venue.name)
+                                        put("city", venue.city ?: JSONObject.NULL)
+                                        put("description", venue.description ?: JSONObject.NULL)
+                                        put("usageCount", venue.usageCount)
+                                        put("lastUsedAtMillis", venue.lastUsedAtMillis ?: JSONObject.NULL)
+                                        put("lastVisitAtMillis", venue.lastVisitAtMillis ?: JSONObject.NULL)
+                                    }
+                                )
+                            }
+                        }
+                    )
                     put(
                         "fieldClocks",
                         JSONObject().apply {

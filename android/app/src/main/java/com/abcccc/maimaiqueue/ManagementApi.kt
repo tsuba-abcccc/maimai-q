@@ -153,6 +153,7 @@ internal data class ManagementProfile(
     val qqVisibility: String,
     val terminalEditingAllowed: Boolean,
     val visitedVenuesPublic: Boolean,
+    val venueVisitVisibility: VenueVisitVisibility = VenueVisitVisibility.FULL,
     val webAccountBound: Boolean,
     val profileRevision: Long,
     val updatedAtMillis: Long,
@@ -704,7 +705,8 @@ internal class ManagementApi(
         defaultPreference: String? = null,
         qqVisibility: String? = null,
         terminalEditingAllowed: Boolean? = null,
-        visitedVenuesPublic: Boolean? = null
+        visitedVenuesPublic: Boolean? = null,
+        venueVisitVisibility: VenueVisitVisibility? = null
     ): ManagementCommandResult = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             put("request_id", java.util.UUID.randomUUID().toString())
@@ -713,6 +715,7 @@ internal class ManagementApi(
             defaultPreference?.let { put("default_preference", it) }
             qqVisibility?.let { put("qq_visibility", it) }
             terminalEditingAllowed?.let { put("terminal_editing_allowed", it) }
+            venueVisitVisibility?.let { put("venue_visit_visibility", it.name) }
             visitedVenuesPublic?.let { put("visited_venues_public", it) }
         }.toString()
         val connection = openConnection(
@@ -1340,6 +1343,12 @@ private fun parseProfiles(source: JSONArray): List<ManagementProfile> = buildLis
                 playerQueueActionsBlocked = profile.opt("player_queue_actions_blocked") as? Boolean,
                 terminalEditingAllowed = profile.optBoolean("terminal_editing_allowed", true),
                 visitedVenuesPublic = profile.optBoolean("visited_venues_public", true),
+                venueVisitVisibility = profile.optString("venue_visit_visibility", "")
+                    .let { raw ->
+                        VenueVisitVisibility.entries.firstOrNull { it.name == raw }
+                            ?: if (profile.optBoolean("visited_venues_public", true)) VenueVisitVisibility.FULL
+                            else VenueVisitVisibility.PRIVATE
+                    },
                 profileRevision = profile.optLong("profile_revision", 1L),
                 updatedAtMillis = profile.optLong("updated_at", 0L),
                 avatarUrl = profile.optionalString("avatar_url"),

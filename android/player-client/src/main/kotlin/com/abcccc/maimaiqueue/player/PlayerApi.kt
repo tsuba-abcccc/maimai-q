@@ -24,6 +24,8 @@ data class Venue(
     }
 }
 
+enum class VenueVisitVisibility { PRIVATE, FREQUENT, FULL }
+
 /** The player profile behind a web account, as the account interfaces report it. */
 data class PlayerProfile(
     val profileId: String,
@@ -39,6 +41,7 @@ data class PlayerProfile(
     val profileRevision: Int,
     val terminalEditingAllowed: Boolean,
     val visitedVenuesPublic: Boolean,
+    val venueVisitVisibility: VenueVisitVisibility,
     val pairedMachineQueueingIntroduced: Boolean,
     val lastAllowsPassing: Boolean,
     val passingIntroduced: Boolean,
@@ -63,6 +66,9 @@ data class PlayerProfile(
             profileRevision = source.int("profile_revision") ?: 0,
             terminalEditingAllowed = source.flag("terminal_editing_allowed"),
             visitedVenuesPublic = source.flag("visited_venues_public"),
+            venueVisitVisibility = source.string("venue_visit_visibility")
+                ?.let { raw -> VenueVisitVisibility.entries.firstOrNull { it.name == raw } }
+                ?: if (source.flag("visited_venues_public")) VenueVisitVisibility.FULL else VenueVisitVisibility.PRIVATE,
             pairedMachineQueueingIntroduced = source.flag("paired_machine_queueing_introduced"),
             lastAllowsPassing = source.flag("last_allows_passing"),
             passingIntroduced = source.flag("passing_introduced"),

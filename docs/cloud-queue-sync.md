@@ -5,7 +5,7 @@
 - Android 终端是队列的最终数据源。服务端同一时间只保存一份队列快照，并且只把一台现场终端的一个运行实例视为权威来源。
 - 现场修改先在本机生效，再异步上传；网络故障不能阻止排队。
 - 网站和 QQ Bot 的排队操作、QQ Bot 的资料修改、使用移动设备登记，以及管理端对队列、玩家资料和终端设置的修改，都以待执行命令返回终端，经本地规则校验和落盘后才算生效。服务端可以拒绝尚未完成的命令，但只有终端的回执能把命令标记为 `APPLIED`。
-- 玩家资料库同样以终端为准，玩家账户则由服务端保存。玩家在网页上修改资料、上传头像、绑定账户或通过二维码建档时，服务端直接写入玩家资料，不经过命令，终端通过同步云端资料取回。已绑定玩家账户的资料，其 QQ、头像、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision` 始终取服务端保存的值，见“玩家账户字段”。
+- 玩家资料库同样以终端为准，玩家账户则由服务端保存。玩家在网页上修改资料、上传头像、绑定账户或通过二维码建档时，服务端直接写入玩家资料，不经过命令，终端通过同步云端资料取回。已绑定玩家账户的资料，其 QQ、头像、`terminal_editing_allowed`、`venue_visit_visibility`、`visited_venues_public` 和 `web_profile_revision` 始终取服务端保存的值，见“玩家账户字段”。
 - 管理端删除玩家资料的命令被终端应用后，服务端永久记录这份资料已删除，之后的快照不能把它重新建立。
 - 公开队列数据与私有玩家资料分开保存和提供。公开快照和公开日志不包含玩家资料库、资料 UUID 和性别；QQ 只在玩家把公开范围设为 `PUBLIC_WEBSITE` 时出现在本人当前有效的登记上。带有全部 QQ 的玩家资料库只对持有终端令牌、Bot 令牌或管理令牌的服务开放；移动设备登记会话在有效期内可以列出资料，但 `TERMINAL_ONLY` 资料不返回 QQ 原文；其余接口只能凭 QQ、一次性会话令牌或玩家账户会话读取单份资料。
 - QQ 是玩家在 Bot 中的身份键，也是玩家账户的登录名；当前版本不再保存手机号。Bot 和管理端的资料修改命令不能更改 QQ，已绑定玩家账户的资料只能由玩家在网页凭当前密码修改 QQ。版本 8 起每份资料另有六位玩家编号 `public_player_id`，服务端保存后不会被终端上传的值替换。
@@ -55,12 +55,12 @@
 
 - 请求头 `X-Queue-Venue-ID` 和顶层 `venue`。`venue` 只能包含 `id` 一个键，值必须与请求头以及服务端当前机厅的 ID 一致。
 - `terminal.name`：现场终端的显示名称，可省略，最多 `24` 个字符。服务端用它更新终端登记信息。
-- 玩家资料字段 `public_player_id`、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision`。低于版本 8 的上传不读取这些字段，服务端使用默认值。
+- 玩家资料字段 `public_player_id`、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public`、`venue_visit_visibility` 和 `web_profile_revision`。低于版本 8 的上传不读取这些字段，服务端使用默认值。
 - 终端回流接口在请求头声明版本 8 时同样核对 `X-Queue-Venue-ID`。
 
 版本 9 增加：
 
-- 玩家资料普通字段可以携带 `field_clocks` 对象。键只能是 `nickname`、`gender`、`default_preference`、`qq_number`、`qq_visibility`、`notification_preferences`、`terminal_editing_allowed`、`terminal_operation_allowed`、`visited_venues_public` 或 `last_joined_machine`。每个值包含 `counter`、`writer_id` 和 `change_id`。
+- 玩家资料普通字段可以携带 `field_clocks` 对象。键只能是 `nickname`、`gender`、`default_preference`、`qq_number`、`qq_visibility`、`notification_preferences`、`terminal_editing_allowed`、`terminal_operation_allowed`、`visited_venues_public`、`venue_visit_visibility` 或 `last_joined_machine`。每个值包含 `counter`、`writer_id` 和 `change_id`。
 - 昵称、性别、默认偏好、未绑定账户的 QQ 号、QQ 可见性、通知偏好逐字段合并。通知偏好的新旧表示共用一个时钟。其余兼容键不参与比较。账户权限、绑定、头像、计数、最近加入和删除仍按各自规则处理。
 - 每个字段的值和时钟在同一事务中更新。相同时钟重传无效，权限和唯一性检查未通过的值不能推进时钟。网页账户 PATCH 只为实际修改的普通字段盖章。`profile_revision` 表示整份资料的修订，不能据此丢弃另一个终端对不同字段的修改。
 - `GET /api/queue-terminal/profiles` 在同一读事务中回传值和时钟。终端保留尚未上传且时钟较大的本地编辑，观察到的最大计数随资料落盘，下次编辑从更大的数开始。
@@ -578,6 +578,7 @@ DELETE /api/queue-terminal/test-session
   "web_account_bound": false,
   "terminal_editing_allowed": true,
   "visited_venues_public": true,
+  "venue_visit_visibility": "FULL",
   "web_profile_revision": 0,
   "setup_version": 1,
   "profile_revision": 7,
@@ -595,7 +596,7 @@ DELETE /api/queue-terminal/test-session
 - `usage_count`、`last_used_at`、`recent_usage_at`：使用记录。用这份资料建立登记时，终端把 `usage_count` 加 `1` 并更新 `last_used_at`。`recent_usage_at` 是最近使用的毫秒时间戳，按升序排列，最多 `16` 条；1.1.1 起每个营业日（从 5:00 起算）只留第一次，同一天的最后一次在 `last_used_at`。从未使用过的资料 `last_used_at` 为 `null`。
 - `notification_enabled`、`notify_queue_changes`、`notify_playing_position`、`notify_online_check_in`、`notify_absence`、`notify_machine_status`：六个旧通知字段，依次表示总开关、队列状态、游玩位置、线上登记与签到、暂缓一次/暂时离开/未到场、机台及营业状态。总开关关闭时所有分项均不投递；分项值仍保留，以便重新开启总开关后恢复原选择。
 - `notify_turn`、`notify_check_in`、`notify_registration`、`notify_venue`（1.1.1 起）：四个新通知字段，依次表示“轮到游玩”“线上登记签到”“登记变动”“机台和登记排队”。可以为 `null` 或省略，表示玩家还没有按这四类保存过；四个字段要么都有值，要么都没有。它们与旧字段的换算见“排队通知的设置”。
-- `avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public`、`web_profile_revision`：头像和玩家账户状态，取值由服务端决定，终端保存取回的值并在快照中回显，见“玩家账户字段”。
+- `avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public`、`venue_visit_visibility`、`web_profile_revision`：头像和玩家账户状态，取值由服务端决定，终端保存取回的值并在快照中回显，见“玩家账户字段”。`venue_visit_visibility` 是公开机厅到访情况的规范字段，取值为 `PRIVATE`、`FREQUENT` 或 `FULL`。`visited_venues_public` 作为旧客户端兼容字段，由这三个值派生。
 - `setup_version`、`profile_revision`：`setup_version` 用于判断旧资料是否已经确认本版必填设置，当前版本为 `1`。`profile_revision` 是不小于 `1` 的整数，每次资料变更递增，用于拒绝过期修改；记录一次使用也会让它递增。
 - `created_at`、`updated_at`：终端记录的创建时间和最近修改时间，毫秒时间戳。
 - `last_joined_machine`、`last_joined_at`（下一个小版本起）：这份资料最近一次加入的机台和时间。`last_joined_machine` 是机台内部编号（32 位小写十六进制，即机台配置里的 `stable_id`），`last_joined_at` 是毫秒时间戳，两项同时出现或同时省略。用这份资料创建登记时记录，无论在终端、移动设备、网页还是管理端创建，认领临时登记和与朋友组成固定组合也算。终端“加入排队”的确认页预选这台机台。移动设备登记会话的 `profiles` 里另有 `last_joined_machine_id`：按当前机台配置换算成的机台编号（如 `B`），没有记录或那台机台已不在配置中时为 `null`；网页扫码登记据此预选机台。1.2.0 起同时有 `last_joined_at`（毫秒时间戳，`last_joined_machine_id` 为 `null` 时也为 `null`），网页端在“上次加入”中写出日期。服务端保存时：省略这两项的上传（旧版终端）保留已保存的值，时间早于已保存值的上传不覆盖。`GET /api/queue-terminal/profiles` 返回这两项（没有记录时为 `null`），换终端后也能取回。机台只属于当前机厅；以后一个服务端承载多个机厅时要按机厅分开。
@@ -604,7 +605,7 @@ DELETE /api/queue-terminal/test-session
 
 - schema 3 和 4：只读取 `profile_id`、`nickname`、`gender`、`default_preference`、`qq_number`、`usage_count`、`last_used_at`、`created_at` 和 `updated_at`。其余字段使用保守默认值：`qq_visibility` 为 `TERMINAL_ONLY`，六个旧通知字段依次为 `true`、`true`、`false`、`true`、`true`、`false`，四个新字段为 `null`，`setup_version` 为 `0`，`profile_revision` 为 `1`。
 - schema 5 起：`qq_visibility`、六个旧通知字段、`setup_version` 和 `profile_revision` 必填。四个新通知字段不受版本限制，出现即读取。
-- schema 8 起：读取 `public_player_id`、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision`，这些字段都可以省略。更低版本的快照即使携带它们也不会被读取。
+- schema 8 起：读取 `public_player_id`、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public`、`venue_visit_visibility` 和 `web_profile_revision`，这些字段都可以省略。更低版本的快照即使携带它们也不会被读取。
 - `recent_usage_at` 不受版本限制，出现即读取；终端只在 schema 8 快照中发送。
 
 服务端返回资料时另有两个只读字段，不能上传：`public_player_id_aliases` 是这份资料的历史六位玩家编号数组，`synced_at` 是服务端最近一次在快照中收到这份资料的时间。
@@ -685,21 +686,23 @@ schema 8 起，私有玩家资料增加五个与玩家账户有关的字段。�
   "web_account_bound": true,
   "terminal_editing_allowed": false,
   "visited_venues_public": true,
+  "venue_visit_visibility": "FULL",
   "web_profile_revision": 3
 }
 ```
 
 - `web_account_bound`：资料是否已绑定玩家账户。只有服务端在完成绑定或二维码建档时把它设为 `true`，终端不能通过快照建立或保留绑定。
 - `terminal_editing_allowed`：现场终端是否可以编辑已绑定的资料。完成绑定和二维码建档时设为 `false`，玩家可以在网页重新开启。
-- `visited_venues_public`：玩家是否公开去过的机厅。该值会保存、同步并受保护，但当前服务端没有任何响应依据它过滤内容。
+- `venue_visit_visibility`：玩家公开机厅到访情况的范围。`PRIVATE` 表示不公开，`FREQUENT` 表示仅公开最近 30 天内有到访记录的常去机厅，`FULL` 表示公开所有有使用记录的机厅。现场终端玩家资料详情按该值返回 `public_venue_usage`。`visited_venues_public` 保留为旧客户端兼容字段，`FREQUENT` 和 `FULL` 为 `true`，`PRIVATE` 为 `false`。
+- `public_venue_usage`：仅在 `FREQUENT` 或 `FULL` 时出现于终端资料响应。`FREQUENT` 按滚动最近 30 天的到访记录计数和最近到访排序，`FULL` 按累计使用次数和最近到访排序。每项包含 `venue_id`、`name`、`city`、`description`、`usage_count` 和 `last_visit_at`。完整公开档位的 `usage_count` 是累计使用次数。
 - `web_profile_revision`：网页侧修改计数。完成绑定、每次实际生效的、在玩家账户中进行的资料修改和每次头像上传各加 `1`，二维码建档的资料从 `1` 开始。终端保存取回的值，并在快照中回显。
 - `avatar_url`：玩家上传的头像地址，没有头像时为 `null`。终端上传时可以使用完整地址或其中的 64 位十六进制引用；引用的文件在服务端不存在时，快照被拒绝。
 
-快照缺少这些字段，或终端使用 schema 7 及更早版本时，服务端按 `avatar_url = null`、`web_account_bound = false`、`terminal_editing_allowed = true`、`visited_venues_public = true`、`web_profile_revision = 0` 读取。
+快照缺少这些字段，或终端使用 schema 7 及更早版本时，服务端按 `avatar_url = null`、`web_account_bound = false`、`terminal_editing_allowed = true`、`venue_visit_visibility = FULL`、`visited_venues_public = true`、`web_profile_revision = 0` 读取。旧客户端只读兼容字段时仍会看到公开状态。
 
 对服务端记录为已绑定的资料，终端上传时按以下规则合并：
 
-- QQ、头像、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision` 始终保留服务端的值，`web_account_bound` 保持 `true`；使用次数和最近使用时间取两边较大者。
+- QQ、头像、`terminal_editing_allowed`、`venue_visit_visibility`、`visited_venues_public` 和 `web_profile_revision` 始终保留服务端的值，`web_account_bound` 保持 `true`；使用次数和最近使用时间取两边较大者。
 - 昵称、性别、默认偏好、`qq_visibility`、通知字段和 `setup_version` 在以下任一情况下保留服务端的值：快照的 `web_profile_revision` 低于服务端；或 `terminal_editing_allowed` 为 `false`，且这次变更不对应一条终端已经应用的资料修改命令。
 - 被保留的值与快照不同而快照的 `profile_revision` 更高时，服务端在两者较大值上再加 `1`，终端下一次同步云端资料时取回服务端的值。
 
@@ -1319,7 +1322,7 @@ Vary: Origin
 成功时返回：
 
 - `queue_id`、`machine_configuration_revision`：查询时的队列批次和机台配置修订号，提交加入请求时原样带回。
-- `profile`：该 QQ 对应玩家资料的完整记录，包含“玩家资料字段”一节除 `recent_usage_at` 以外的全部字段，以及 `public_player_id`（六位玩家编号）、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision`。1.2.0 起另有 `last_joined_machine_id`：这份资料最近一次加入的机台，按当前机台配置换算成机台编号（如 `B`），没有记录或那台机台已不在配置中时为 `null`，与移动设备登记会话中的同名字段相同；网页端“确认加入排队”据此预选机台。同时另有 `last_joined_at`：那次加入的毫秒时间戳，网页端在玩家资料的“上次加入”中写出日期；`last_joined_machine_id` 为 `null` 时也为 `null`。资料内部的 `last_joined_machine` 不返回。
+- `profile`：该 QQ 对应玩家资料的完整记录，包含“玩家资料字段”一节除 `recent_usage_at` 以外的全部字段，以及 `public_player_id`（六位玩家编号）、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`venue_visit_visibility`、`visited_venues_public` 和 `web_profile_revision`。1.2.0 起另有 `last_joined_machine_id`：这份资料最近一次加入的机台，按当前机台配置换算成机台编号（如 `B`），没有记录或那台机台已不在配置中时为 `null`，与移动设备登记会话中的同名字段相同；网页端“确认加入排队”据此预选机台。同时另有 `last_joined_at`：那次加入的毫秒时间戳，网页端在玩家资料的“上次加入”中写出日期；`last_joined_machine_id` 为 `null` 时也为 `null`。资料内部的 `last_joined_machine` 不返回。
 - `existing_registration`：该 QQ 当前的登记，没有时为 `null`。包含 `registration_id`、`display_id`、`machine_id`、`position`（`PLAYING` 或 `WAITING`）、`position_index`（等待位置的序号，处于游玩位置时为 `null`）和 `online_registration_pending_check_in`。
 - `registration_open`、`business_hours`：与当前队列响应中的同名字段相同。
 - `terminal`：只有 `online` 一个字段。
@@ -1593,7 +1596,7 @@ Vary: Origin
 成功时在同一事务中完成以下修改：
 
 - 建立账户并保存密码摘要。
-- 把资料标记为已绑定，同时把 `terminal_editing_allowed` 设为 `false`、`visited_venues_public` 设为 `true`、`qq_visibility` 设为 `PUBLIC_WEBSITE`，不保留原值；`profile_revision` 和 `web_profile_revision` 各加 `1`。
+- 把资料标记为已绑定，同时把 `terminal_editing_allowed` 设为 `false`、`venue_visit_visibility` 设为 `FULL`、`visited_venues_public` 设为 `true`、`qq_visibility` 设为 `PUBLIC_WEBSITE`，不保留原值；`profile_revision` 和 `web_profile_revision` 各加 `1`。
 - 把绑定会话标记为已使用。再次提交返回 `409` 和 `PLAYER_BINDING_USED`。
 
 会话带 `check_in`（1.1.0）时，服务端在同一事务中为这份资料的待签到线上登记创建一条 `CHECK_IN` 命令，与 `POST /api/queue-mobile/on-site` 相同，响应另有 `check_in`，内容与该接口签到时的响应相同；不能创建时 `check_in` 中是 `error`，绑定仍然完成。这份资料没有待签到的线上登记时，响应不带 `check_in`。命令的结果只有这名玩家能读取。
@@ -1684,7 +1687,7 @@ Vary: Origin
 
 查重范围是该作用域内保存的全部资料，不限于终端当前资料库；不检查昵称是否与当前队列中的登记冲突，不验证 QQ 归属，也没有次数限制。
 
-成功时在同一事务中建立玩家资料和账户，并把会话标记为 `COMPLETED`。新资料分配六位玩家编号，`setup_version` 和 `profile_revision` 为 `1`，使用次数为 `0`，`qq_visibility` 为 `PUBLIC_WEBSITE`，`web_account_bound` 为 `true`，`terminal_editing_allowed` 为 `false`，`visited_venues_public` 为 `true`，`web_profile_revision` 为 `1`。
+成功时在同一事务中建立玩家资料和账户，并把会话标记为 `COMPLETED`。新资料分配六位玩家编号，`setup_version` 和 `profile_revision` 为 `1`，使用次数为 `0`，`qq_visibility` 为 `PUBLIC_WEBSITE`，`web_account_bound` 为 `true`，`terminal_editing_allowed` 为 `false`，`venue_visit_visibility` 为 `FULL`，`visited_venues_public` 为 `true`，`web_profile_revision` 为 `1`。
 
 新资料此时只存在于服务端。服务端把它记入待同步索引：在终端上传这份资料之前，终端的快照不会把它移出当前资料库，玩家可以立即登录。终端通过同步云端资料取得它，上传后索引项删除。如果它的昵称或 QQ 与终端本机的其他资料冲突，或昵称与当前队列冲突，终端暂不接受这份资料。
 
@@ -1736,7 +1739,7 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 }
 ```
 
-`expected_profile_revision` 必填，取自账户对象的 `profile_revision`。请求至少包含一个可修改字段，只有提交的字段会被修改。可修改字段为 `nickname`、`gender`、`default_preference`、`qq_number`、`qq_visibility`、`notification_enabled`、四个新通知字段和五个旧通知分项、`terminal_editing_allowed` 和 `visited_venues_public`，取值规则与完成建档相同，`qq_visibility` 为 `TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`。把 `qq_number` 改为不同的值时必须同时提交 `current_password`。请求包含其他字段时返回 `400`；密码、头像、六位玩家编号、使用记录和绑定状态不能通过这个接口修改。
+`expected_profile_revision` 必填，取自账户对象的 `profile_revision`。请求至少包含一个可修改字段，只有提交的字段会被修改。可修改字段为 `nickname`、`gender`、`default_preference`、`qq_number`、`qq_visibility`、`notification_enabled`、四个新通知字段和五个旧通知分项、`terminal_editing_allowed` 和 `venue_visit_visibility`，取值规则与完成建档相同，`qq_visibility` 为 `TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`，`venue_visit_visibility` 为 `PRIVATE`、`FREQUENT` 或 `FULL`。旧客户端仍可提交 `visited_venues_public`，服务端把 `true` 转换为 `FULL`，把 `false` 转换为 `PRIVATE`。把 `qq_number` 改为不同的值时必须同时提交 `current_password`。请求包含其他字段时返回 `400`；密码、头像、六位玩家编号、使用记录和绑定状态不能通过这个接口修改。
 
 成功返回 `200`，响应包含 `ok`、`changed`、更新后的 `account` 和 `sync_status`。提交的值与现有资料完全相同时，`changed` 为 `false`，`sync_status` 为 `CURRENT`，版本号不变。有实际变化时 `profile_revision` 和 `web_profile_revision` 各加 `1`，`sync_status` 为 `WAITING_FOR_TERMINAL`。这个接口不检查终端是否在线或与服务端同步是否开启。
 
@@ -1917,7 +1920,7 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 
 完成绑定、二维码建档、在玩家账户中修改资料和头像上传都只写入服务端，不创建终端命令；除二维码建档在提交时要求终端在线并开启与服务端同步外，也不要求终端在线。修改资料和上传头像的响应用 `sync_status` 说明状态：`WAITING_FOR_TERMINAL` 表示修改已保存、尚待现场终端取回，`CURRENT` 表示本次请求没有改变任何值。
 
-现场终端在与服务端同步开启且可以联网时，约每 `30` 秒读取一次 `GET /api/queue-terminal/profiles`。云端 `profile_revision` 更高或本机没有这个 UUID 时，终端接受该资料，保存 `avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision`，并在下一次 schema 8 快照中回显。资料的昵称或 QQ 与本机其他资料冲突，或昵称与当前队列冲突时，终端不接受。
+现场终端在与服务端同步开启且可以联网时，约每 `30` 秒读取一次 `GET /api/queue-terminal/profiles`。云端 `profile_revision` 更高或本机没有这个 UUID 时，终端接受该资料，保存 `avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`venue_visit_visibility`、`visited_venues_public` 和 `web_profile_revision`，并在下一次 schema 8 快照中回显。资料的昵称或 QQ 与本机其他资料冲突，或昵称与当前队列冲突时，终端不接受。
 
 终端回显之前，服务端按“玩家账户字段”中的合并规则保留网页侧的值，较旧的终端快照不会覆盖网页修改。
 
@@ -2547,7 +2550,7 @@ Koishi 在连接 OneBot 后上报实际登录 QQ，并定期刷新：每 `30` �
 - `qq_visibility`：`TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`。
 - `notification_enabled`、五个旧通知分项和四个新通知字段：布尔值，换算见“排队通知的设置”。
 
-QQ 不能通过此接口修改。`setup_version`、头像、`terminal_editing_allowed` 和 `visited_venues_public` 同样不能修改，请求体出现上述字段以外的内容时返回 `400`。
+QQ 不能通过此接口修改。`setup_version`、头像、`terminal_editing_allowed`、`venue_visit_visibility` 和 `visited_venues_public` 同样不能修改，请求体出现上述字段以外的内容时返回 `400`。
 
 服务端验证 `actor_qq` 与资料一致后创建 `UPDATE_PLAYER_PROFILE` 命令，交给当前快照对应的终端，并返回 `202` 和命令对象（见“私有 Bot 接口”的“查询命令”）。相同 `request_id` 保证幂等：内容完全相同的重复请求返回 `200` 和已保存的命令，内容不同时返回 `409`。命令的 `payload` 包含资料当前的 QQ、修改所依据的 `expected_profile_revision` 和 `expected_updated_at`，以及十个可修改字段的完整目标值，未提交的字段取资料的现值。资料在终端应用命令后才真正改变，终端的校验见“拉取命令”。
 
@@ -2847,7 +2850,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 `profile_id` 和 `qq_number` 来自当前登记绑定，没有绑定的登记（如临时登记）两者都是 `null`；QQ 优先取玩家资料中保存的值，并且不受 `qq_visibility` 限制。`profile_nickname` 是该资料的昵称。`registration_type` 为 `TEMPORARY` 或 `PLAYER_PROFILE`。`position` 为 `PLAYING` 或 `WAITING`，`waiting_position` 是所在等待位置的 `index`，处于游玩位置时为 `null`。`skips_one_turn`、`defer_one_round_used` 和 `online_registration_not_played` 的含义见“当前队列”，旧快照中没有时为 `false`；后两项只限制玩家自己的操作，管理端仍可以为这样的登记暂缓一次、轮空一次或暂时离开。
 
-- `profiles`：当前资料作用域内保存的全部玩家资料，按昵称排序，不区分大小写。每份资料包含“玩家资料字段”一节的字段，以及 `public_player_id`、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision`，不包含 `recent_usage_at`、`public_player_id_aliases` 和 `synced_at`。列表不按终端当前资料库筛选，可能包含终端本机已经没有的资料。
+- `profiles`：当前资料作用域内保存的全部玩家资料，按昵称排序，不区分大小写。每份资料包含“玩家资料字段”一节的字段，以及 `public_player_id`、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`venue_visit_visibility`、`visited_venues_public` 和 `web_profile_revision`，不包含 `recent_usage_at`、`public_player_id_aliases` 和 `synced_at`。列表不按终端当前资料库筛选，可能包含终端本机已经没有的资料。
 - `capabilities`：供界面决定显示哪些入口的布尔标记。`TERMINAL_POLICY_EDIT` 等于 `management_policy_supported`；`REGISTRATION_CONTROL`、`MACHINE_STATUS_EDIT`、`MACHINE_CONFIGURATION_EDIT`、`BUSINESS_HOURS_EDIT` 和 `COMMON_PLAY_PREVIEW_EDIT` 等于 `management_settings_supported`；`QUEUE_READ_ALL`、`QUEUE_EDIT_ALL`、`QUEUE_REORDER`、`PROFILE_READ_PRIVATE`、`PROFILE_EDIT_ALL`、`PROFILE_DELETE`、`PROFILE_RESET_PASSWORD` 和 `AUDIT_READ` 固定为 `true`。这些标记不反映是否已接管，服务端处理写请求时也不读取它们。
 
 写接口回传的值与响应字段的对应关系：`expected_queue_id` 取 `queue.queue_id`，`expected_queue_revision` 取 `queue.revision`，`expected_machine_configuration_revision` 取 `queue.machine_configuration_revision`，`expected_policy_revision` 和 `expected_management_policy_revision` 取 `queue.terminal_policy.revision`，`expected_settings_revision` 取 `queue.terminal_settings.revision`，`expected_registration_open` 取 `queue.registration_open`，机台稳定身份取机台的 `stable_id`，资料版本取资料的 `profile_revision` 和 `updated_at`。
@@ -3301,9 +3304,9 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 - `actor_qq` 可以省略，缺省为空字符串；服务端不要求它与资料的 QQ 一致。
 - QQ Bot 联动关闭时仍然可以提交。
-- 可以修改 `terminal_editing_allowed` 和 `visited_venues_public`；Bot 接口不接受这两个字段。
+- 可以修改 `terminal_editing_allowed` 和 `venue_visit_visibility`；Bot 接口不接受这些字段。旧管理端提交 `visited_venues_public` 时仍按兼容规则转换。
 
-请求至少包含一个可修改字段：`nickname`（`1` 至 `18` 个字符）、`gender`（`MALE`、`FEMALE` 或 `UNDISCLOSED`）、`default_preference`（`SOLO`、`OPEN_TO_JOIN` 或 `ASK_EVERY_TIME`）、`qq_visibility`（`TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`）、通知字段（六个旧字段和四个新字段，见“排队通知的设置”）、`terminal_editing_allowed` 和 `visited_venues_public`。QQ 和 `setup_version` 不能通过这个接口修改。请求不回传资料版本：服务端把自己保存的 `profile_revision` 和 `updated_at` 写入命令，由终端与本机资料比较。命令内容是修改后的完整资料，没有提交的字段沿用服务端保存的值。
+请求至少包含一个可修改字段：`nickname`（`1` 至 `18` 个字符）、`gender`（`MALE`、`FEMALE` 或 `UNDISCLOSED`）、`default_preference`（`SOLO`、`OPEN_TO_JOIN` 或 `ASK_EVERY_TIME`）、`qq_visibility`（`TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`）、通知字段（六个旧字段和四个新字段，见“排队通知的设置”）、`terminal_editing_allowed` 和 `venue_visit_visibility`（`PRIVATE`、`FREQUENT` 或 `FULL`）。QQ 和 `setup_version` 不能通过这个接口修改。请求不回传资料版本：服务端把自己保存的 `profile_revision` 和 `updated_at` 写入命令，由终端与本机资料比较。命令内容是修改后的完整资料，没有提交的字段沿用服务端保存的值。
 
 这个接口不要求已接管。服务端依次检查：
 
@@ -3552,7 +3555,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 - `actor_qq`、`operation_source`：发起请求的 QQ 和来源。管理端的命令中 `actor_qq` 可以是空字符串，终端不读取它；`operation_source` 缺失时终端按 `QQ_BOT` 处理。
 - `expected_updated_at`、`expected_profile_revision`：创建命令时服务端保存的 `updated_at` 和 `profile_revision`。
 - `nickname`、`gender`、`default_preference`、`qq_visibility`、通知字段和 `setup_version`：完整的目标状态。通知字段包括六个旧字段和四个新字段；玩家没有按四类保存过、这次也没有改动时，四个新字段为 `null`，旧版现场终端忽略它们。服务端把请求修改的字段叠加在已保存的资料上，没有被请求修改的字段保持原值。
-- `terminal_editing_allowed`、`visited_venues_public`：只出现在管理端的命令中，缺失表示不修改。
+- `terminal_editing_allowed`、`venue_visit_visibility`：只出现在管理端的命令中，缺失表示不修改。旧命令中的 `visited_venues_public` 仍可被终端读取并映射到 `FULL` 或 `PRIVATE`。
 
 `qq_number` 必须是空字符串或 `5` 至 `12` 位数字；来源不是管理端时，空字符串不会让命令被跳过，但这样的命令通不过下面的第 2 步；昵称必须是 `1` 至 `18` 个字符。终端依次校验：
 
@@ -3998,7 +4001,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 - 队列：对任意登记签到、标记未到场、结束本轮、移除登记、调整等待位置和登记顺序、在机台之间转移登记、新建登记，也可以代任意登记执行暂缓一次、轮空一次、暂时离开、取消对应状态、转至其他机台、修改本次偏好和退出排队，不受暂缓一次只能使用一次和已签到线上登记的限制。命令类型为 `MANAGEMENT_QUEUE_ACTION` 或 `QUEUE_OPERATION`。
 - 机台与登记排队：停止或恢复机台（`UPDATE_MACHINE_STATUS`）；关闭或重新开启登记排队（`SET_REGISTRATION_AVAILABILITY`），关闭会清空当前全部登记，重新开启会开始新的空队列。
 - 终端策略与设置：是否允许线上登记、暂缓一次、暂时离开和 QQ Bot 联动（`UPDATE_TERMINAL_POLICY`）；是否显示共同游玩预览、营业时间、机台分组和机台配置（`UPDATE_TERMINAL_SETTINGS`）。
-- 玩家资料：修改任意玩家资料，包括 `terminal_editing_allowed` 和 `visited_venues_public`（`UPDATE_PLAYER_PROFILE`）；删除玩家资料（`DELETE_PLAYER_PROFILE`）。
+- 玩家资料：修改任意玩家资料，包括 `terminal_editing_allowed` 和 `venue_visit_visibility`（`UPDATE_PLAYER_PROFILE`）；删除玩家资料（`DELETE_PLAYER_PROFILE`）。
 
 各接口见“管理端接口”，命令内容见“终端回流接口”。创建命令的管理接口都要求终端在线。
 
