@@ -1383,6 +1383,9 @@ function savePlayerVenueKey(targetVenue) {
 
 function clearVenueScopedState() {
   queueLoadSerial += 1
+  activeDirectoryController?.abort()
+  activeDirectoryController = null
+  playerVenueDirectoryNotice.value = ''
   clientVersions.value = null
   clientVersionsLoading.value = false
   clientVersionsError.value = false
