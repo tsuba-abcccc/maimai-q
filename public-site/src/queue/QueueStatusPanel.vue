@@ -332,6 +332,7 @@ const playerVenue = ref(null)
 // explicitly confirmed old single-venue server (queue-venues returned 404). READY means the
 // directory was read, while WAITING or ERROR means no unscoped player request may be sent.
 const playerVenueDirectoryState = ref('UNKNOWN')
+const playerVenueDirectoryNotice = ref('')
 const playerVenuePickerOpen = ref(false)
 const PLAYER_VENUE_STORAGE_KEY = 'maimai-q:player-venue'
 const capabilities = ref({})
@@ -1453,6 +1454,7 @@ function selectPlayerVenue(targetVenue) {
 }
 
 async function discoverPlayerVenueDirectory() {
+  playerVenueDirectoryNotice.value = ''
   playerVenueDirectoryState.value = 'UNKNOWN'
   const serial = queueLoadSerial
   const controller = new AbortController()
@@ -1467,6 +1469,7 @@ async function discoverPlayerVenueDirectory() {
     // A retry on a queue we already opened may keep that confirmed target.
     if (playerVenue.value && !pendingQrLink) {
       playerVenueDirectoryState.value = 'READY'
+      playerVenueDirectoryNotice.value = '当前仍使用已选择的机厅。'
       startVenuePage()
     } else {
       playerVenueDirectoryState.value = 'ERROR'
@@ -4979,6 +4982,7 @@ const OWN_PAGE_MODES = {
 }
 
 watch(() => pageRoute.path, (path, previousPath = '') => {
+  if (path !== previousPath) playerVenuePickerOpen.value = false
   const [name, sub = ''] = pageRoute.segments
   const [previousName, previousSub = ''] = String(previousPath).split('/')
   onlineJoinVisible.value = name === 'join'
@@ -5349,6 +5353,10 @@ onBeforeUnmount(() => {
 
       <!-- 下拉刷新 on the queue and the log (the player app's 排队状态 and 操作日志 tabs). -->
       <QueuePullRefresh v-if="pullRefreshOffered" :refresh="pullRefresh" />
+      <div v-if="playerVenueDirectoryNotice" class="q-notice t-warn" role="status">
+        <div><b>机厅列表暂时无法读取</b><span>{{ playerVenueDirectoryNotice }}</span></div>
+        <button class="q-act" type="button" @click="discoverPlayerVenueDirectory">重新读取</button>
+      </div>
       <!-- ============================================================ 确认在现场终端操作 -->
       <OperationConfirmationPage v-if="operationConfirmationToken && (pageRoute.name === 'home' || !knownPage)"
         :token="operationConfirmationToken" :account-api-url="PLAYER_ACCOUNT_API_URL" :signed-in="accountSessionActive"
@@ -5947,7 +5955,8 @@ onBeforeUnmount(() => {
         @reload="loadCurrentLogs(true)" @more="loadCurrentLogs(false)" />
       <QueueVenuePage v-else-if="pageRoute.name === 'venue'"
         :venue="venueHeading" :venue-directory="playerVenueDirectory" :current-venue="playerVenueDisplay"
-        :venue-picker-open="playerVenuePickerOpen" :terminal-status="terminalStatusLabel" :last-report="terminalLastReportText" :machine-count="machines.length"
+        :venue-picker-open="playerVenuePickerOpen" :disabled="Boolean(queueCommandRun || playerQueueActionRun)"
+        :terminal-status="terminalStatusLabel" :last-report="terminalLastReportText" :machine-count="machines.length"
         :closes-at="venueClosesAtText"
         :caption="clientVersionCaption" :rows="clientVersionRows" :loading="clientVersionsLoading" :error="clientVersionsError"
         :has-versions="Boolean(clientVersions)" :mobile-download-url="mobileDownloadUrl"

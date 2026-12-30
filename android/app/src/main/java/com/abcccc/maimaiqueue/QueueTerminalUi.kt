@@ -24978,6 +24978,8 @@ private fun TerminalVenueRegistrationDialog(
                         )
                     }
                 }
+            } else if (venues.isEmpty()) {
+                DialogNote("当前没有可用的机厅。请先在管理端启用机厅。", color = Destructive, top = 4.dp)
             } else if (selectedVenue != null) {
                 DialogFacts(
                     listOf(
@@ -24986,7 +24988,7 @@ private fun TerminalVenueRegistrationDialog(
                     )
                 )
             }
-            if (tokenRequired) {
+            if (tokenRequired && venues.isNotEmpty()) {
                 FlowSectionLabel("重新注册凭证", top = 18.dp)
                 FlowNote("请向管理员获取 8 位凭证。")
                 Spacer(Modifier.height(8.dp))
@@ -25030,6 +25032,7 @@ private fun TerminalVenueRegistrationDialog(
                 disabledReason = when {
                     loading -> "正在读取机厅列表。"
                     failure != null && venues.isEmpty() -> failure
+                    venues.isEmpty() -> "当前没有可用的机厅。"
                     selectedVenue == null -> "请选择机厅。"
                     !tokenValid -> "请输入 8 位重新注册凭证。"
                     submitting -> "正在注册机厅。"

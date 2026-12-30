@@ -24,7 +24,7 @@ watch(() => props.open, async (open, wasOpen) => {
   } else if (wasOpen) {
     triggerButton.value?.focus()
   }
-})
+}, { immediate: true })
 
 function displayName(venue) {
   return venue ? (venue.name || '未命名机厅') : '请选择机厅'

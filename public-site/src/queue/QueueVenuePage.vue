@@ -14,6 +14,7 @@ defineProps({
   venueDirectory: { type: Object, default: null },
   currentVenue: { type: Object, default: null },
   venuePickerOpen: { type: Boolean, default: false },
+  disabled: { type: Boolean, default: false },
   terminalStatus: { type: String, required: true },
   lastReport: { type: String, default: '' },
   machineCount: { type: Number, default: 0 },
@@ -50,7 +51,7 @@ function toggle(row) {
     <p class="q-group-label">机厅信息</p>
     <div class="q-rows is-framed">
       <PlayerVenuePicker v-if="venueDirectory?.venues?.length" :directory="venueDirectory" :current="currentVenue || venue"
-        :open="venuePickerOpen" mode="row" @toggle="emit('toggle-venue')" @select="emit('select-venue', $event)" />
+        :open="venuePickerOpen" :disabled="disabled" mode="row" @toggle="emit('toggle-venue')" @select="emit('select-venue', $event)" />
       <div v-else-if="venueDirectory?.venues" class="q-r">
         <span>当前机厅</span><b>当前没有可用的机厅</b>
       </div>

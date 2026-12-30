@@ -274,3 +274,39 @@ bash gradlew --offline --console=plain :player-app:testDebugUnitTest
 - 管理端的城市字段仍属于管理信息，不属于玩家端选择器，符合产品边界。
 
 本轮为静态代码和文案审查，没有修改代码，没有重新部署，也没有进行真实触控、读屏或浏览器双厅点击验收。路径前缀和终端机厅 ID 全角空格排版继续按维护者决定留作待办。
+
+## 2026-12-30 第二轮界面与交互修正
+
+本小阶段按上一节审查结果完成代码修正，并在本地提交。没有访问生产主机、修改部署配置或改变已确认的多机厅数据隔离规则。网页和终端沿用现有界面结构、图标和文案风格，只补充状态传递、焦点时机、非阻塞提示和零机厅状态。
+
+### 已完成的修正
+
+- `QueueVenuePage.vue` 新增 `disabled` 属性，`QueueStatusPanel.vue` 将 `Boolean(queueCommandRun || playerQueueActionRun)` 同时传入主页和“机厅与系统”中的机厅选择器。队列命令或玩家操作提交期间，两个入口都明确不可点，不再出现点按后静默无反应。
+- 页面路径变化时关闭共享的 `playerVenuePickerOpen`。`PlayerVenuePicker.vue` 的打开监听改为立即执行，组件以已展开状态挂载时也会把焦点放到当前已选机厅，若没有当前项则放到第一项。选择和收起后的焦点恢复行为保持不变。
+- 目录刷新失败但已有确认机厅时，继续使用原机厅读取队列，同时显示非阻塞提示“机厅列表暂时无法读取”，说明“当前仍使用已选择的机厅”，并提供“重新读取”。成功重试会清除提示，不能读取目录时不再把保留当前目标伪装成完全成功。
+- 现场终端重注册弹窗在目录成功但没有启用机厅时显示“当前没有可用的机厅。请先在管理端启用机厅。”，确认按钮的禁用原因同步使用“当前没有可用的机厅。”。没有可用机厅时隐藏重新注册凭证输入，避免玩家在没有目标时先填写无效凭证。
+- Android 玩家端 `VenueSystem.kt` 的当前机厅名称缺失兜底统一为“未命名机厅”，与网页玩家端保持一致。“机厅 ID”仍使用原有“尚未分配”，现场终端名称仍使用原有“尚未上报”，没有扩大文案改动范围。
+
+### 本次验证
+
+```bash
+cd public-site
+git diff --check
+node --test scripts/*.test.mjs
+pnpm build
+
+cd ../android
+bash gradlew --offline --console=plain :player-app:testDebugUnitTest
+bash gradlew --offline --console=plain -PENABLE_TERMINAL_BUILD=true :app:testTerminalDebugUnitTest
+```
+
+- 玩家网页 Node 测试 40 项通过，生产构建通过。
+- Android 玩家应用 `:player-app:testDebugUnitTest` 通过。
+- 现场终端 `:app:testTerminalDebugUnitTest` 通过，包含本次 `QueueTerminalUi.kt` 编译。
+- Gradle 仍有项目原有的 compile SDK 37.2 兼容性警告、依赖弃用警告和一条既有 Kotlin 条件警告，本次没有处理这些无关问题。
+
+### 仍保留的边界
+
+- Android 手输地址是否支持路径前缀仍未确定，当前请求基址可能丢失路径，按维护者决定留待后续协议批次。
+- 现场终端“机厅 ID　编号”的全角空格排版仍留待终端界面统一调整。
+- 本次没有替代真机触控、读屏、系统相机、两台现场终端、隔离 Linux/Nginx/TLS 试装、真实通知和单厅试跑。它们仍按“下一大阶段建议　隔离试装与真机验收”执行。
