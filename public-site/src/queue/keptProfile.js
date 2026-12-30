@@ -116,9 +116,9 @@ function refusal(response, payload) {
 }
 
 // GET: { kept } (the profile, its venue and the CSRF token), or what refusal() says, or null.
-export async function readKeptProfile(fetcher = fetch) {
+export async function readKeptProfile(fetcher = fetch, options = {}) {
   try {
-    const { response, payload } = await request('', {}, fetcher)
+    const { response, payload } = await request('', options, fetcher)
     if (response.ok && payload?.profile) return { kept: payload }
     return refusal(response, payload)
   } catch {
@@ -127,9 +127,9 @@ export async function readKeptProfile(fetcher = fetch) {
 }
 
 // The kept profile's registrations, as /api/player-account/queue for an account.
-export async function readKeptQueue(fetcher = fetch) {
+export async function readKeptQueue(fetcher = fetch, options = {}) {
   try {
-    const { response, payload } = await request('/queue', {}, fetcher)
+    const { response, payload } = await request('/queue', options, fetcher)
     if (response.ok) return { queue: payload }
     if (response.status !== 401) return { failed: true }
     return refusal(response, payload) || { gone: true }

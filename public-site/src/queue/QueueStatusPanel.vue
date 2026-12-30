@@ -1385,10 +1385,16 @@ function savePlayerVenueKey(targetVenue) {
 }
 
 const activeLogControllers = new Set()
+const activeAccountControllers = new Set()
 
 function abortActiveLogRequests() {
   for (const controller of activeLogControllers) controller.abort()
   activeLogControllers.clear()
+}
+
+function abortActiveAccountRequests() {
+  for (const controller of activeAccountControllers) controller.abort()
+  activeAccountControllers.clear()
 }
 
 function clearVenueScopedState() {
@@ -1400,6 +1406,7 @@ function clearVenueScopedState() {
   activeOnlineJoinProfileController?.abort()
   activeOnlineJoinProfileController = null
   abortActiveLogRequests()
+  abortActiveAccountRequests()
   playerVenueDirectoryNotice.value = ''
   clientVersions.value = null
   clientVersionsLoading.value = false
@@ -1649,19 +1656,25 @@ function handleKeptProfileEnded(ended) {
 async function refreshKeptQueue() {
   if (!keptProfile.value) return
   const serial = queueLoadSerial
-  const result = await readKeptQueue(playerVenueRequestFor(playerVenue.value))
-  if (serial !== queueLoadSerial || !keptProfile.value) return
-  if (result.queue) {
-    keptQueueState.value = result.queue
-    syncAccountSelfIdentity()
-  } else if (result.ended) {
-    handleKeptProfileEnded(result.ended)
-  } else if (result.unavailable) {
-    // A test whose terminal lacks the profile: kept, read again after it.
-    keptQueueState.value = null
-    syncAccountSelfIdentity()
-  } else if (result.gone) {
-    handleKeptProfile(null)
+  const controller = new AbortController()
+  activeAccountControllers.add(controller)
+  try {
+    const result = await readKeptQueue(playerVenueRequestFor(playerVenue.value), { signal: controller.signal })
+    if (serial !== queueLoadSerial || !keptProfile.value) return
+    if (result.queue) {
+      keptQueueState.value = result.queue
+      syncAccountSelfIdentity()
+    } else if (result.ended) {
+      handleKeptProfileEnded(result.ended)
+    } else if (result.unavailable) {
+      // A test whose terminal lacks the profile: kept, read again after it.
+      keptQueueState.value = null
+      syncAccountSelfIdentity()
+    } else if (result.gone) {
+      handleKeptProfile(null)
+    }
+  } finally {
+    activeAccountControllers.delete(controller)
   }
 }
 
@@ -1671,12 +1684,15 @@ async function refreshLoggedInPlayerQueue() {
     await refreshKeptQueue()
     return
   }
+  const controller = new AbortController()
+  activeAccountControllers.add(controller)
   try {
     const request = playerVenueRequestFor(playerVenue.value)
     const response = await request(`${PLAYER_ACCOUNT_API_URL}/queue`, {
       credentials: 'include',
       cache: 'no-store',
-      headers: { Accept: 'application/json' }
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
     })
     if (serial !== queueLoadSerial) return
     if (response.status === 401) {
@@ -1688,18 +1704,23 @@ async function refreshLoggedInPlayerQueue() {
     if (serial === queueLoadSerial) handlePlayerAccountQueueState(state)
   } catch {
     // The public queue remains usable if the optional account refresh fails.
+  } finally {
+    activeAccountControllers.delete(controller)
   }
 }
 
 async function refreshLoggedInPlayerSession() {
   const serial = queueLoadSerial
   if (playerAccountBindingToken.value) return
+  const controller = new AbortController()
+  activeAccountControllers.add(controller)
   try {
     const request = playerVenueRequestFor(playerVenue.value)
     const response = await request(PLAYER_ACCOUNT_API_URL, {
       credentials: 'include',
       cache: 'no-store',
-      headers: { Accept: 'application/json' }
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
     })
     if (serial !== queueLoadSerial) return
     if (response.status === 401) {
@@ -1714,6 +1735,7 @@ async function refreshLoggedInPlayerSession() {
   } catch {
     // Account detection is best effort and must never block queue status.
   } finally {
+    activeAccountControllers.delete(controller)
     if (serial === queueLoadSerial) playerAccountSessionReady.value = true
   }
 }
@@ -1721,11 +1743,17 @@ async function refreshLoggedInPlayerSession() {
 // Nobody is signed in: the profile this browser keeps, if any, or why it no longer does.
 async function refreshKeptProfile() {
   const serial = queueLoadSerial
-  const result = await readKeptProfile(playerVenueRequestFor(playerVenue.value))
-  if (serial !== queueLoadSerial) return
-  if (result?.kept) handleKeptProfile(result.kept)
-  else if (result?.ended) handleKeptProfileEnded(result.ended)
-  else if (result && !result.unavailable && !result.failed) handleKeptProfile(null)
+  const controller = new AbortController()
+  activeAccountControllers.add(controller)
+  try {
+    const result = await readKeptProfile(playerVenueRequestFor(playerVenue.value), { signal: controller.signal })
+    if (serial !== queueLoadSerial) return
+    if (result?.kept) handleKeptProfile(result.kept)
+    else if (result?.ended) handleKeptProfileEnded(result.ended)
+    else if (result && !result.unavailable && !result.failed) handleKeptProfile(null)
+  } finally {
+    activeAccountControllers.delete(controller)
+  }
 }
 
 function openPlayerAccount(focusRegistrationId = '') {
@@ -5346,6 +5374,7 @@ onBeforeUnmount(() => {
   activeVersionController?.abort()
   activeOnlineJoinProfileController?.abort()
   abortActiveLogRequests()
+  abortActiveAccountRequests()
   if (refreshTimer) window.clearInterval(refreshTimer)
   if (clockTimer) window.clearInterval(clockTimer)
   queueLoadSerial += 1
