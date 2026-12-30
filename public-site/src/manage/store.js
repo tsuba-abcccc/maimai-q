@@ -142,6 +142,18 @@ if (typeof window !== 'undefined') {
   window.addEventListener('popstate', () => {
     if (ignoreNextPop) {
       ignoreNextPop = false
+      // A venue switch removes its page layer with history.back(). If another page was opened
+      // before that traversal fired, keep the new layer represented in history. Otherwise the
+      // next 返回 would leave the management console on a page with no matching history entry.
+      if (layerCount() > 0) {
+        if (history.state?.manageOverlay) overlayEntry = true
+        else {
+          history.pushState({ manageOverlay: true }, '')
+          overlayEntry = true
+        }
+      } else {
+        overlayEntry = false
+      }
       return
     }
     overlayEntry = false
