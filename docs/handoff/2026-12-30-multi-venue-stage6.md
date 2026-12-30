@@ -310,3 +310,22 @@ bash gradlew --offline --console=plain -PENABLE_TERMINAL_BUILD=true :app:testTer
 - Android 手输地址是否支持路径前缀仍未确定，当前请求基址可能丢失路径，按维护者决定留待后续协议批次。
 - 现场终端“机厅 ID　编号”的全角空格排版仍留待终端界面统一调整。
 - 本次没有替代真机触控、读屏、系统相机、两台现场终端、隔离 Linux/Nginx/TLS 试装、真实通知和单厅试跑。它们仍按“下一大阶段建议　隔离试装与真机验收”执行。
+
+## 2026-12-30 1.8.0 发布状态
+
+- 已将多机厅版本号统一为 1.8.0，更新 `docs/update.md`、现场终端应用内更新记录和 `project-site/content/releases.json`。正式构建全量测试通过，生成并签名四个发布 APK、终端和移动端更新清单以及机厅部署包。
+- GitHub `v1.8.0` 已正式发布，`main` 和标签已推送。发布资产包括四个 APK、`release.json`、`SHA256SUMS-1.8.0.txt` 和 `maimai-q-1.8.0.tar.gz`。
+- SSH 恢复后已完成项目网站同步和机厅全量部署。项目网站发布页已上线 1.8.0，远端目录备份为 `dist-before-1.8.0-20261230112318`。机厅部署备份为 `20261230112334-1.8.0`，服务端、网页端、现场终端更新清单和移动端更新清单均已切换到 1.8.0。
+- 首次线上核对发现 `/api/queue-instance` 和 `/api/queue-venues` 缺少 Nginx 精确转发规则，已补齐到 `/etc/nginx/sites-enabled/queue` 并重载 Nginx。配置原件备份为 `/etc/nginx/sites-enabled/queue.before-1.8.0-20261230112718`。实例接口、机厅目录接口、健康检查、项目网站发布页以及终端和移动端更新清单的外部核对现已全部通过。
+- `nginx -t` 输出了已有的 `queue.abcccc.top` 重复 server name 警告，但配置语法检查和重载均成功，实际线上接口已按预期返回。该重复配置仍可在后续基础设施维护时清理。
+- 由于线上数据库版本为 v10，而旧版本程序只支持到 v8，部署脚本按保护逻辑拒绝自动回退服务端程序。当前版本运行正常，回退必须使用匹配数据库的程序和数据库备份，不能直接执行旧程序回退。
+
+本次执行的部署命令如下，后续不需要重复执行：
+
+```bash
+bash deploy/release.sh sync-site 1.8.0
+bash deploy/deploy.sh --config tmp/claude-work/venues/queue.abcccc.top.env \
+  output/release-1.8.0/maimai-q-1.8.0.tar.gz
+```
+
+- 已核对 `https://queue.abcccc.top/queue-client-version.json` 为 1.8.0，终端更新清单为构建 99，移动端更新清单为构建 23。服务健康检查返回版本 1.8.0，线上实例和机厅目录接口均返回 JSON。
