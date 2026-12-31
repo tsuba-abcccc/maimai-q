@@ -2,6 +2,7 @@
 // article is about, at a size that can be read on the card. Drawn with the same parts as the screens.
 import { C, T, R, L, I, qr, round, AV, width } from './drawings.mjs'
 
+import { version } from './versions.mjs'
 const W = 331, H = 190
 const cover = (body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Segoe UI','Noto Sans SC',sans-serif">${R(0, 0, W, H, 0, C.pos)}${body}</svg>`
 const card = (x, y, w, h, o = {}) => R(x + .5, y + .5, w - 1, h - 1, o.r || 14, o.fill || C.card, o.line || C.line)
@@ -22,7 +23,7 @@ export const covers = {
     R(60.5, y + .5, 210, 37, 10, '#fff', i === 1 ? C.blue : C.line, i === 1 ? 1.5 : 1) + T(72, y + 19, n, 12, { w: 600, c: i === 1 ? C.blue : C.ter }) + T(108, y + 19, name, 13.5, { w: 500 }) + T(256, y + 19, '≡', 15, { c: C.ter, a: 'end' })).join(''),
   'test-session': card(42, 35, 247, 120) + T(63, 65, '现场正在测试', 16, { w: 600 }) + T(63, 120, '操作不会保留', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
   'synced-settings': card(28, 46, 112, 98) + R(62, 64, 44, 32, 5, 'none', C.blue, 2) + mid(84, 121, '现场终端', 13, { w: 600 }) + `<path d="M152 88h27M172 82l7 6-7 6M179 106h-27M159 100l-7 6 7 6" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` + card(191, 46, 112, 98) + R(227, 62, 40, 15, 4, 'none', C.blue, 2) + R(227, 81, 40, 15, 4, 'none', C.blue, 2) + mid(247, 121, '服务端', 13, { w: 600 }),
-  'terminal-update': card(48, 30, 235, 130) + T(66, 56, '机厅与系统', 16, { w: 600 }) + T(66, 84, '发现新版本 1.1.0。', 13, { c: C.sec }) + button(66, 106, 199, '下载更新'),
+  'terminal-update': card(48, 30, 235, 130) + T(66, 56, '机厅与系统', 16, { w: 600 }) + T(66, 84, '发现新版本 '+version+'。', 13, { c: C.sec }) + button(66, 106, 199, '下载更新'),
   management: card(72, 22, 188, 190, { r: 24 }) + T(90, 49, 'maimai Q 管理端', 15, { w: 600 }) + R(84, 68, 164, 50, 12, C.soft) + T(96, 84, '游玩位置 A', 10.5, { w: 600, c: C.blue }) + T(96, 103, '小雨', 14, { w: 500 }) + R(84, 126, 164, 50, 12, C.pos) + T(96, 142, '位置 A1', 10.5, { w: 600, c: C.sec }) + T(96, 161, 'Rin', 14, { w: 500 }),
   'theme-color': card(38, 27, 255, 136) + T(60, 58, '主题色', 17, { w: 600 }) + [C.blue, '#13856f', '#8557c3', '#c15a34'].map((c,i) => R(60+i*55, 90, 40, 40, 20, c)).join(''),
   'web-reminders': ['即将轮到', '签到时限将到'].map((t,i) => card(37, 27+i*72, 257, 62) + bell(70, 57+i*72) + T(98, 58+i*72, t, 16, { w: 600 })).join(''),
@@ -38,7 +39,7 @@ export const covers = {
   'edit-profile': card(42, 35, 247, 120) + T(63, 65, '玩家资料库', 16, { w: 600 }) + T(63, 120, '查看资料详情', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
   'latest-results': card(42, 35, 247, 120) + T(63, 65, '我的排队', 16, { w: 600 }) + T(63, 120, '刷新最新状态', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
   'my-registration': place(48, 47, 235, '位置 1', [['Mika','单人游玩']]),
-  'waiting-order': [34, 181].map((x, i) => reg(x, 32, 116, i ? 'Rin' : 'Mika', '第 1 位', { fill: C.soft }) + reg(x, 101, 116, i ? 'Mika' : 'Rin', '第 2 位')).join('') + arrow(165, 95, C.blue),
+  'waiting-order': [34, 181].map((x, i) => reg(x, 32, 116, i ? 'Rin' : 'Mika', '顺序 1', { fill: C.soft }) + reg(x, 101, 116, i ? 'Mika' : 'Rin', '顺序 2')).join('') + arrow(165, 95, C.blue),
   'multi-venue': card(22, 38, 120, 112) + T(82, 68, '机厅 A', 16, { w: 600, a: 'middle' }) + T(82, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(82, 120, '机厅 ID  ABC12345', 9.5, { c: C.ter, a: 'middle' }) +
     card(189, 38, 120, 112) + T(249, 68, '机厅 B', 16, { w: 600, a: 'middle' }) + T(249, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(249, 120, '机厅 ID  EFG67890', 9.5, { c: C.ter, a: 'middle' }) +
     arrow(165, 94, C.blue),
@@ -53,7 +54,7 @@ export const covers = {
   'scan-to-join': code(36, 43, 104) + arrow(172, 95, C.blue) + reg(204, 67, 100, 'Mika', OPEN, { fill: '#EAF8EF', line: '#8CCBA3' }),
   'scan-check-in': reg(22, 67, 122, 'Mika', '线上登记·待签到', { fill: C.tealbg, line: '#A9D9CF', sc: C.teal }) + `<circle cx="166" cy="95" r="17" fill="${C.teal}"/>` + I('check', 166, 95, 18, '#fff', 2.6) + reg(188, 67, 122, 'Mika', OPEN),
   'player-account': card(62, 30, 207, 130) + disc(105, 78, 24, 'M', '#5A677D') + T(142, 68, 'Mika', 17, { w: 600 }) + T(142, 90, '玩家编号 123456', 11.5, { c: C.sec }) + L(62, 118, 269, 118) + T(80, 139, '玩家账户', 12.5) + pill(205, 139, '已登录', C.blue, C.soft),
-  versions: card(36, 28, 260, 134) + [['现场终端', '1.1.0'], ['移动端', '1.1.0'], ['网页端', '1.1.0']].map(([n, v], i) => { const cy = 50 + i * 45; return (i ? L(50, cy - 22, 282, cy - 22) : '') + T(52, cy, n, 13.5, { w: 600 }) + T(134, cy, v, 12, { c: C.sec }) + pill(190, cy, '已是最新版本', '#248A4B', '#EAF8EF') }).join(''),
+  versions: card(36, 28, 260, 134) + [['现场终端', version], ['移动端', version], ['网页端', version]].map(([n, v], i) => { const cy = 50 + i * 45; return (i ? L(50, cy - 22, 282, cy - 22) : '') + T(52, cy, n, 13.5, { w: 600 }) + T(134, cy, v, 12, { c: C.sec }) + pill(190, cy, '已是最新版本', '#248A4B', '#EAF8EF') }).join(''),
   'registration-menu': card(18, 38, 295, 114, { r: 18 }) + [['pref', '更改偏好'], ['transfer', '转至'], ['postpone', '延后']].map(([n, s], i) => round(57 + i * 72, 85, 25, n, s, { size: 24, font: 12 })).join('') + round(273, 85, 25, 'leave', '退出', { size: 24, font: 12, red: true }),
   'registration-log': card(30, 24, 271, 142) + [['将暂缓一次', '21:44'], ['游玩偏好已更改', '21:44'], ['登记已创建', '21:43']].map(([s, t], i) => { const cy = 48 + i * 47; return (i < 2 ? L(54, cy + 8, 54, cy + 40, C.line) : '') + `<circle cx="54" cy="${cy}" r="5" fill="${i ? C.line : C.blue}"/>` + T(74, cy, s, 14, { w: i ? 400 : 600 }) + T(284, cy, t, 12, { c: C.ter, a: 'end' }) }).join(''),
   'paired-machines': place(22, 47, 122, '位置 A7', [['Rin', OPEN]]) + arrow(166, 95, C.blue) + place(188, 47, 122, '位置 B2', [['Rin', '预览', { fill: C.grey, c: C.ter, sc: C.ter }]]),
@@ -69,13 +70,13 @@ export const covers = {
   'player-number': card(62, 40, 207, 110) + disc(104, 95, 24, 'M', AV[0]) + T(142, 76, 'Mika', 15, { w: 600 }) + T(142, 98, '玩家编号', 11, { c: C.sec }) + T(142, 121, '123456', 19, { w: 600, c: C.blue }),
   local: R(60, 30, 211, 130, 14, C.text) + R(67, 37, 197, 116, 8, C.page) + T(80, 56, '排队登记', 13, { w: 600 }) + R(207, 46, 46, 20, 7, C.blue) + mid(230, 56, '加入', 10.5, { w: 600, c: '#fff' }) + R(80, 76, 84, 64, 10, C.soft) + T(89, 90, '游玩位置 A', 10, { w: 600, c: C.blue }) + R(86, 102, 72, 32, 8, '#fff') + T(94, 118, '小雨', 12, { w: 500 }) + R(170, 76, 84, 64, 10, C.card) + T(179, 90, '位置 A1', 10, { w: 600, c: C.sec }) + R(176, 102, 72, 32, 8, C.pos) + T(184, 118, 'Rin', 12, { w: 500 }),
   // 1.2.0: the website's 我的排队 card, and the buttons that name what they change.
-  'website-redraw': '<g transform="translate(0 8)">' + R(24.5, 26.5, 282, 70, 14, C.soft, '#B9D7FF') + T(40, 45, '我的排队', 10.5, { w: 500, c: C.blue }) + T(40, 68, 'Mika', 16, { w: 600 }) + T(286, 50, '约 9 分钟后游玩', 14, { w: 600, c: C.blue, a: 'end' }) + T(286, 70, '右侧·机台 B·位置 B1', 11, { c: C.sec, a: 'end' }) +
+  'website-redraw': '<g transform="translate(0 8)">' + R(24.5, 26.5, 282, 70, 14, C.card, C.line) + T(40, 45, '我的排队', 10.5, { w: 500, c: C.blue }) + T(40, 68, 'Mika', 16, { w: 600 }) + T(286, 50, '约 9 分钟后游玩', 14, { w: 600, c: C.blue, a: 'end' }) + T(286, 70, '右侧·机台 B·位置 B1', 11, { c: C.sec, a: 'end' }) +
     round(64, 128, 20, 'pref', '', { size: 19 }) + round(136, 128, 20, 'transfer', '', { size: 19 }) + round(208, 128, 20, 'postpone', '', { size: 19 }) + round(280, 128, 20, 'leave', '', { red: true, size: 19 }) + '</g>',
   // 1.2.0: the website on the home screen, and a push of the queue.
   'home-screen-push': R(34, 50, 70, 70, 16, C.blue) + `<circle cx="66" cy="83" r="21" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="7" stroke-dasharray="6 3"/><circle cx="66" cy="83" r="7" fill="#FFD34D"/><circle cx="88" cy="105" r="5" fill="#fff"/>` + mid(69, 138, 'maimai Q', 12, { w: 600 }) +
     card(124, 58, 186, 68) + T(138, 77, 'maimai Q', 10.5, { w: 600, c: C.sec }) + T(138, 98, '现在轮到本人游玩', 14, { w: 600 }) + T(138, 116, '右侧·机台 B·游玩位置 B', 11, { c: C.sec }),
   // 1.2.0: the player app offers a newer version.
-  'app-update': card(48, 30, 235, 130) + T(66, 58, '发现新版本 1.2.1', 16, { w: 600 }) + T(66, 84, '登记不受影响。', 12.5, { c: C.sec }) + button(66, 104, 199, '下载更新'),
+  'app-update': card(48, 30, 235, 130) + T(66, 58, '发现新版本 '+version, 16, { w: 600 }) + T(66, 84, '登记不受影响。', 12.5, { c: C.sec }) + button(66, 104, 199, '下载更新'),
   // 1.4.0: 结束本轮 on a player's phone (the round phone of a player's operation on the terminal).
   'operate-queue': card(48, 26, 235, 138) + T(66, 52, '游玩位置 A', 14, { w: 600 }) + T(66, 74, '已游玩 24 分钟', 11.5, { c: C.sec }) +
     `<circle cx="257" cy="56" r="14" fill="#248A4B"/>` + R(251.5, 46.5, 11, 19, 2.4, '#fff') + R(253.5, 49.5, 7, 12, .8, '#248A4B') +

@@ -24,24 +24,25 @@ const chevDown = (cx, cy, up) => `<path d="M${cx - 5} ${up ? cy + 2.5 : cy - 2.5
 // .q-rows .q-r: 10 padding, a 13px name and a 14px value, a 1px line: 42 high. .q-r-more: 2 above,
 // lines of 13px with 3 padding (25 each), the button 10 below them, 12 under it.
 const tag = (right, cy, s, grey) => { const w = width(s, 11) + 12; return { x: right - w, svg: R(right - w, cy - 9, w, 18, 6, grey ? Q.grey : Q.successBg) + mid(right - w / 2, cy, s, 11, { w: 600, c: grey ? Q.muted : Q.success }) } }
-const infoRow = (y, name, value) => T(16, y + 21, name, 13, { c: Q.muted }) + T(374, y + 21, value, 14, { w: 500, a: 'end' }) + L(16, y + 42, 374, y + 42, Q.line)
+const infoRow = (y, name, value) => T(30, y + 21, name, 13, { c: Q.muted }) + T(360, y + 21, value, 14, { w: 500, a: 'end' }) + (y === 238 ? '' : L(17, y + 42, 373, y + 42, Q.line))
 function versionRow(y, name, version, o = {}) {
   const t = tag(342, y + 21, o.tag || '已是最新版本', o.grey)
-  return T(16, y + 21, name, 13, { c: Q.muted }) + t.svg + (version ? T(t.x - 8, y + 21, version, 14, { w: 500, a: 'end' }) : '') + chevDown(366, y + 21, o.open) + L(16, y + 42, 374, y + 42, Q.line)
+  return T(16, y + 21, name, 13, { c: Q.muted }) + t.svg + (version ? T(t.x - 8, y + 21, version, 14, { w: 500, a: 'end' }) : '') + chevDown(366, y + 21, o.open) + (y === 238 ? '' : L(17, y + 42, 373, y + 42, Q.line))
 }
+import { version, installed } from './versions.mjs'
 const venue = () => {
   const y = (n) => n + 42 // below 机厅 ID
   let s = I('back', 25, 24, 18, C.blue, 2) + T(40, 24, '返回', 15, { w: 500, c: C.blue }) + T(16, 64, '机厅与系统', 22, { w: 600 }) +
-    T(16, 100, '机厅', 12, { w: 600, c: Q.muted }) +
-    infoRow(112, '机厅名称', '示例机厅') + infoRow(154, '机台', '2 台') + infoRow(196, '现场终端', '在线·最后上报 21:05') + infoRow(238, '机厅 ID', 'KJ7M2QXD') +
-    T(16, y(258), '版本', 12, { w: 600, c: Q.muted }) + T(16, y(279), '项目最新版本查询于 12/15 20:10。', 12, { c: Q.muted }) +
-    versionRow(y(292), '现场终端', '1.4.0（构建 91）') + versionRow(y(334), '移动端', '1.4.0（构建 15）', { open: true })
-  s += T(16, y(391), '当前版本', 13, { c: Q.muted }) + T(374, y(391), '1.4.0（构建 15）', 13, { w: 500, a: 'end' }) +
-    T(16, y(416), '项目最新版本', 13, { c: Q.muted }) + T(374, y(416), '1.4.0（构建 15）', 13, { w: 500, a: 'end' }) +
+    T(16, 100, '机厅信息', 12, { w: 600, c: Q.muted }) +
+    R(16.5,112,357,168,14,C.card,Q.line) + T(30,133,'当前机厅',13,{c:Q.muted}) + T(338,133,'示例机厅',14,{a:'end'}) + chevDown(353,133) + L(17,154,373,154,Q.line) + infoRow(154, '机台', '2 台') + infoRow(196, '现场终端', '在线·最后上报 21:05') + infoRow(238, '机厅 ID', 'KJ7M2QXD') +
+    T(16, y(258), '版本信息', 12, { w: 600, c: Q.muted }) + T(16, y(279), '项目最新版本查询于 12/31 20:10。', 12, { c: Q.muted }) +
+    versionRow(y(292), '现场终端', installed('terminal')) + versionRow(y(334), '移动端', installed('player'), { open: true })
+  s += T(16, y(391), '当前版本', 13, { c: Q.muted }) + T(374, y(391), installed('player'), 13, { w: 500, a: 'end' }) +
+    T(16, y(416), '项目最新版本', 13, { c: Q.muted }) + T(374, y(416), installed('player'), 13, { w: 500, a: 'end' }) +
     R(16.5, y(438.5), 357, 49, 12, C.card, Q.blueLine) + mid(195, y(463), '下载安卓移动端', 15, { w: 600, c: C.blue }) + L(16, y(500), 374, y(500), Q.line)
-  s += versionRow(y(500), '服务端', '1.4.0') + versionRow(y(542), '网页端', '1.4.0') + versionRow(y(584), 'QQ Bot', '', { tag: '暂时不可用', grey: true }) +
-    T(16, y(644), '移动端安装包、QQ Bot 恢复等说明点按对应一行查看。', 12, { c: Q.muted })
-  return svg(W, 710, R(0, 0, W, 710, 0, C.card) + s)
+  s += versionRow(y(500), '服务端', version) + versionRow(y(542), '网页端', version) +
+    T(16, y(608), '点按各项可查看详情，移动端安装包也可在其中下载。', 12, { c: Q.muted })
+  return svg(W, 678, R(0, 0, W, 678, 0, C.card) + s)
 }
 
 // --- the player app: 第一次使用 -------------------------------------------------------------
@@ -50,7 +51,7 @@ const venue = () => {
 const welcome = () => svg(W, 760, R(0, 0, W, 760, 0, Q.grey) +
   place(LOGO, 151, 150, 88) + mid(195, 276, 'maimai Q', 30, { w: 600 }) +
   mid(195, 314, '查看机厅排队，在手机上管理本人的登记，并在排', 14, { c: Q.muted }) + mid(195, 334, '队期间接收提醒。', 14, { c: Q.muted }) +
-  R(16, 612, 358, 52, 12, C.blue) + mid(195, 638, '扫描现场终端上的二维码', 16, { w: 600, c: '#fff' }) +
+  R(16, 612, 358, 52, 12, C.blue) + I('scan',103,638,20,'#fff') + mid(209, 638, '扫描现场终端上的二维码', 16, { w: 600, c: '#fff' }) +
   mid(195, 686, '现场终端显示的任意一张二维码都可以用来识别机厅。', 12, { c: Q.muted }) + mid(195, 726, '输入机厅地址', 15, { w: 500, c: C.blue }))
 
 // --- iPhone: the share list, the sheet, the home screen ----------------------------------------

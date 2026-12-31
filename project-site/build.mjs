@@ -1,3 +1,4 @@
+import { icon } from './operation-icons.mjs'
 // Builds the project's own site (maimaiq.abcccc.top) into dist/. No dependencies: node build.mjs
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, cpSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -8,7 +9,14 @@ import { drawings as drawings12 } from './drawings-1.2.mjs'
 import { drawings as drawings14 } from './drawings-1.4.mjs'
 import { drawings as drawingsPhone } from './drawings-phone.mjs'
 import { phoneGuide } from './phone-guide.mjs'
-const drawings = { ...baseDrawings, ...drawings12, ...drawings14, ...drawingsPhone }
+import { drawings as current } from './drawings-current.mjs'
+const drawings = { ...baseDrawings, ...drawings12, ...drawings14, ...drawingsPhone, ...current }
+// Keep existing article links and image URLs pointing to the same current screens.
+for (const [legacy, name] of Object.entries({
+  't-join2':'t-join-profiles', 't-menu-12':'t-menu', 'app-menu-12':'app-menu', 'w-home':'w14-home',
+  'w12-home':'w14-home', 'w-versions':'ph-venue', 'w-done':'w12-checked-in', 'w-select':'w12-scan-select',
+  'w-search':'w12-scan-select', 'w-machine':'w-confirm'
+})) drawings[legacy] = drawings[name]
 import { covers } from './covers.mjs'
 import * as coming from './drawings-next.mjs'
 
@@ -190,16 +198,6 @@ const product = (path) => readFileSync(resolve(ROOT, '..', path), 'utf8')
 writeFileSync(join(DIST, 'assets/logo.svg'), product('docs/branding/maimai-q-logo.svg'))
 writeFileSync(join(DIST, 'assets/favicon.svg'), product('public-site/public/favicon.svg'))
 for (const kind of ['terminal', 'player', 'management', 'local']) writeFileSync(join(DIST, `assets/icon-${kind}.svg`), product(`docs/branding/maimai-q-icon-${kind}.svg`))
-const ICONS = new Function(`return ${product('public-site/src/queue/OperationIcon.vue').match(/const ICONS = (\{[\s\S]*?\n\})/)[1]}`)()
-const icon = (name, size = 26) => {
-  const i = ICONS[name]
-  if (!i) throw new Error(`no icon ${name}`)
-  const rect = ([x, y, w, h, r], extra = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"${extra}/>`
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${
-    (i.faintRects || []).map((r) => rect(r, ' opacity=".45"')).join('')}${(i.rects || []).map((r) => rect(r)).join('')}${
-    (i.circles || []).map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join('')}${(i.paths || []).map((d) => `<path d="${d}"/>`).join('')}</svg>`
-}
-
 const point = (title, text) => `<div class="card point"><h2>${title}</h2><p>${text}</p></div>`
 const show = (title, text, pictures, flip, href = '') => `<section class="show${flip ? ' flip' : ''}"><div class="say"><h2>${title}</h2>${text.map((t) => `<p>${t}</p>`).join('')}${href ? `<a class="more" href="${href}">了解详情 ›</a>` : ''}</div><div class="pics">${pictures}</div></section>`
 const pic = (name, alt, up, cls = '') => `<img class="pic ${cls}" src="${image(name, up)}" alt="${alt}" loading="lazy">`
