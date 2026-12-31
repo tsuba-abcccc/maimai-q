@@ -7920,7 +7920,7 @@ internal fun RegistrationApp() {
                                 feedback.machineId?.let { HomeScrollTarget(it, "banner-${feedback.id}") }
                             },
                             // Dragging registrations or a position onto another machine moves them
-                            // there after the same confirmation as 转至其他机台 (drag-transfer-mockup.html).
+                            // there after confirming the drop target. Only the menu asks for a destination.
                             dragTransferUnavailableReason = { sourceMachineId, keys, destinationMachineId ->
                                 val sourceQueue = queueFor(sourceMachineId)
                                 val registrations = sourceQueue.allRegistrations.filter { it.key in keys }
@@ -9133,9 +9133,7 @@ internal fun RegistrationApp() {
                                     confirmationSnapshots = currentQueue
                                         .registrationConfirmationSnapshots(
                                             setOf(selection.registrationKey)
-                                        ),
-                                    destinationMachineId = transferDestinations
-                                        .singleOrNull()?.machineId
+                                        )
                                 )
                                 selectedRegistration = null
                                 }
@@ -10254,9 +10252,7 @@ internal fun RegistrationApp() {
                                 confirmationSnapshots = currentQueue
                                     .registrationConfirmationSnapshots(
                                         selection.registrationKeys
-                                    ),
-                                destinationMachineId = transferDestinations
-                                    .singleOrNull()?.machineId
+                                    )
                             )
                             selectedPosition = null
                             }
@@ -10604,7 +10600,7 @@ internal fun RegistrationApp() {
                             destinationMachineId in configuredMachineIds &&
                             destinationMachineId != request.sourceMachineId
                         ) {
-                            MachineTransferDestinationChooser(
+                            MachineTransferDialog(
                                 sourceMachineName = configuredMachineName(request.sourceMachineId),
                                 sourcePositionLabel = registrations.firstOrNull()?.let { first ->
                                     shownQueue(request.sourceMachineId).first
@@ -10618,7 +10614,7 @@ internal fun RegistrationApp() {
                                 pairedMachineId =
                                     queueRuleSettings.pairedMachine(request.sourceMachineId),
                                 newRegistrationWaits = homeNewRegistrationWaits,
-                                initialDestination = destinationMachineId,
+                                dropTarget = destinationMachineId,
                                 details = { destinationId ->
                                     MachineTransferDetails(
                                         registrations = registrations,
@@ -22218,7 +22214,34 @@ private fun EnterPlayingConfirmation(
 }
 
 @Composable
-private fun MachineTransferDestinationChooser(
+private fun DragTransferConfirmation(
+    names: String,
+    source: String,
+    destination: String,
+    unavailableReason: String?,
+    details: @Composable () -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    ModalSurface(onDismiss, width = 560.dp, contentPadding = SheetDialogPadding) {
+        DialogTopArea {
+            DialogTitle("转至 $destination？", OperationIcon.TRANSFER)
+            DialogLead("${names}当前在 $source。转至 $destination 后会排在队尾，原来的位置不会保留。")
+        }
+        DialogBody {
+            if (unavailableReason == null) details() else DialogNote(unavailableReason, Destructive, top = 0.dp)
+            DialogActions(
+                "确认", onConfirm, onDismiss,
+                kind = if (unavailableReason == null) ConfirmKind.PRIMARY else ConfirmKind.DISABLED,
+                icon = OperationIcon.TRANSFER,
+                disabledReason = unavailableReason
+            )
+        }
+    }
+}
+
+@Composable
+private fun MachineTransferDialog(
     sourceMachineName: String,
     /** Where the registrations wait now, as the home screen names it; null when not known. */
     sourcePositionLabel: String?,
@@ -22228,32 +22251,37 @@ private fun MachineTransferDestinationChooser(
     /** The machine that forms an active pair with the source machine, if any. */
     pairedMachineId: MachineId? = null,
     newRegistrationWaits: Map<MachineId, Long?> = emptyMap(),
-    /** Chosen when the dialog opens: the only other machine, or the one a registration was dragged to. */
-    initialDestination: MachineId? = null,
+    dropTarget: MachineId?,
     /** What else changes when moving to the chosen machine: partners left behind, notes. */
     details: @Composable (MachineId) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (MachineId) -> Unit
 ) {
-    // Choosing and confirming in one dialog (mockup confirmations.html, 转至): as many taps as
-    // before, one to choose and one to confirm. Moving to the tail goes without saying, so it is
-    // said once above, and each row tells what is there and the wait after moving.
-    var selected by remember { mutableStateOf(initialDestination?.takeIf { id -> destinations.any { it.machineId == id } }) }
     val pending = LocalWaitEstimatesPending.current
     val names = registrations.joinToString("和") { "“${it.displayId}”" }
     val where = if (sourcePositionLabel != null) "$sourceMachineName 的$sourcePositionLabel" else sourceMachineName
-    val unavailable = destinations.associate { destination ->
-        destination.machineId to (
-            sourceUnavailableReason ?: machineTransferUnavailableReason(
-                machineName = destination.name,
-                status = destination.status,
-                queue = destination.queue,
-                incomingRegistrations = registrations,
-                machineCapacity = destination.configuration.capacity,
-                destinationIsPairedMachine = destination.machineId == pairedMachineId
-            )
+    fun unavailableReason(destination: MachineDisplayState) =
+        sourceUnavailableReason ?: machineTransferUnavailableReason(
+            machineName = destination.name,
+            status = destination.status,
+            queue = destination.queue,
+            incomingRegistrations = registrations,
+            machineCapacity = destination.configuration.capacity,
+            destinationIsPairedMachine = destination.machineId == pairedMachineId
         )
+
+    if (dropTarget != null) {
+        val destination = destinations.first { it.machineId == dropTarget }
+        DragTransferConfirmation(
+            names, where, destination.name, unavailableReason(destination),
+            details = { details(dropTarget) },
+            onDismiss = onDismiss,
+            onConfirm = { onConfirm(dropTarget) }
+        )
+        return
     }
+    var selected by remember { mutableStateOf(destinations.singleOrNull()?.machineId) }
+    val unavailable = destinations.associate { it.machineId to unavailableReason(it) }
     ModalSurface(onDismiss, width = 560.dp, contentPadding = SheetDialogPadding) {
         DialogTopArea {
             DialogTitle("转至其他机台？", OperationIcon.TRANSFER)
