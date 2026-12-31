@@ -522,8 +522,7 @@ object PlayerQueueActions {
             isPlaying -> endRoundPart(access, machine, nowMillis, open, closingGrace)
             isNextGroup(machine, registrations, extras) && machine.playing.isNotEmpty() ->
                 endRoundPart(access, machine, nowMillis, open, closingGrace).copy(
-                    description = "结束${PlayerQueueCopy.playingPositionName(machine)} 中的本轮游玩，并选择本轮玩家的登记与下一轮的处理方式。" +
-                        "这个位置中的登记不属于本轮玩家。"
+                    description = "上一组游玩结束后，点按“结束本轮”，选择开始下一轮。"
                 )
             else -> null
         }

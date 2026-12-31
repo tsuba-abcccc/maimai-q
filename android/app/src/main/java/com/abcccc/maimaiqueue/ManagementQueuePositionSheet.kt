@@ -599,13 +599,13 @@ private fun PositionMenu(
     // 移除 under it, one cell to a row on a phone.
     val roundCell = when {
         (playing || rules.isNext) && machine.playing.isNotEmpty() -> MenuBandCell(
-            "游玩结束时",
-            "结束$playingLabel 的本轮游玩。",
+            if (playing) "游玩结束时" else "游玩开始时",
+            if (playing) "结束$playingLabel 的本轮游玩。" else "上一组游玩结束后，点按“结束本轮”，选择开始下一轮。",
             menuBandButton("结束本轮", OperationIcon.END_ROUND, { scope.go(ManagementQueueSheet.EndRound(machine.id)) }, playReason.ifEmpty { null })
                 .let { if (it.kind == BandButtonKind.DISABLED) it else it.copy(kind = BandButtonKind.PRIMARY) }
         )
         (playing && machine.waiting.isNotEmpty()) || rules.isNext -> MenuBandCell(
-            "下一组玩家开始游玩时",
+            if (playing) "下一组玩家开始游玩时" else "游玩开始时",
             "将下一组可以游玩的登记移入$playingLabel。",
             menuBandButton("进入$playingLabel", OperationIcon.ENTER_PLAYING, { scope.go(ManagementQueueSheet.EnterPlaying(machine.id)) }, rules.enterReason.ifEmpty { null })
                 .let { if (it.kind == BandButtonKind.DISABLED) it else it.copy(kind = BandButtonKind.PRIMARY) }

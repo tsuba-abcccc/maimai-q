@@ -92,7 +92,7 @@ class PlayerQueueActionFixTest {
         assertTrue(endRound.enabled)
         assertTrue(endRound.removeCurrent)
         assertEquals(
-            "结束游玩位置 A 中的本轮游玩，并选择本轮玩家的登记与下一轮的处理方式。这个位置中的登记不属于本轮玩家。",
+            "上一组游玩结束后，点按“结束本轮”，选择开始下一轮。",
             endRound.description
         )
         // Not on 位置 A2, nor on 位置 A1 while nobody plays.

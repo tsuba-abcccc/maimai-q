@@ -99,9 +99,9 @@ export function operationBandItems({ actions, kind, machine, registrations }) {
   if (actions.endRound) {
     const reason = gated || actions.endRound.enabled ? '' : actions.endRound.reason
     items.push({
-      title: END_ROUND_SECTION_TITLE,
+      title: actions.endRound.description ? '游玩开始时' : END_ROUND_SECTION_TITLE,
       icon: 'end-round',
-      description: reason || `结束${label} 的本轮游玩。`,
+      description: reason || actions.endRound.description || `结束${label} 的本轮游玩。`,
       button: { text: '结束本轮', icon: 'end-round', primary: true, enabled: actions.endRound.enabled, event: 'end-round' }
     })
   }

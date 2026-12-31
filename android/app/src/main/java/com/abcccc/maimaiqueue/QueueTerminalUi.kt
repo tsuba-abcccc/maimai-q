@@ -22501,7 +22501,7 @@ private fun PositionActions(
                 MenuAction(
                     "结束本轮",
                     if (machineOperational) {
-                        "结束$playingPositionLabel 中的本轮游玩，并选择本轮玩家的登记与下一轮的处理方式。这个位置中的登记不属于本轮玩家。"
+                        "上一组游玩结束后，点按“结束本轮”，选择开始下一轮。"
                     } else {
                         stoppedActionReason
                     },
@@ -22756,8 +22756,12 @@ private fun PositionActions(
         val roundCell = playActions.firstOrNull()?.let { action ->
             val entering = action.icon == OperationIcon.ENTER_PLAYING
             MenuBandCell(
-                if (entering) "下一组玩家开始游玩时" else "游玩结束时",
-                if (entering) "将下一组可以游玩的登记移入$playingPositionLabel。" else "结束$playingPositionLabel 的本轮游玩。",
+                if (showsRoundEndShortcut) "游玩开始时" else if (entering) "下一组玩家开始游玩时" else "游玩结束时",
+                when {
+                    showsRoundEndShortcut -> action.description
+                    entering -> "将下一组可以游玩的登记移入$playingPositionLabel。"
+                    else -> "结束$playingPositionLabel 的本轮游玩。"
+                },
                 if (action.enabled) {
                     BandButton(action.title, action.onClick, action.icon, BandButtonKind.PRIMARY)
                 } else {

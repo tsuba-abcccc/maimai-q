@@ -525,8 +525,8 @@ private fun PositionSituations(
         situationButton(actions.gate, operations.onGate, text, icon, enabled, reason, onClick, danger)
     val roundCell = actions.endRound?.let { part ->
         com.abcccc.maimaiqueue.MenuBandCell(
-            "游玩结束时",
-            "结束$label 的本轮游玩。",
+            if (part.description.isNotEmpty()) "游玩开始时" else "游玩结束时",
+            part.description.ifEmpty { "结束$label 的本轮游玩。" },
             button("结束本轮", OperationIcon.END_ROUND, part.enabled, part.reason, operations.onEndRound)
         )
     }
@@ -681,8 +681,8 @@ internal fun OwnSituations(view: QueueView, registration: QueueRegistration, ope
     val cells = listOfNotNull(
         actions.endRound?.let { part ->
             com.abcccc.maimaiqueue.MenuBandCell(
-                "游玩结束时",
-                "结束$label 的本轮游玩。",
+                if (part.description.isNotEmpty()) "游玩开始时" else "游玩结束时",
+                part.description.ifEmpty { "结束$label 的本轮游玩。" },
                 situationButton(actions.gate, callbacks.onGate, "结束本轮", OperationIcon.END_ROUND, part.enabled, part.reason, callbacks.onEndRound)
             )
         },

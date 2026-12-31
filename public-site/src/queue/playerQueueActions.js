@@ -515,7 +515,7 @@ export function positionActions({ access, machine, registrations, isPlaying, ext
   } else if (machine.playing.length && isNextGroup(machine, registrations, extras)) {
     endRound = {
       ...endRoundPart(access, machine, nowMillis, open, closingGrace),
-      description: `结束${playingPositionName(machine)} 中的本轮游玩，并选择本轮玩家的登记与下一轮的处理方式。这个位置中的登记不属于本轮玩家。`
+      description: `上一组游玩结束后，点按“结束本轮”，选择开始下一轮。`
     }
   }
 

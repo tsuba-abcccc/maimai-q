@@ -168,13 +168,13 @@ const bandCells = computed(() => {
   const cells = []
   if ((playing.value || rules.isNext) && machine.playing.length) {
     cells.push({
-      title: '游玩结束时',
-      description: `结束${playingLabel.value} 的本轮游玩。`,
+      title: playing.value ? '游玩结束时' : '游玩开始时',
+      description: playing.value ? `结束${playingLabel.value} 的本轮游玩。` : '上一组游玩结束后，点按“结束本轮”，选择开始下一轮。',
       button: bandButton('结束本轮', 'end-round', () => scope.go({ kind: 'endRound', machineId: machine.id }), rules.playReason || null, 'primary')
     })
   } else if ((playing.value && machine.waiting.length) || rules.isNext) {
     cells.push({
-      title: '下一组玩家开始游玩时',
+      title: playing.value ? '下一组玩家开始游玩时' : '游玩开始时',
       description: `将下一组可以游玩的登记移入${playingLabel.value}。`,
       button: bandButton(`进入${playingLabel.value}`, 'enter-playing', () => scope.go({ kind: 'enterPlaying', machineId: machine.id }), rules.enterReason || null, 'primary')
     })

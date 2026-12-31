@@ -154,7 +154,9 @@ test('what only the terminal does for the own registration is a grey title witho
   const joins = machine([registration('甲')], [position(registration('own'))])
   for (const access of [allowed, scan]) {
     const { actions, items } = band(access, joins)
-    assert.deepEqual(items.map((item) => item.title), ['游玩结束时', '屏幕记录与现场不一致时'])
+    assert.deepEqual(items.map((item) => item.title), ['游玩开始时', '屏幕记录与现场不一致时'])
+    assert.equal(items[0].description, '上一组游玩结束后，点按“结束本轮”，选择开始下一轮。')
+    assert.equal(items[0].button.event, 'end-round')
     assert.equal(items[1].button, null)
     assert.equal(items[1].icon, 'move-into-playing')
     assert.match(items[1].description, /^只能在现场终端上使用“补入至游玩位置”，/)
