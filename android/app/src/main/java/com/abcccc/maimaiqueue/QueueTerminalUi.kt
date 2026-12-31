@@ -25211,6 +25211,8 @@ private fun VersionHistoryDialog(onDismiss: () -> Unit) {
     // 1.2.0–1.4.3 written 2026-12-22 from docs/update.md (they had been left out since 1.2.0), only
     // what changes use on site. Every release adds its entry here (docs/deploy.md, 二).
     val releases = listOfNotNull(
+        Triple("1.8.1", "等待顺序入口修正",
+            "等待中只有一份登记时，保留“屏幕记录与现场不一致时”说明，但不再显示没有实际变化的“调整等待顺序”按钮。第一等待位置仍可补入至游玩位置；固定组合按两份登记处理，继续保留调整等待顺序入口。"),
         Triple("1.8.0", "多机厅支持与机厅切换",
             "一个服务端实例可以管理多个机厅，队列、操作日志、机台设置和现场终端命令按机厅隔离。管理端可以切换机厅，现场终端可以重新注册到指定机厅；玩家网页和移动端可以选择当前机厅。现场终端签发的二维码带有机厅编号，确认切换后继续原二维码流程。离线编辑玩家资料时，不同字段可以分别合并。"),
         Triple("1.7.1", "移动端兼容性与返回操作",
