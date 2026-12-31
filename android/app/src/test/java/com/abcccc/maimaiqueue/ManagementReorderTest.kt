@@ -41,6 +41,12 @@ class ManagementReorderTest {
     }
 
     @Test
+    fun aSolePairCanSwapWithoutSeparating() {
+        val units = managementReorderUnits(positions(listOf(registration("a", "p"), registration("b", "p"))))
+        assertEquals(listOf(listOf("b"), listOf("a")), ids(units.reversed()))
+    }
+
+    @Test
     fun aFixedPairMovesAsOne() {
         val units = managementReorderUnits(
             positions(

@@ -37,6 +37,19 @@ class QueueRiskSequenceTest {
     }
 
     @Test
+    fun solePairCanReverseOrderAndRemainPaired() {
+        val original = MachineQueue(waiting = listOf(registration(1), registration(2)))
+        val pair = original.applyFriendPair(requireNotNull(original.planFriendPair(1, 2)))
+        val proposed = requireNotNull(pair.withShownRegistrationOrder(listOf(2, 1)))
+        val changed = pair.replaceOrder(proposed.allRegistrations)
+        assertEquals(listOf(2, 1), changed.waiting.map { it.key })
+        assertEquals(listOf(1, 2), changed.waiting.map { it.fixedPartnerKey })
+        val released = changed.changePreference(2, PlayPreference.OPEN_TO_JOIN)
+        assertTrue(released.waiting.all { it.fixedPartnerKey == null })
+        assertEquals(listOf(2, 1), released.waiting.map { it.key })
+    }
+
+    @Test
     fun fixedPairCanBeTransferredSplitExitedAndTransferredAgainWithoutGhostRegistrations() {
         val pairQueue = MachineQueue(
             waiting = listOf(registration(1), registration(2))

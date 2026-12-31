@@ -111,7 +111,8 @@ async function leave() {
     <template v-if="!overview">
       <div v-if="state.loading" class="s-loading"><Spinner :size="40" /></div>
       <!-- Without data only what concerns this device and its sign-in can be looked at. -->
-      <RowGroup :top="14">
+      <SectionLabel text="管理端" />
+      <RowGroup>
         <DetailRow label="通知" :value="notificationSummary" @click="open({ kind: 'notifications' })" />
         <DetailRow v-if="!standalone" label="添加到主屏幕" @click="open({ kind: 'install' })" />
         <DetailRow label="退出登录" @click="leave" />

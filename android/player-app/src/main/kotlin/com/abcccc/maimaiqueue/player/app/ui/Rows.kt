@@ -144,6 +144,19 @@ private fun endAligned(value: String): androidx.compose.ui.text.AnnotatedString 
     }
 }
 
+/** The whole row toggles. Long privacy conditions use the width below the switch. */
+@Composable
+internal fun PrivacySwitchRow(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    ListRow(
+        title = title,
+        modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        endActions = { Switch(checked = checked, onCheckedChange = null, enabled = true) },
+        bottomAction = {
+            Text(description, color = SecondaryText, style = playerTextStyles.body2, modifier = Modifier.padding(top = 4.dp))
+        }
+    )
+}
+
 /** The value a row shows at its end: what is set now. */
 @Composable
 internal fun RowValue(value: String, color: Color = SecondaryText, maxWidth: Dp = rowShare()) {

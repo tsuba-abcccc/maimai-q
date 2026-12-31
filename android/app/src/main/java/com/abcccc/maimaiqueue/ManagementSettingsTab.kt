@@ -81,7 +81,15 @@ private const val POLICY_KEY = "terminal-policy"
 
 /** Sentences of the old settings page, kept. */
 private const val UNSUPPORTED_TAKEOVER = "当前终端版本不支持管理端接管。"
-private const val NOT_TAKEN_OVER = "请先在管理端接管这些设置。"
+private const val NOT_TAKEN_OVER = "请先在“由管理端接管的设置”中点按“绑定并接管”。"
+
+internal fun ManagementOverview.takeoverReason(capability: Boolean, needsSettings: Boolean = false): String? = when {
+    !terminalPolicy.supported || (needsSettings && !terminalSettings.supported) -> "当前现场终端不支持这项操作。"
+    !capability -> "当前管理身份没有执行这项操作的权限。"
+    !terminalPolicy.managementAppBound -> "请先在“由管理端接管的设置”中点按“绑定并接管”。"
+    !terminalOnline -> "现场终端暂时离线。"
+    else -> null
+}
 
 /** What the token and the terminal let this app change. */
 internal class ManagementSettingsAccess(overview: ManagementOverview) {
@@ -265,7 +273,8 @@ internal fun ManagementSettingsTab(state: ManagementState) {
                     }
                 }
                 // Without data only the connection can be looked at.
-                RowGroup(top = 14.dp) {
+                SectionLabel("管理端")
+                RowGroup {
                     DetailRow("连接", if (state.unsynced) "已连接" else "未连接") { state.open(ManagementPage.Connect) }
                 }
                 return@Column
@@ -517,7 +526,7 @@ internal fun SettingsKeyValueRow(label: String, value: String, valueColor: Color
 /** Why a page can be looked at but not saved: the terminal, or the token's permission. */
 @Composable
 internal fun SettingsLockNotice(access: ManagementSettingsAccess, capability: Boolean) {
-    val reason = access.lockReason ?: if (!capability) "当前管理令牌没有修改这项设置的权限。" else null
+    val reason = access.lockReason ?: if (!capability) "当前管理身份没有修改这项设置的权限。" else null
     reason?.let { NoticeBox(null, it, NoticeTone.WARNING) }
 }
 
@@ -703,18 +712,19 @@ private fun PolicyPage(state: ManagementState, overview: ManagementOverview) {
         rebase = { draft = it.terminalPolicy }
     )
     val policy = base.terminalPolicy
-    val editable = overview.capabilities.terminalPolicyEdit && policy.supported
+    val editable = overview.capabilities.terminalPolicyEdit && policy.supported && overview.terminalOnline
     val pending = state.isPending(POLICY_KEY)
     val changed = draft.copy(revision = policy.revision, managementAppBound = policy.managementAppBound) != policy
     val close = rememberPageCloser(state)
     fun submit(bound: Boolean) {
         val current = state.overview ?: return
-        val sent = draft
+        if (!editable || pending || !current.terminalOnline || !current.capabilities.terminalPolicyEdit) return
+        val sent = if (bound) draft else policy
         state.track(
             ManagementOperationLabel(
-                if (bound) "接管设置" else "解除接管",
+                if (!bound) "解除接管" else if (policy.managementAppBound) "保存" else "绑定并接管",
                 current.venueName,
-                if (bound) "管理端已接管这些设置。" else "管理端已解除对这些设置的接管。"
+                if (!bound) "管理端已解除对这些设置的接管。" else if (policy.managementAppBound) "设置已保存。" else "管理端已接管这些设置。"
             ),
             setOf(POLICY_KEY),
             close
@@ -757,7 +767,8 @@ private fun PolicyPage(state: ManagementState, overview: ManagementOverview) {
             PageNote("请先将现场终端更新到支持管理端接管的版本。")
             return@FullPage
         }
-        if (!overview.capabilities.terminalPolicyEdit) NoticeBox(null, "当前管理令牌没有修改这项设置的权限。", NoticeTone.WARNING)
+        if (!overview.capabilities.terminalPolicyEdit) NoticeBox(null, "当前管理身份没有修改这项设置的权限。", NoticeTone.WARNING)
+        else if (!overview.terminalOnline) NoticeBox(null, "现场终端暂时离线。", NoticeTone.WARNING)
         RowGroup(top = 14.dp) {
             SwitchRow(
                 "允许线上登记",
@@ -792,7 +803,8 @@ private fun PolicyPage(state: ManagementState, overview: ManagementOverview) {
                 enabled = editable && !pending
             ) { draft = draft.copy(oneBotSyncEnabled = it) }
         }
-        PageNote("绑定后，现场终端不能修改以上设置；在现场终端调整等待顺序不受影响。")
+        PageNote("接管后，以上设置只能在管理端修改。现场终端仍可调整等待顺序。")
+        if (policy.managementAppBound && changed) PageNote("解除接管时，未保存的修改会被舍弃。")
     }
 }
 
@@ -801,50 +813,62 @@ private fun PolicyPage(state: ManagementState, overview: ManagementOverview) {
 @Composable
 private fun CapabilitiesPage(state: ManagementState, overview: ManagementOverview) {
     val capabilities = overview.capabilities
+    fun permission(allowed: Boolean) = if (allowed) "允许" else "不可用"
+    fun controlled(allowed: Boolean, needsSettings: Boolean = true) = when {
+        !allowed || !overview.terminalPolicy.supported || (needsSettings && !overview.terminalSettings.supported) -> "不可用"
+        !overview.terminalPolicy.managementAppBound -> "需接管"
+        else -> "允许"
+    }
     FullPage(title = "管理权限", onBack = { state.back() }) {
-        CapabilityGroup(
-            "登记排队",
-            listOf(
-                "查看完整队列" to capabilities.queueReadAll,
-                "编辑所有登记" to capabilities.queueEditAll,
-                "调整等待顺序" to capabilities.queueReorder,
-                "开启或关闭登记排队" to capabilities.registrationControl,
-                "修改营业时间" to capabilities.businessHoursEdit,
-                "修改共同游玩预览" to capabilities.commonPlayPreviewEdit
-            )
-        )
-        CapabilityGroup(
-            "机台",
-            listOf(
-                "停止或恢复使用机台" to capabilities.machineStatusEdit,
-                "修改机台和机台分组" to capabilities.machineConfigurationEdit,
-                "修改一对机台" to capabilities.pairedMachineQueueEdit
-            )
-        )
-        CapabilityGroup(
-            "玩家资料",
-            listOf(
-                "查看私有玩家资料" to capabilities.profileReadPrivate,
-                "编辑所有玩家资料" to capabilities.profileEditAll,
-                "删除玩家资料" to capabilities.profileDelete,
-                "修改玩家密码" to capabilities.profileResetPassword
-            )
-        )
-        CapabilityGroup(
-            "设置与操作日志",
-            listOf(
-                "修改由管理端接管的设置" to capabilities.terminalPolicyEdit,
-                "查看操作日志" to capabilities.auditRead
-            )
-        )
+        CapabilityGroup("排队操作", listOf(
+            "查看完整队列" to permission(capabilities.queueReadAll),
+            "编辑所有登记" to permission(capabilities.queueEditAll),
+            "调整等待顺序" to permission(capabilities.queueReorder),
+            "批量创建临时登记" to permission(capabilities.batchTemporaryRegistrations),
+            "单人游玩允许后方的登记越过" to permission(capabilities.allowsPassingEdit),
+            "固定组合允许后方的登记越过" to permission(capabilities.fixedPairPassingEdit)
+        ))
+        CapabilityGroup("登记排队", listOf(
+            "开启或关闭登记排队" to controlled(capabilities.registrationControl),
+            "修改营业时间" to controlled(capabilities.businessHoursEdit),
+            "修改共同游玩预览" to controlled(capabilities.commonPlayPreviewEdit)
+        ))
+        CapabilityGroup("机台", listOf(
+            "停止或恢复使用机台" to controlled(capabilities.machineStatusEdit),
+            "修改机台和机台分组" to controlled(capabilities.machineConfigurationEdit),
+            "修改一对机台" to controlled(capabilities.pairedMachineQueueEdit)
+        ))
+        CapabilityGroup("玩家资料", listOf(
+            "查看私有玩家资料" to permission(capabilities.profileReadPrivate),
+            "创建玩家资料" to permission(capabilities.profileCreate),
+            "编辑所有玩家资料" to permission(capabilities.profileEditAll),
+            "修改 QQ 号" to permission(capabilities.profileQqEdit),
+            "删除玩家资料" to controlled(capabilities.profileDelete, false)
+        ))
+        CapabilityGroup("账户与登录", listOf(
+            "修改玩家密码" to permission(capabilities.profileResetPassword),
+            "在所有设备上退出登录" to permission(capabilities.playerAccountSignOut),
+            "解除玩家账户绑定" to permission(capabilities.playerAccountUnbind)
+        ))
+        CapabilityGroup("现场终端", listOf(
+            "修改由管理端接管的设置" to permission(capabilities.terminalPolicyEdit),
+            "修改机厅与终端名称" to permission(capabilities.venueNamesEdit),
+            "修改界面大小" to permission(capabilities.terminalSizeEdit),
+            "让现场终端检查更新" to permission(capabilities.terminalUpdateCheck),
+            "查看等待执行的操作" to permission(capabilities.commandQueue)
+        ))
+        CapabilityGroup("操作日志", listOf(
+            "查看操作日志" to permission(capabilities.auditRead),
+            "回溯排队状态" to permission(capabilities.queueRollback)
+        ))
     }
 }
 
 @Composable
-private fun CapabilityGroup(title: String, entries: List<Pair<String, Boolean>>) {
+private fun CapabilityGroup(title: String, entries: List<Pair<String, String>>) {
     SectionLabel(title)
     RowGroup {
-        entries.forEachIndexed { index, (label, on) ->
+        entries.forEachIndexed { index, (label, status) ->
             if (index > 0) RowDivider()
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp),
@@ -852,8 +876,8 @@ private fun CapabilityGroup(title: String, entries: List<Pair<String, Boolean>>)
             ) {
                 Text(label, color = PrimaryText, fontSize = QueueTextSize.Control, modifier = Modifier.weight(1f))
                 Text(
-                    if (on) "已开启" else "已关闭",
-                    color = if (on) OnlineRegistrationStatusColor else TertiaryText,
+                    status,
+                    color = if (status == "允许") OnlineRegistrationStatusColor else TertiaryText,
                     fontSize = QueueTextSize.Control
                 )
             }

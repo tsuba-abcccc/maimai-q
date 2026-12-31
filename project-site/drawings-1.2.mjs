@@ -64,7 +64,7 @@ const profileRow = (y, name, g, line, letter, fill, o = {}) => avatar(42, y + 33
 const scanSelect = () => page(636,
   back() + heading(70, '加入排队') + kindChip(112, 70) + steps(104, 0) +
   R(16.5, 124.5, 357, 47, 12, C.card, C.blue, 2) + T(30, 148, 'Mi', 16) + R(48, 136, 1.5, 24, 0, C.blue) + I('close', 352, 148, 16, Q.tert, 2) +
-  T(16, 192, '输入昵称，或完整的 QQ 号、玩家编号，搜索本人的玩家资料。', 12, { c: Q.muted }) +
+  T(16, 192, '输入昵称，或完整的 QQ 号、玩家编号，搜索你的玩家资料。', 12, { c: Q.muted }) +
   listBox(16, 210, 358, 198) + profileRow(210, 'Mika', '♀', '允许他人加入·玩家编号 911123', 'M', '#5E5CE6') + L(74, 276, 374, 276, Q.line) +
   profileRow(276, 'Mikan', '', '每次询问·玩家编号 520337', 'M', '#FF9500') + L(74, 342, 374, 342, Q.line) +
   profileRow(342, 'Miki', '♂', '需要补全玩家资料', 'M', '#34C759', { warn: true }) +
@@ -89,7 +89,7 @@ const scanClosed = () => page(420,
   back('返回队列') + heading(70, '加入排队') + kindChip(112, 70) +
   status(16, 96, 358, 66, 'warn', '现场当前未使用登记排队', ['已经在排队的登记不受影响。'], { small: true }) +
   R(16.5, 176.5, 357, 196, 16, C.card, Q.sep) + T(30, 204, '已有线上登记', 17, { w: 600 }) + T(30, 230, '已有线上登记的玩家，登录玩家账户后即可完成签', 14, { c: Q.muted }) + T(30, 251, '到。', 14, { c: Q.muted }) +
-  primary(30, 270, 330, '登录并签到', { icon: 'checkin' }) + T(30, 346, '还没有玩家账户时，请在现场终端点按本人的登记。', 12, { c: Q.muted }))
+  primary(30, 270, 330, '登录并签到', { icon: 'checkin' }) + T(30, 346, '还没有玩家账户时，请在现场终端点按你的登记。', 12, { c: Q.muted }))
 
 // 现场签到已完成.
 const checkedIn = () => page(380,

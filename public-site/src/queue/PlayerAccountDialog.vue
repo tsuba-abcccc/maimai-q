@@ -930,13 +930,13 @@ onMounted(() => {
           <button class="q-li account-switch-row" type="button" role="switch"
             :aria-checked="profileDraft.terminal_editing_allowed ? 'true' : 'false'"
             @click="profileDraft.terminal_editing_allowed = !profileDraft.terminal_editing_allowed">
-            <span class="q-li-main"><b>允许现场终端编辑资料</b><span>关闭后，在现场终端编辑资料前，须由本人扫码认证。如需修改 QQ 号，请在移动设备上登录玩家账户。</span></span>
+            <span class="q-li-main"><b>允许现场终端编辑资料</b><span>关闭后，在现场终端编辑资料前，须由本人扫码认证。</span></span>
             <span class="q-switch" :class="{ 'is-on': profileDraft.terminal_editing_allowed }" aria-hidden="true"></span>
           </button>
           <button v-if="profileDraft.terminal_operation_allowed !== undefined" class="q-li account-switch-row" type="button" role="switch"
             :aria-checked="profileDraft.terminal_operation_allowed ? 'true' : 'false'"
             @click="profileDraft.terminal_operation_allowed = !profileDraft.terminal_operation_allowed">
-            <span class="q-li-main"><b>允许现场终端操作登记</b><span>关闭后，在现场终端更改游玩偏好、转至其他机台、延后游玩或退出排队前，须由本人扫码认证，固定组合中的任一名玩家均可认证。现场终端无法连接服务端时，仍可直接操作登记。</span></span>
+            <span class="q-li-main"><b>允许现场终端操作登记</b><span>关闭后，在现场终端更改游玩偏好、转至其他机台、延后游玩或退出排队前，须由本人扫码认证。固定组合中的任一名玩家均可认证。现场终端无法连接服务端时，仍可直接操作登记。</span></span>
             <span class="q-switch" :class="{ 'is-on': profileDraft.terminal_operation_allowed }" aria-hidden="true"></span>
           </button>
         </div>
@@ -1001,6 +1001,7 @@ onMounted(() => {
 .account-chev { flex: none; color: var(--q-tert); }
 .account-chev.is-expanded { transform: rotate(90deg); }
 .account-visits { margin-bottom: 14px; }
+.account-visits .q-choice b, .account-switch-row b { text-wrap: balance; }
 .account-visits .q-value { flex: 0 1 auto; max-width: 45%; text-align: right; }
 @media (max-width: 359px) {
   .account-visits > .q-li { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; }
@@ -1009,7 +1010,10 @@ onMounted(() => {
 }
 .account-visits [role="radiogroup"] { border-top: 1px solid var(--q-line); }
 /* A row with a switch: the switch on the right, centred on the row. */
-.account-switch-row { gap: 16px; }
+.account-switch-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+.account-switch-row .q-li-main { display: contents; }
+.account-switch-row .q-li-main > span { grid-column: 1 / -1; margin: 0; }
+.account-switch-row .q-switch { grid-column: 2; grid-row: 1; }
 p.q-label { margin-bottom: 6px; }
 .account-change-qq { min-height: 44px; padding: 0 14px; font-size: var(--fs-control); font-weight: 500; }
 .account-forgot { display: block; margin-top: 10px; min-height: 32px; font-weight: 500; }

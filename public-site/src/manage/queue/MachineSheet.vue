@@ -2,6 +2,7 @@
 // 机台菜单 (ManagementMachineSheet; mockup m_machine_sheet): the machine's facts, 机台操作 and its
 // confirmations. Every machine operation confirms first; a grey button says why in a sheet over
 // this one.
+import { takeoverReason, reorderReason } from '../operationAccess.js'
 import DotText from '../../queue/DotText.vue'
 import { computed, ref } from 'vue'
 import AppSheet from '../components/AppSheet.vue'
@@ -36,6 +37,7 @@ const machine = computed(() => props.scope.machine(props.sheet.machineId))
 const all = computed(() => (machine.value ? [...machine.value.playing, ...machine.value.waiting] : []))
 const changed = computed(() => {
   if (!machine.value) return true
+  if (['stop', 'resume'].includes(step.value) && takeoverReason(props.scope.overview, props.scope.overview.capabilities.machineStatusEdit, true)) return true
   if (step.value !== 'clear') return false
   const ids = new Set(all.value.map((registration) => registration.registrationId))
   const pinned = clearPinned.value
@@ -72,17 +74,15 @@ const buttons = computed(() => {
   const running = edit || (current.operational ? '' : QUEUE_MACHINE_STOPPED_REASON)
   // The state shown is the overview's: while a stop or a resume is with the terminal, the
   // button does not offer it again (or its opposite) on the old state.
-  let statusReason = ''
-  if (!capabilities.machineStatusEdit) statusReason = '当前管理身份没有更改机台使用状态的权限。'
-  else if (state.pending.some((operation) => operation.keys.includes(current.id) && ['停止使用', '恢复正常使用'].includes(operation.label.operation))) {
+  let statusReason = takeoverReason(props.scope.overview, capabilities.machineStatusEdit, true)
+  if (!statusReason && state.pending.some((operation) => operation.keys.includes(current.id) && ['停止使用', '恢复正常使用'].includes(operation.label.operation))) {
     statusReason = QUEUE_WAITING_REASON
   }
   const everyone = [...current.playing, ...current.waiting]
   return [
     {
       title: '调整等待顺序',
-      reason: !capabilities.queueReorder ? QUEUE_NO_EDIT_REASON
-        : current.waitingPositions.length < 2 ? '等待位置少于 2 个，不需要调整顺序。' : '',
+      reason: reorderReason(capabilities, current.waiting.length),
       action: () => {
         props.scope.close()
         open({ kind: 'reorder', machineId: current.id })

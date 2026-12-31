@@ -213,6 +213,8 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
     val capabilities = overview.capabilities
     val pending = state.isPending(profile.id)
     val editable = capabilities.profileEditAll && !pending
+    val deleteReason = overview.takeoverReason(capabilities.profileDelete)
+    val deletable = deleteReason == null && !pending
     var deleteVisible by remember { mutableStateOf(false) }
     var signOutVisible by remember { mutableStateOf(false) }
     var unbindVisible by remember { mutableStateOf(false) }
@@ -245,14 +247,13 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
                     fontSize = QueueTextSize.CardTitle,
                     fontWeight = FontWeight.SemiBold,
                     lineHeight = 22.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f, fill = false).alignByBaseline()
                 )
                 GenderMark(profile.gender, QueueTextSize.CardTitle)
             }
-            Text(
-                joinDetail(profile.publicPlayerId?.let { "玩家编号 $it" }.orEmpty(), "资料第 ${profile.profileRevision} 版"),
+            if (profile.publicPlayerId != null) Text(
+                "玩家编号 ${profile.publicPlayerId}",
                 color = SecondaryText,
                 fontSize = QueueTextSize.Caption,
                 lineHeight = 18.sp,
@@ -303,7 +304,7 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
                 VenueVisitVisibility.FULL -> "完整机厅使用情况"
             }
             RowGroup {
-                ProfileDetailRow("公开机厅到访情况", current, editable) { expanded = !expanded }
+                ProfileDetailRow("公开机厅到访情况", current, editable, expanded = expanded) { expanded = !expanded }
             }
             if (expanded) {
                 fun select(value: VenueVisitVisibility) {
@@ -409,7 +410,6 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
         }
 
         RowGroup {
-            val deletable = capabilities.profileDelete && !pending
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = deletable) { deleteVisible = true },
                 contentAlignment = Alignment.Center
@@ -417,6 +417,7 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
                 Text("删除玩家资料", color = if (deletable) Destructive else TertiaryText, fontSize = QueueTextSize.Control)
             }
         }
+        deleteReason?.let { PageNote(it) }
         Spacer(Modifier.height(8.dp))
     }
 
@@ -427,6 +428,8 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
             SheetNotice("此操作无法撤销。", danger = true)
             SheetActions(
                 confirmText = "删除玩家资料",
+                enabled = deletable,
+                disabledReason = deleteReason,
                 onConfirm = {
                 deleteVisible = false
                 state.track(
@@ -935,9 +938,9 @@ private fun Modifier.profileListSlice(first: Boolean, last: Boolean, bordered: B
 
 /** A row of a group as [DetailRow], grey and not tappable while [enabled] is false. */
 @Composable
-private fun ProfileDetailRow(label: String, value: String, enabled: Boolean, onClick: () -> Unit) {
+private fun ProfileDetailRow(label: String, value: String, enabled: Boolean, expanded: Boolean = false, onClick: () -> Unit) {
     if (enabled) {
-        DetailRow(label, value, onClick = onClick)
+        DetailRow(label, value, expanded = expanded, onClick = onClick)
         return
     }
     Row(

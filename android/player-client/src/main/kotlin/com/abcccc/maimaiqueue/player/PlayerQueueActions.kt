@@ -556,9 +556,9 @@ object PlayerQueueActions {
             }
             else -> null
         }
-        val hasAdjustableWaitingPositions = !isPlaying && ownPosition != null && ownWaitingPositions(machine).size >= 2
+        val hasAdjustableWaitingPositions = machine.operational && !isPlaying && ownPosition != null && ownWaitingPositions(machine).size >= 2
         if (hasAdjustableWaitingPositions) {
-            val terminalOrderDescription = "只能在现场终端上拖动等待位置的标题，即可交换它们的先后。"
+            val terminalOrderDescription = "在现场终端上拖动等待位置的标题，可交换两个位置的先后。"
             correction = correction?.copy(secondaryDescription = terminalOrderDescription)
                 ?: CorrectionPart(
                     action = ADJUST_WAITING_ORDER,
@@ -648,7 +648,7 @@ object PlayerQueueActions {
                 description = "如果现场已有两名玩家共同游玩，但屏幕上的$playingName 中只有一份登记，可将这份登记补入其中。",
                 enabled = open && !stopped,
                 secondaryDescription = "或者在现场终端上调整这份登记在等待顺序中的先后。".takeIf {
-                    waitingRegistrationCount(machine) >= 2
+                    machine.operational && waitingRegistrationCount(machine) >= 2
                 }
             )
             !registration.onlineRegistrationPendingCheckIn -> orderAdjustmentPart(machine)
@@ -719,7 +719,7 @@ object PlayerQueueActions {
             )
             canMoveIntoPlaying(machine, registration, extras) -> onlyOnTerminalPart(machine, MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND).copy(
                 secondaryDescription = "或者在现场终端上调整这份登记在等待顺序中的先后。".takeIf {
-                    waitingRegistrationCount(machine) >= 2
+                    machine.operational && waitingRegistrationCount(machine) >= 2
                 }
             )
             else -> view.correction ?: orderAdjustmentPart(machine)

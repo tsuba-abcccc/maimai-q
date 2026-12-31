@@ -1,3 +1,4 @@
+import { takeoverReason } from '../operationAccess.js'
 // The helpers of the machine menu and the round sheets (the top-level management* functions of
 // ManagementQueueMachineSheets.kt, the prefix dropped), with the terminal's wording they use.
 import * as api from '../api.js'
@@ -50,7 +51,7 @@ export const MAX_MACHINE_STOP_REASON_DETAIL_CHARACTERS = 40
 /** Stops or resumes [machine] through the terminal (updateMachineStatus), with the banners (ManagementState.sendQueueMachineStatus). */
 export function sendQueueMachineStatus(machine, operational, reason, detail) {
   const current = state.overview
-  if (!current) return null
+  if (!current || takeoverReason(current, current.capabilities.machineStatusEdit, true)) return null
   return track(
     {
       operation: operational ? '恢复正常使用' : '停止使用',

@@ -16263,7 +16263,7 @@ private fun MachineLane(
                 )
                 queue.waiting.isNotEmpty() ->
                     SmallActionButton(
-                        "进入${playingPositionName(machineId)}",
+                        "进入游玩位置",
                         onEnterPlaying,
                         enabled = queue.firstAvailableWaitingPositionIndex() != null,
                         disabledReason = "当前没有可以进入游玩位置的登记。",
@@ -22434,7 +22434,7 @@ private fun PositionActions(
         queue.playingStartedAtMillis
     )
     // On a stopped machine registrations can still be removed or moved to another machine.
-    val stoppedActionReason = "当前机台已停止使用，恢复正常使用前只能移除登记或转至其他机台。"
+    val stoppedActionReason = "当前机台已停止使用，暂不能执行这项操作。"
     val isFixedPair = registrations.size == 2 &&
         registrations[0].fixedPartnerKey == registrations[1].key &&
         registrations[1].fixedPartnerKey == registrations[0].key
@@ -22497,7 +22497,7 @@ private fun PositionActions(
             )
             selection.isPlayingPosition -> add(
                 MenuAction(
-                    "进入$playingPositionLabel",
+                    "进入游玩位置",
                     if (machineOperational) {
                         "将第一个可以进入游玩位置的等待位置移入$playingPositionLabel。"
                     } else {
@@ -23474,7 +23474,7 @@ internal fun noShowUnavailableReason(
     registrations: List<Registration>,
     canReportNoShow: Boolean
 ): String? = when {
-    !machineOperational -> "当前机台已停止使用，恢复正常使用前只能移除登记或转至其他机台。"
+    !machineOperational -> "当前机台已停止使用，暂不能执行这项操作。"
     registrations.any { it.requiresOnSiteCheckIn || it.absenceStatus != QueueAbsenceStatus.NONE } ->
         unavailableNoShowExplanation(registrations)
     !canReportNoShow && registrations.size > 1 -> "现在还未轮到这个位置中的玩家游玩，不能记录为未到场。"

@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -37,7 +38,7 @@ import com.abcccc.maimaiqueue.Text
 
 /** A row of a group (.dr): its name, the value in grey (in blue when it asks for attention, [notice]) and “›”. */
 @Composable
-fun DetailRow(label: String, value: String, notice: Boolean = false, onClick: () -> Unit) {
+fun DetailRow(label: String, value: String, notice: Boolean = false, expanded: Boolean = false, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick).padding(start = 14.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -49,7 +50,7 @@ fun DetailRow(label: String, value: String, notice: Boolean = false, onClick: ()
                 Text(value, color = if (notice) SystemBlue else SecondaryText, fontSize = 15.sp, textAlign = TextAlign.End)
             }
         }
-        RowChevron(18.dp)
+        Box(Modifier.rotate(if (expanded) 90f else 0f)) { RowChevron(18.dp) }
     }
 }
 
@@ -95,7 +96,7 @@ fun SwitchRow(
                 color = if (errorText) NoShowStatusColor else SecondaryText,
                 fontSize = 11.sp,
                 lineHeight = 16.5.sp,
-                modifier = Modifier.padding(top = 3.dp, end = 56.dp)
+                modifier = Modifier.padding(top = 3.dp)
             )
         }
     }

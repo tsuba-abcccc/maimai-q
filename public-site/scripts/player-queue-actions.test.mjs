@@ -211,7 +211,7 @@ test('waiting registration order correction keeps the terminal alternative', () 
   const position = positionActions({ access, machine, registrations: machine.waitingPositions[1].registrations,
     isPlaying: false, extras: new Map(), nowMillis: Date.now(), terminalOnline: true, busy: false })
   assert.equal(position.correction.onlyOnTerminal, true)
-  assert.equal(position.correction.description, '只能在现场终端上拖动等待位置的标题，即可交换它们的先后。')
+  assert.equal(position.correction.description, '在现场终端上拖动等待位置的标题，可交换两个位置的先后。')
 
   const single = {
     ...machine,
@@ -231,4 +231,29 @@ test('waiting registration order correction keeps the terminal alternative', () 
     extras: new Map(), nowMillis: Date.now(), terminalOnline: true, busy: false })
   assert.equal(pairActions.correction.onlyOnTerminal, true)
   assert.equal(pairActions.correction.description, '只能在现场终端上调整这份登记在等待顺序中的先后。')
+})
+
+test('停用机台的等待位置和登记不再追加换序指引', () => {
+  const reg = registrationId => ({ registrationId, displayId: registrationId, preference: 'OPEN_TO_JOIN' })
+  const nowMillis = 1800000000000
+  const machine = {
+    id: 'A', name: '机台 A', capacity: 2, operational: false, playing: [reg('p')],
+    waitingPositions: ['a', 'b', 'c'].map(id => ({ registrations: [reg(id)] })),
+    playingStartedAt: nowMillis - 45 * 60000
+  }
+  const access = { allowed: true, registrationId: 'a', operations: ['MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND'] }
+  const base = { access, machine, isPlaying: false, extras: new Map(), nowMillis, terminalOnline: true, busy: false }
+  for (const { registrations } of machine.waitingPositions) {
+    const actions = positionActions({ ...base, registrations })
+    const cells = operationBandItems({ actions, kind: 'position', machine, registrations })
+    assert.doesNotMatch(JSON.stringify(cells), /拖动等待位置|调整这份登记/)
+    if (registrations[0].registrationId !== 'a') {
+      assert.equal(cells.at(-1).icon, null)
+      assert.equal(cells.at(-1).button.enabled, false)
+      assert.match(cells.at(-1).description, /停止使用/)
+    }
+    const details = registrationActions({ ...base, registration: registrations[0] })
+    assert.doesNotMatch(JSON.stringify(details), /或者在现场终端/)
+  }
+  assert.doesNotMatch(JSON.stringify(ownActions({ ...base, registration: machine.waitingPositions[0].registrations[0] })), /或者在现场终端/)
 })

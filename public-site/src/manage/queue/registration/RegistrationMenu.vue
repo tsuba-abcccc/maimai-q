@@ -1,4 +1,5 @@
 <script setup>
+import { reorderReason as orderReason } from '../../operationAccess.js'
 // The registration menu as the terminal's and the management app's (RegistrationMenu of
 // ManagementQueueSheets.kt, 2026-12-22): the top area tinted while an online registration awaits
 // check-in or after a no-show; the nickname, dashed where a tap edits it, and › to the player
@@ -263,7 +264,7 @@ const bandCells = computed(() => {
   // Waiting-order editing remains available on a stopped machine. The machine menu and the
   // existing reorder page already allow it, and the stop notice still governs the other queue
   // operations in this registration menu.
-  const reorderReason = props.scope.canEdit ? null : QUEUE_NO_EDIT_REASON
+  const reorderReason = orderReason(props.scope.overview.capabilities, props.machine.waiting.length) || null
   const canAdjustWaitingOrder = props.machine.waiting.length >= 2
   const noOrderAdjustmentDescription = '等待中的登记少于 2 份，不需要调整顺序。'
   const reason = props.rules.noShowReason

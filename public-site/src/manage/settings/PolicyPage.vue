@@ -25,7 +25,7 @@ const base = rememberSettingsBase(
   (latest) => { draft.value = copyOf(latest.terminalPolicy) }
 )
 const policy = computed(() => base.value.terminalPolicy)
-const editable = computed(() => overview.value.capabilities.terminalPolicyEdit && policy.value.supported && canOperate())
+const editable = computed(() => overview.value.capabilities.terminalPolicyEdit && policy.value.supported && overview.value.terminalOnline && canOperate())
 const pending = computed(() => isPending(POLICY_KEY))
 const changed = computed(() => !sameValue(draftAgainst(policy.value), policy.value))
 const close = rememberPageCloser()
@@ -40,14 +40,14 @@ function set(name, value) {
 
 function submit(bound) {
   const current = state.overview
-  if (!current) return
-  const sent = { ...draft.value }
+  if (!current || !editable.value || pending.value) return
+  const sent = bound ? draft.value : policy.value
   const from = base.value
   track(
     {
-      operation: bound ? '接管设置' : '解除接管',
+      operation: !bound ? '解除接管' : policy.value.managementAppBound ? '保存' : '绑定并接管',
       subject: current.venueName,
-      success: bound ? '管理端已接管这些设置。' : '管理端已解除对这些设置的接管。'
+      success: !bound ? '管理端已解除对这些设置的接管。' : policy.value.managementAppBound ? '设置已保存。' : '管理端已接管这些设置。'
     },
     [POLICY_KEY],
     close,
@@ -74,6 +74,7 @@ function submit(bound) {
     </template>
     <template v-else>
       <NoticeBox v-if="!overview.capabilities.terminalPolicyEdit" :text="NO_PERMISSION" tone="warning" />
+      <NoticeBox v-else-if="!overview.terminalOnline" text="现场终端暂时离线。" tone="warning" />
       <RowGroup :top="14">
         <SwitchRow title="允许线上登记" :checked="draft.allowOnlineRegistration" :enabled="editable && !pending"
           :description="draft.allowOnlineRegistration
@@ -91,7 +92,8 @@ function submit(bound) {
             : 'QQ Bot 无法读取队列或修改资料，也不会补发关闭期间产生的通知。'"
           @change="set('oneBotSyncEnabled', $event)" />
       </RowGroup>
-      <PageNote text="绑定后，现场终端不能修改以上设置；在现场终端调整等待顺序不受影响。" />
+      <PageNote text="接管后，以上设置只能在管理端修改。现场终端仍可调整等待顺序。" />
+      <PageNote v-if="policy.managementAppBound && changed" text="解除接管时，未保存的修改会被舍弃。" />
     </template>
     <template v-if="policy.supported" #bottom>
       <BarButton :text="policy.managementAppBound ? '保存' : '绑定并接管'"

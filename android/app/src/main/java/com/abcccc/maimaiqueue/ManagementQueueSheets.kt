@@ -179,7 +179,7 @@ internal fun ManagementQueueSheetChanged(scope: ManagementQueueSheetScope) {
 internal const val MANAGEMENT_QUEUE_SHEET_CHANGED = "队列位置、组内登记或登记状态已发生变化，请重新选择后再操作。"
 
 /** The terminal's stopped-machine sentence of the position menu and the machine's operations. */
-internal const val MANAGEMENT_QUEUE_MACHINE_STOPPED_REASON = "当前机台已停止使用，恢复正常使用前只能移除登记或转至其他机台。"
+internal const val MANAGEMENT_QUEUE_MACHINE_STOPPED_REASON = "当前机台已停止使用，暂不能执行这项操作。"
 
 /**
  * The same in the registration menu: an online registration that has not checked in cannot
@@ -752,7 +752,7 @@ private fun RegistrationMenu(
         // Waiting-order editing remains available on a stopped machine. The machine menu and the
         // existing reorder page already allow it, while the stop reason still applies to the
         // other queue operations in this registration menu.
-        val reorderReason = if (scope.canEdit) null else MANAGEMENT_QUEUE_NO_EDIT_REASON
+        val reorderReason = if (scope.overview.capabilities.queueReorder) null else MANAGEMENT_QUEUE_NO_EDIT_REASON
         val canAdjustWaitingOrder = machine.waiting.size >= 2
         val noOrderAdjustmentDescription = "等待中的登记少于 2 份，不需要调整顺序。"
         val playingLabel = managementPositionName(machine, null)

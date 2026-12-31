@@ -164,10 +164,11 @@ svg.m-icon { display: block; flex: none; }
 .m-group::after, .m-choice-box::after, .m-menu-log::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--sep); pointer-events: none; }
 .m-group > * + *:not(.m-no-divider)::before { content: ""; position: absolute; left: var(--m-divider-inset, 14px); right: 0; top: 0; height: 1px; background: var(--hair); pointer-events: none; }
 .m-detail-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 0 8px 0 14px; font-size: 12.9px; text-align: left; }
-.m-detail-row-label { flex: none; max-width: 60%; color: var(--text); }
+.m-detail-row[aria-expanded="true"] .m-chevron { transform: rotate(90deg); }
+.m-detail-row-label { text-wrap: balance; flex: none; max-width: 60%; color: var(--text); }
 .m-detail-row-label.is-blue { color: var(--blue); }
 .m-detail-row-label.is-danger { color: var(--red); }
-.m-detail-row-value { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--text2); text-align: right; padding: 6px 0; }
+.m-detail-row-value { flex: 1; min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--text2); text-align: right; padding: 6px 0; }
 .m-detail-row-value.is-dark { color: var(--text); }
 .m-detail-row .m-chevron { color: var(--faint); }
 .m-detail-row.is-off .m-detail-row-label, .m-detail-row.is-off .m-detail-row-value { color: var(--text3); }
@@ -180,7 +181,7 @@ svg.m-icon { display: block; flex: none; }
 .m-switch-row-top { display: flex; align-items: center; gap: 10px; font-size: 12.9px; }
 .m-switch-row-top > span:first-child { flex: 1; }
 .m-switch-row.is-disabled .m-switch-row-top > span:first-child { color: var(--text3); }
-.m-switch-row-text { font-size: 9.46px; color: var(--text2); line-height: 16.5px; margin-top: 3px; padding-right: 56px; }
+.m-switch-row-text { font-size: 9.46px; color: var(--text2); line-height: 16.5px; margin-top: 3px; }
 .m-switch-row-text.is-error { color: var(--noshow); }
 /* A radio row as the terminal's list row (DialogChoiceList), at 86 %: one radio everywhere (延后游玩). */
 .m-radio-row { display: flex; align-items: center; gap: 10.32px; width: 100%; min-height: 44px; padding: 10.32px 13.76px 10.32px 12.04px; text-align: left; }

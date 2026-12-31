@@ -83,7 +83,7 @@ export function phoneGuide({ figure, esc }) {
   const steps = (list, up) => list.map(([title, text, ...groups], i) => `<section class="pstep"><h2><i class="num">${i + 1}</i>${esc(title)}</h2>${
     text.map((t) => `<p>${t}</p>`).join('')}${groups.map((g) => pictures(g, up)).join('')}</section>`).join('')
   return (up) => `<article class="article phone"><p class="kind">使用指南</p><h1>在手机上使用 maimai Q</h1><p class="when">把网页端添加到主屏幕，或者安装安卓移动端。</p>
-<div class="body"><p>在手机上可以随时查看机厅的队列和预计等待时间，管理本人的登记，并在排队期间接收通知。iPhone 可以把机厅的网页端添加到主屏幕，像应用一样打开；安卓手机推荐安装移动端。</p>
+<div class="body"><p>在手机上可以随时查看机厅的队列和预计等待时间，管理你的登记，并在排队期间接收通知。iPhone 可以把机厅的网页端添加到主屏幕，像应用一样打开；安卓手机推荐安装移动端。</p>
 <nav class="seg pick" aria-label="手机的系统"><a href="#iphone" class="on">iPhone</a><a href="#android">安卓手机</a></nav>
 <div id="iphone-part" class="ppart"><h2 class="ptitle">iPhone：把网页端添加到主屏幕</h2>${steps(IPHONE, up)}</div>
 <div id="android-part" class="ppart"><h2 class="ptitle">安卓手机：安装移动端</h2><p>移动端是给玩家用的安卓应用。它会在通知栏常驻显示你的位置和预计游玩时间，也会在即将轮到和签到时限将到时提醒你。网页端开启推送后也能收到这些提醒。</p>${steps(ANDROID, up)}

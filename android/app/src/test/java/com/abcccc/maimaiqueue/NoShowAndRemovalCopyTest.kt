@@ -63,7 +63,7 @@ class NoShowAndRemovalCopyTest {
         // Usable: no reason, the button shows its explanation.
         assertEquals(null, noShowUnavailableReason(true, one, canReportNoShow = true))
         assertEquals(
-            "当前机台已停止使用，恢复正常使用前只能移除登记或转至其他机台。",
+            "当前机台已停止使用，暂不能执行这项操作。",
             noShowUnavailableReason(false, one, canReportNoShow = true)
         )
         assertEquals(

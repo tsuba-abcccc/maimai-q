@@ -170,15 +170,17 @@ const update=()=>sheet(500,title(20,554,'发现新版本 '+version,22)+
   button(16,676,358,52,'下载更新')+mid(195,763,'暂不更新',15,C.blue))
 const toggle=(x,y)=>R(x,y-13,46,26,13,C.blue)+circle(x+33,y,10,C.card)
 function profile(){
-  const settings=[['昵称和性别','Mika·不愿透露'],['QQ 号','10001000·仅现场终端显示'],['默认游玩偏好',open],['排队通知','已开启：全部 4 项']]
+  const settings=[['昵称和性别','Mika·不愿透露'],['QQ 号','10001000·仅现场终端显示'],['默认游玩偏好',open]]
   return phone(800,I('profile',32,41,25,C.text)+title(55,41,'玩家资料',26)+R(16,86,358,104,17,C.card)+avatar(65,138,34)+
     circle(90,161,14,C.blue)+I('pencil',90,161,14,C.card)+title(119,126,'Mika',19)+note(173,126,'#911123',14)+note(119,151,'QQ 号 10001000')+
-    title(30,217,'资料',13,C.sec)+R(16,236,358,216,16,C.card)+settings.map(([name,value],i)=>{
+    title(30,217,'资料与偏好',13,C.sec)+R(16,236,358,162,16,C.card)+settings.map(([name,value],i)=>{
       const y=263+i*54
       return (i?L(31,y-27,359,y-27):'')+title(31,y,name,15)+end(334,y,value,12)+chevron(350,y)
     }).join('')+
-    title(30,483,'移动端',13,C.sec)+R(16,502,358,82,16,C.card)+title(31,529,'排队期间在这台手机上提醒',15)+
-    note(31,555,'在现场终端创建的登记，打开一次移动端后开始提醒。',10.5)+toggle(312,541)+
+    title(30,429,'通知与提醒',13,C.sec)+R(16,448,358,136,16,C.card)+
+    title(31,475,'排队通知',15)+end(334,475,'已开启：全部 4 项',12)+chevron(350,475)+L(31,502,359,502)+
+    title(31,529,'排队期间在这台手机上提醒',15)+toggle(312,529)+
+    note(31,557,'在现场终端创建的登记，打开一次移动端后开始提醒。',12)+
     title(30,614,'隐私与权限',13,C.sec)+R(16,633,358,58,16,C.card)+title(31,662,'公开机厅到访情况',15)+
     end(334,662,'完整机厅使用情况',12)+chevron(350,662)+nav(2))
 }

@@ -60,6 +60,12 @@ internal fun ManagementMachineSheet(scope: ManagementQueueSheetScope, machineId:
     var clearPinned by remember(machineId) { mutableStateOf<Set<String>?>(null) }
     val toMenu = { step = MachineStep.MENU }
     val all = machine.playing + machine.waiting
+    if ((step == MachineStep.STOP || step == MachineStep.RESUME) &&
+        scope.overview.takeoverReason(scope.overview.capabilities.machineStatusEdit, needsSettings = true) != null
+    ) {
+        ManagementQueueSheetChanged(scope)
+        return
+    }
     if (step == MachineStep.CLEAR && clearPinned != all.map { it.registrationId }.toSet()) {
         ManagementQueueSheetChanged(scope)
         return
@@ -174,8 +180,7 @@ private fun MachineMenu(scope: ManagementQueueSheetScope, machine: ManagementMac
     val running = edit.ifEmpty { if (machine.operational) "" else MANAGEMENT_QUEUE_MACHINE_STOPPED_REASON }
     // The state shown is the overview's: while a stop or a resume is with the terminal, the
     // button does not offer it again (or its opposite) on the old state.
-    val statusReason = when {
-        !capabilities.machineStatusEdit -> "当前管理身份没有更改机台使用状态的权限。"
+    val statusReason = scope.overview.takeoverReason(capabilities.machineStatusEdit, needsSettings = true) ?: when {
         scope.state.pending.any { machine.id in it.keys && it.label.operation in setOf("停止使用", "恢复正常使用") } ->
             MANAGEMENT_QUEUE_WAITING_REASON
         else -> ""
@@ -185,7 +190,7 @@ private fun MachineMenu(scope: ManagementQueueSheetScope, machine: ManagementMac
             "调整等待顺序",
             when {
                 !capabilities.queueReorder -> MANAGEMENT_QUEUE_NO_EDIT_REASON
-                machine.waitingPositions.size < 2 -> "等待位置少于 2 个，不需要调整顺序。"
+                machine.waiting.size < 2 -> "等待中的登记少于 2 份，不需要调整顺序。"
                 else -> ""
             }
         ) {
@@ -374,6 +379,7 @@ internal fun ManagementStopMachineForm(
 /** Stops or resumes [machine] through the terminal (updateMachineStatus), with the banners. */
 internal fun ManagementState.sendQueueMachineStatus(machine: ManagementMachine, operational: Boolean, reason: String?, detail: String?) {
     val current = overview ?: return
+    if (current.takeoverReason(current.capabilities.machineStatusEdit, needsSettings = true) != null) return
     track(
         ManagementOperationLabel(
             if (operational) "恢复正常使用" else "停止使用",

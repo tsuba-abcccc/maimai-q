@@ -547,9 +547,9 @@ export function positionActions({ access, machine, registrations, isPlaying, ext
           enabled: open && !stopped
         }
   }
-  const hasAdjustableWaitingPositions = !isPlaying && ownPosition && ownWaitingPositions(machine).length >= 2
+  const hasAdjustableWaitingPositions = machine.operational && !isPlaying && ownPosition && ownWaitingPositions(machine).length >= 2
   if (hasAdjustableWaitingPositions) {
-    const terminalOrderDescription = '只能在现场终端上拖动等待位置的标题，即可交换它们的先后。'
+    const terminalOrderDescription = '在现场终端上拖动等待位置的标题，可交换两个位置的先后。'
     correction = correction
       ? { ...correction, secondaryDescription: terminalOrderDescription }
       : { ...onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER), description: terminalOrderDescription }
@@ -641,7 +641,7 @@ export function registrationActions({ access, machine, registration, isPlaying, 
       icon: 'move-into-playing',
       description: `如果现场已有两名玩家共同游玩，但屏幕上的${playingPositionName(machine)} 中只有一份登记，可将这份登记补入其中。`,
       enabled: open && !stopped,
-      secondaryDescription: waitingRegistrationCount(machine) >= 2
+      secondaryDescription: machine.operational && waitingRegistrationCount(machine) >= 2
         ? '或者在现场终端上调整这份登记在等待顺序中的先后。'
         : null
     }
@@ -693,7 +693,7 @@ export function ownActions({ access, machine, registration, isPlaying, extras, n
   } else if (canMoveIntoPlaying(machine, registration, extras)) {
     correction = {
       ...onlyOnTerminalPart(machine, MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND),
-      secondaryDescription: waitingRegistrationCount(machine) >= 2
+      secondaryDescription: machine.operational && waitingRegistrationCount(machine) >= 2
         ? '或者在现场终端上调整这份登记在等待顺序中的先后。'
         : null
     }

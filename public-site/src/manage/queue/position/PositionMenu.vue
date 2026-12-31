@@ -176,7 +176,7 @@ const bandCells = computed(() => {
     cells.push({
       title: playing.value ? '下一组玩家开始游玩时' : '游玩开始时',
       description: `将下一组可以游玩的登记移入${playingLabel.value}。`,
-      button: bandButton(`进入${playingLabel.value}`, 'enter-playing', () => scope.go({ kind: 'enterPlaying', machineId: machine.id }), rules.enterReason || null, 'primary')
+      button: bandButton('进入游玩位置', 'enter-playing', () => scope.go({ kind: 'enterPlaying', machineId: machine.id }), rules.enterReason || null, 'primary')
     })
   }
   const reason = rules.noShowReason

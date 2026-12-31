@@ -155,14 +155,14 @@ fun ProfileTab(
                 )
             }
         }
-        FormSwitchRow("允许现场终端编辑资料", "关闭后，在现场终端编辑资料前，须由本人扫码认证。如需修改 QQ 号，请在移动设备上登录玩家账户。", profile.terminalEditingAllowed) {
+        PrivacySwitchRow("允许现场终端编辑资料", "关闭后，在现场终端编辑资料前，须由本人扫码认证。", profile.terminalEditingAllowed) {
             callbacks.onPrivacyChange("terminal_editing_allowed", it)
         }
         // 终端操作前扫码认证 (1.4.0): shown where the server knows the switch.
         profile.terminalOperationAllowed?.let { allowed ->
-            FormSwitchRow(
+            PrivacySwitchRow(
                 "允许现场终端操作登记",
-                "关闭后，在现场终端更改游玩偏好、转至其他机台、延后游玩或退出排队前，须由本人扫码认证，固定组合中的任一名玩家均可认证。现场终端无法连接服务端时，仍可直接操作登记。",
+                "关闭后，在现场终端更改游玩偏好、转至其他机台、延后游玩或退出排队前，须由本人扫码认证。固定组合中的任一名玩家均可认证。现场终端无法连接服务端时，仍可直接操作登记。",
                 allowed
             ) {
                 callbacks.onPrivacyChange("terminal_operation_allowed", it)

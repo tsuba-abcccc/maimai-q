@@ -61,7 +61,7 @@ internal data class ManagementReorderUnit(
     val formerPosition: Int
 )
 
-/** The waiting registrations of [positions] in their order, a fixed pair as one unit. */
+/** Keep pairs together among other registrations. A lone pair can swap its internal order. */
 internal fun managementReorderUnits(positions: List<ManagementWaitingPosition>): List<ManagementReorderUnit> =
     positions.flatMap { position ->
         val units = mutableListOf<ManagementReorderUnit>()
@@ -77,7 +77,9 @@ internal fun managementReorderUnits(positions: List<ManagementWaitingPosition>):
                 units += ManagementReorderUnit(listOf(registration), position.index)
             }
         }
-        units
+        if (positions.size == 1 && units.singleOrNull()?.registrations?.size == 2) {
+            position.registrations.map { ManagementReorderUnit(listOf(it), position.index) }
+        } else units
     }
 
 /** The numbers in the waiting order the unit at [slot] of [order] takes: “3”, or “3、4” for a pair. */
@@ -99,12 +101,15 @@ internal fun ManagementReorderPage(state: ManagementState, machineId: String) {
     }
     val positions = machine.waitingPositions.filter { it.registrations.isNotEmpty() }
     val units = managementReorderUnits(positions)
+    val solePair = positions.singleOrNull()?.registrations?.let { pair ->
+        pair.size == 2 && pair.all { it.fixedPair }
+    } == true
     // 单份登记 first: registrations have their own order, positions are made from it (maintainer
     // 2026-12-22: “登记有固有顺序，位置是登记顺序基础上按实际状态和游玩偏好的一个组合”).
     var mode by remember { mutableStateOf(ManagementReorderMode.REGISTRATIONS) }
     val itemCount = if (mode == ManagementReorderMode.POSITIONS) positions.size else units.size
     // Starts again when the terminal's order changes underneath, or the way changes.
-    val signature = positions.map { position -> position.registrations.map { it.registrationId } }
+    val signature = positions.map { position -> position.registrations.map { Triple(it.registrationId, it.fixedPair, it.fixedPairId) } }
     var order by remember(signature, mode) { mutableStateOf((0 until itemCount).toList()) }
     var dragging by remember(signature, mode) { mutableStateOf<Int?>(null) }
     var offset by remember(signature, mode) { mutableFloatStateOf(0f) }
@@ -115,12 +120,14 @@ internal fun ManagementReorderPage(state: ManagementState, machineId: String) {
         !overview.capabilities.queueReorder -> MANAGEMENT_QUEUE_NO_EDIT_REASON
         mode == ManagementReorderMode.POSITIONS && positions.size < 2 -> "等待位置少于 2 个，不需要调整顺序。"
         mode == ManagementReorderMode.REGISTRATIONS && units.size < 2 ->
-            if (machine.waiting.size >= 2) "等待中只有一组固定组合，不需要调整顺序。" else "等待中的登记少于 2 份，不需要调整顺序。"
+            "等待中的登记少于 2 份，不需要调整顺序。"
         else -> ""
     }
     FullPage(
         title = "调整等待顺序",
-        subtitle = if (mode == ManagementReorderMode.POSITIONS) {
+        subtitle = if (reason.isNotEmpty()) machine.name else if (mode == ManagementReorderMode.REGISTRATIONS && solePair) {
+            "${machine.name}。拖动右侧的横线可交换两份登记的先后，固定组合不会解除。"
+        } else if (mode == ManagementReorderMode.POSITIONS) {
             "${machine.name}。按住右侧的横线拖动整个位置；位置中的登记和固定组合不会拆开。"
         } else {
             "${machine.name}。按住右侧的横线拖动单份登记；固定组合的两份登记一起移动。确认后，现场终端将按新的顺序重新分为等待位置。"
@@ -180,7 +187,7 @@ internal fun ManagementReorderPage(state: ManagementState, machineId: String) {
                         .graphicsLayer { translationY = if (lifted) offset else 0f }
                         .padding(top = 8.dp)
                 ) {
-                    val handle = Modifier.pointerInput(original, signature, mode) {
+                    val handle = if (reason.isNotEmpty() || busy) Modifier else Modifier.pointerInput(original, signature, mode) {
                         detectDragGestures(
                             onDragStart = {
                                 dragging = original

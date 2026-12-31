@@ -10,7 +10,7 @@ import { dataGeneration, direct, failureText, onDataSwitched, state } from '../s
 
 export const PLAYER_QUEUE_ACTIONS_TITLE = '使用移动设备操作队列'
 export const BLOCKED_TITLE = '不允许操作的玩家'
-export const BLOCKED_INTRO = '这些玩家不能使用移动设备操作队列；本人的登记仍可以正常操作。'
+export const BLOCKED_INTRO = '这些玩家不能使用移动设备操作队列，仍可操作自己的登记。'
 export const SWITCH_TITLE = '允许使用移动设备操作队列'
 export const VALIDITY_LABEL = '有效时间'
 export const VALIDITY_HELP = '在现场扫码、在现场终端上用玩家资料登记，或正常游玩一轮，均视为已在现场确认；超过有效时间后，需要再次确认。'

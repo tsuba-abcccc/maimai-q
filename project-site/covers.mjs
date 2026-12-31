@@ -48,7 +48,7 @@ export const covers = {
   'multi-venue': card(22, 38, 120, 112) + T(82, 68, '机厅 A', 16, { w: 600, a: 'middle' }) + T(82, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(82, 120, '机厅 ID  ABC12345', 9.5, { c: C.ter, a: 'middle' }) +
     card(189, 38, 120, 112) + T(249, 68, '机厅 B', 16, { w: 600, a: 'middle' }) + T(249, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(249, 120, '机厅 ID  EFG67890', 9.5, { c: C.ter, a: 'middle' }) +
     arrow(165, 94, C.blue),
-  notifications: card(36, 30, 259, 62) + R(48, 43, 36, 36, 12, C.soft) + bell(66, 61) + T(98, 51, '即将轮到这份登记', 14, { w: 600 }) + T(98, 72, '约 6 分钟后游玩', 11.5, { c: C.sec }) + card(36, 100, 259, 62) + R(48, 113, 36, 36, 12, C.soft) + bell(66, 131) + T(98, 121, '现在轮到本人游玩', 14, { w: 600 }) + T(98, 142, '请前往 左侧·机台 A', 11.5, { c: C.sec }),
+  notifications: card(36, 30, 259, 62) + R(48, 43, 36, 36, 12, C.soft) + bell(66, 61) + T(98, 51, '即将轮到这份登记', 14, { w: 600 }) + T(98, 72, '约 6 分钟后游玩', 11.5, { c: C.sec }) + card(36, 100, 259, 62) + R(48, 113, 36, 36, 12, C.soft) + bell(66, 131) + T(98, 121, '现在轮到你游玩', 14, { w: 600 }) + T(98, 142, '请前往 左侧·机台 A', 11.5, { c: C.sec }),
   'recommended-order': ['Mika', 'Rin', 'Kai'].map((n, i) => card(54, 26 + i * 47, 223, 42) + disc(80, 47 + i * 47, 13, n[0], AV[i]) + T(104, 47 + i * 47, n, 14, { w: 600 }) + mid(254, 47 + i * 47, String(i + 1), 13, { w: 600, c: i ? C.ter : C.blue })).join(''),
   'mobile-app': card(82, 22, 168, 190, { r: 24 }) + T(98, 51, '我的排队', 10.5, { w: 600, c: C.sec }) + T(98, 72, 'Mika', 16, { w: 600 }) + T(98, 97, '约 24 分钟后游玩', 14, { w: 600, c: C.blue }) + T(98, 118, `位置 A2 · ${OPEN}`, 11, { c: C.sec }) + L(82, 134, 250, 134) + ops(109, 162, 38),
   // 1.1.4: the profile first, then the machine already selected (the one joined last).
@@ -79,7 +79,7 @@ export const covers = {
     round(64, 128, 20, 'pref', '', { size: 19 }) + round(136, 128, 20, 'transfer', '', { size: 19 }) + round(208, 128, 20, 'postpone', '', { size: 19 }) + round(280, 128, 20, 'leave', '', { red: true, size: 19 }) + '</g>',
   // 1.2.0: the website on the home screen, and a push of the queue.
   'home-screen-push': R(34, 50, 70, 70, 16, C.blue) + `<circle cx="66" cy="83" r="21" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="7" stroke-dasharray="6 3"/><circle cx="66" cy="83" r="7" fill="#FFD34D"/><circle cx="88" cy="105" r="5" fill="#fff"/>` + mid(69, 138, 'maimai Q', 12, { w: 600 }) +
-    card(124, 58, 186, 68) + T(138, 77, 'maimai Q', 10.5, { w: 600, c: C.sec }) + T(138, 98, '现在轮到本人游玩', 14, { w: 600 }) + T(138, 116, '右侧·机台 B·游玩位置 B', 11, { c: C.sec }),
+    card(124, 58, 186, 68) + T(138, 77, 'maimai Q', 10.5, { w: 600, c: C.sec }) + T(138, 98, '现在轮到你游玩', 14, { w: 600 }) + T(138, 116, '右侧·机台 B·游玩位置 B', 11, { c: C.sec }),
   // 1.2.0: the player app offers a newer version.
   'app-update': card(48, 30, 235, 130) + T(66, 58, '发现新版本 '+version, 16, { w: 600 }) + T(66, 84, '登记不受影响。', 12.5, { c: C.sec }) + button(66, 104, 199, '下载更新'),
   // 1.4.0: 结束本轮 on a player's phone (the round phone of a player's operation on the terminal).

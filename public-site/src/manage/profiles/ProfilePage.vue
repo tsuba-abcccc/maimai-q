@@ -1,4 +1,5 @@
 <script setup>
+import { takeoverReason } from '../operationAccess.js'
 // The page of one profile (ManagementProfilePage; mockups m_profile_page and C5), laid out as the
 // player app's 玩家资料: every row opens its own page; the two switches save when tapped; the
 // 账户与登录 group (修改密码, 在所有设备上退出登录, 解除玩家账户绑定) only for a bound profile.
@@ -36,7 +37,8 @@ const pending = computed(() => Boolean(profile.value) && isPending(profile.value
 // Without a network every operation is unavailable (plan 二): the rows are grey as while pending.
 const editable = computed(() => Boolean(capabilities.value.profileEditAll) && !pending.value && canOperate())
 const accountEditable = computed(() => Boolean(capabilities.value.profileResetPassword) && !pending.value && canOperate())
-const deletable = computed(() => Boolean(capabilities.value.profileDelete) && !pending.value && canOperate())
+const deleteReason = computed(() => takeoverReason(state.overview, capabilities.value.profileDelete))
+const deletable = computed(() => !deleteReason.value && !pending.value && canOperate())
 // The additions need a terminal that carries them out (功能审查后的调整): grey with the reason.
 const signOutUpdated = computed(() => capabilities.value.playerAccountSignOut === true)
 const unbindUpdated = computed(() => capabilities.value.playerAccountUnbind === true)
@@ -104,6 +106,7 @@ function showSheet(kind, allowed) {
 }
 
 function deleteProfile() {
+  if (!deletable.value) return
   const current = profile.value
   sheet.value = null
   if (!current) return
@@ -168,7 +171,7 @@ function unbind() {
         <span class="m-profile-head-nickname">{{ profile.nickname }}</span>
         <GenderMark :gender="profile.gender" />
       </div>
-      <div class="m-profile-head-detail"><DotText :text="joinDetail(profile.publicPlayerId ? `玩家编号 ${profile.publicPlayerId}` : '', `资料第 ${profile.profileRevision} 版`)" /></div>
+      <div v-if="profile.publicPlayerId" class="m-profile-head-detail">玩家编号 {{ profile.publicPlayerId }}</div>
     </div>
 
     <template v-if="state.instance">
@@ -206,7 +209,7 @@ function unbind() {
           :reason="accountEditable && !signOutUpdated ? TERMINAL_NOT_UPDATED : null" reason-title="暂不能在所有设备上退出登录" @click="showSheet('signOut', accountEditable && signOutUpdated)" />
         <!-- Hidden where the server does not keep the list. -->
         <SwitchRow v-if="profile.playerQueueActionsBlocked !== null" title="允许使用移动设备操作队列"
-          description="关闭后，这名玩家不能使用移动设备操作队列；本人的登记仍可以正常操作。"
+          description="关闭后，这名玩家不能使用移动设备操作队列，仍可操作自己的登记。"
           :checked="queueActionsShown" :enabled="canOperate()" @change="setQueueActionsAllowed" />
         <ProfileDetailRow label="解除玩家账户绑定" danger :enabled="editable && unbindUpdated"
           :reason="editable && !unbindUpdated ? TERMINAL_NOT_UPDATED : null" reason-title="暂不能解除玩家账户绑定" @click="showSheet('unbind', editable && unbindUpdated)" />
@@ -224,6 +227,7 @@ function unbind() {
     <RowGroup>
       <button type="button" class="m-profile-delete" :disabled="!deletable" @click="showSheet('delete', deletable)">删除玩家资料</button>
     </RowGroup>
+    <PageNote v-if="deleteReason" :text="deleteReason" />
     <div class="m-profile-end"></div>
   </ProfileFullPage>
 
@@ -257,7 +261,7 @@ function unbind() {
 :deep([aria-expanded="true"] .m-chevron) { transform: rotate(90deg); }
 .m-profile-head { display: flex; flex-direction: column; align-items: center; padding-top: 4px; }
 .m-profile-head-name { display: flex; align-items: baseline; justify-content: center; max-width: 100%; margin-top: 8px; font-size: 14.62px; }
-.m-profile-head-nickname { min-width: 0; font-size: 14.62px; font-weight: 600; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-profile-head-nickname { min-width: 0; font-size: 14.62px; font-weight: 600; line-height: 22px; overflow-wrap: anywhere; text-align: center; }
 .m-profile-head-detail { font-size: 10.32px; color: var(--text2); line-height: 18px; margin-top: 2px; text-align: center; }
 .m-profile-delete { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 52px; font-size: 12.9px; color: var(--red); }
 .m-profile-delete:disabled { color: var(--text3); }

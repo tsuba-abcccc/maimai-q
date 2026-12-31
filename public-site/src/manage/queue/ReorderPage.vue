@@ -15,7 +15,7 @@ import Icon from '../components/Icon.vue'
 import PageNote from '../components/PageNote.vue'
 import TextLink from '../components/TextLink.vue'
 import { back, canOperate, isPending, queueAction, state } from '../store.js'
-import { QUEUE_NO_EDIT_REASON } from './sheetScope.js'
+import { reorderReason } from '../operationAccess.js'
 import { positionNameOf, preferenceLabel } from './queueTab.js'
 
 const props = defineProps({ page: { type: Object, required: true } })
@@ -29,10 +29,11 @@ const positions = computed(() => (machine.value ? machine.value.waitingPositions
 const units = computed(() => reorderUnits(positions.value))
 // 单份登记 first: registrations have their own order, positions are made from it (maintainer
 // 2026-12-22: “登记有固有顺序，位置是登记顺序基础上按实际状态和游玩偏好的一个组合”).
+const solePair = computed(() => positions.value.length === 1 && positions.value[0].registrations.length === 2 && positions.value[0].registrations.every(r => r.fixedPair))
 const mode = ref('REGISTRATIONS')
 const items = computed(() => (mode.value === 'POSITIONS' ? positions.value : units.value))
 // Starts again when the terminal's order changes underneath, or the way changes.
-const signature = computed(() => mode.value + JSON.stringify(positions.value.map((position) => position.registrations.map((registration) => registration.registrationId))))
+const signature = computed(() => mode.value + JSON.stringify(positions.value.map((position) => position.registrations.map((r) => [r.registrationId, r.fixedPair, r.fixedPairId]))))
 
 /** The waiting registrations in their order, a fixed pair as one unit (managementReorderUnits). */
 function reorderUnits(list) {
@@ -49,6 +50,9 @@ function reorderUnits(list) {
         result.push(previous)
       }
     }
+  }
+  if (result.length === 1 && result[0].registrations.length === 2) {
+    return result[0].registrations.map(r => ({ registrations: [r], formerPosition: result[0].formerPosition }))
   }
   return result
 }
@@ -88,18 +92,16 @@ function startOver() {
   dragging.value = null
   offset.value = 0
 }
-watch(signature, startOver, { immediate: true })
+watch(signature, startOver, { immediate: true, flush: 'sync' })
 
 const changed = computed(() => order.value.some((original, slot) => original !== slot))
 const busy = computed(() => Boolean(machine.value) && isPending(machine.value.id))
 const reason = computed(() => {
   if (!overview.value) return ''
-  if (!overview.value.capabilities.queueReorder) return QUEUE_NO_EDIT_REASON
+  if (!overview.value.capabilities.queueReorder) return reorderReason(overview.value.capabilities, units.value.length)
   if (mode.value === 'POSITIONS' && positions.value.length < 2) return '等待位置少于 2 个，不需要调整顺序。'
   if (mode.value === 'REGISTRATIONS' && units.value.length < 2) {
-    return machine.value.waitingPositions.reduce((sum, position) => sum + position.registrations.length, 0) >= 2
-      ? '等待中只有一组固定组合，不需要调整顺序。'
-      : '等待中的登记少于 2 份，不需要调整顺序。'
+    return '等待中的登记少于 2 份，不需要调整顺序。'
   }
   return ''
 })
@@ -111,6 +113,7 @@ function height(original) {
 }
 
 function move(from, to) {
+  if (reason.value || busy.value || !canOperate()) return
   const next = [...order.value]
   next.splice(to, 0, next.splice(from, 1)[0])
   order.value = next
@@ -211,9 +214,11 @@ function confirm() {
   <FullPage v-if="!overview || !machine" title="调整等待顺序">
     <PageNote :text="overview ? '这台机台已不在当前配置中。' : '正在读取'" centred style="margin-top: 40px" />
   </FullPage>
-  <FullPage v-else title="调整等待顺序" :subtitle="mode === 'POSITIONS'
+  <FullPage v-else title="调整等待顺序" :subtitle="reason ? machine.name : mode === 'POSITIONS'
     ? `${machine.name}。按住右侧的横线拖动整个位置；位置中的登记和固定组合不会拆开。`
-    : `${machine.name}。按住右侧的横线拖动单份登记；固定组合的两份登记一起移动。确认后，现场终端将按新的顺序重新分为等待位置。`">
+    : solePair
+      ? `${machine.name}。拖动右侧的横线可交换两份登记的先后，固定组合不会解除。`
+      : `${machine.name}。按住右侧的横线拖动单份登记；固定组合的两份登记一起移动。确认后，现场终端将按新的顺序重新分为等待位置。`">
     <div class="q-ro-seg" role="radiogroup" aria-label="调整方式">
       <button v-for="[value, label] in [['REGISTRATIONS', '单份登记'], ['POSITIONS', '整个位置']]" :key="value" type="button"
         role="radio" :aria-checked="mode === value" :class="{ 'is-on': mode === value }"
@@ -242,7 +247,7 @@ function confirm() {
             <b>{{ items[original].registrations.map((registration) => registration.displayId).join('、') }}</b>
             <span><DotText :text="rowLine(items[original].registrations)" /></span>
           </div>
-          <button type="button" class="q-ro-handle" :aria-label="mode === 'POSITIONS'
+          <button type="button" class="q-ro-handle" :disabled="!!reason || busy || !canOperate()" :aria-label="mode === 'POSITIONS'
             ? `拖动${positionNameOf(machine, positions[slot].index)}`
             : `拖动${items[original].registrations.map((registration) => `“${registration.displayId}”`).join('、')}`"
             @pointerdown="onDown($event, original)" @keydown="onKey($event, original)">

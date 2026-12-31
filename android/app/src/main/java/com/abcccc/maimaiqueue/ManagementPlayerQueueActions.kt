@@ -59,14 +59,14 @@ import java.time.Instant
 
 internal const val PLAYER_QUEUE_ACTIONS_TITLE = "使用移动设备操作队列"
 internal const val PLAYER_QUEUE_ACTIONS_BLOCKED_TITLE = "不允许操作的玩家"
-internal const val PLAYER_QUEUE_ACTIONS_BLOCKED_INTRO = "这些玩家不能使用移动设备操作队列；本人的登记仍可以正常操作。"
+internal const val PLAYER_QUEUE_ACTIONS_BLOCKED_INTRO = "这些玩家不能使用移动设备操作队列，仍可操作自己的登记。"
 internal const val PLAYER_QUEUE_ACTIONS_SWITCH = "允许使用移动设备操作队列"
 internal const val PLAYER_QUEUE_ACTIONS_VALIDITY_LABEL = "有效时间"
 internal const val PLAYER_QUEUE_ACTIONS_VALIDITY_HELP =
     "在现场扫码、在现场终端上用玩家资料登记，或正常游玩一轮，均视为已在现场确认；超过有效时间后，需要再次确认。"
 /** The switch on a profile's page, in 玩家账户: the same list as 不允许操作的玩家. */
 internal const val PLAYER_QUEUE_ACTIONS_PROFILE_SWITCH = "允许使用移动设备操作队列"
-internal const val PLAYER_QUEUE_ACTIONS_PROFILE_SWITCH_TEXT = "关闭后，这名玩家不能使用移动设备操作队列；本人的登记仍可以正常操作。"
+internal const val PLAYER_QUEUE_ACTIONS_PROFILE_SWITCH_TEXT = "关闭后，这名玩家不能使用移动设备操作队列，仍可操作自己的登记。"
 private const val ADD_TITLE = "从玩家资料库添加"
 
 internal const val PLAYER_QUEUE_ACTION_VALIDITY_DEFAULT = "HOURS_2"

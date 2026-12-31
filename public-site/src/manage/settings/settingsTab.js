@@ -17,9 +17,9 @@ export const POLICY_KEY = 'terminal-policy'
 
 /** Sentences of the old settings page, kept. */
 export const UNSUPPORTED_TAKEOVER = '当前终端版本不支持管理端接管。'
-const NOT_TAKEN_OVER = '请先在管理端接管这些设置。'
+const NOT_TAKEN_OVER = '请先在“由管理端接管的设置”中点按“绑定并接管”。'
 /** Why a page can be looked at but not saved for want of the token's permission. */
-export const NO_PERMISSION = '当前管理令牌没有修改这项设置的权限。'
+export const NO_PERMISSION = '当前管理身份没有修改这项设置的权限。'
 
 /**
  * The kind of state.sheet for the sheets of 设置 (the queue's sheet host shows none of them), so

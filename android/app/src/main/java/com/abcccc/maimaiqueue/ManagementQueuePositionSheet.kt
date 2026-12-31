@@ -607,7 +607,7 @@ private fun PositionMenu(
         (playing && machine.waiting.isNotEmpty()) || rules.isNext -> MenuBandCell(
             if (playing) "下一组玩家开始游玩时" else "游玩开始时",
             "将下一组可以游玩的登记移入$playingLabel。",
-            menuBandButton("进入$playingLabel", OperationIcon.ENTER_PLAYING, { scope.go(ManagementQueueSheet.EnterPlaying(machine.id)) }, rules.enterReason.ifEmpty { null })
+            menuBandButton("进入游玩位置", OperationIcon.ENTER_PLAYING, { scope.go(ManagementQueueSheet.EnterPlaying(machine.id)) }, rules.enterReason.ifEmpty { null })
                 .let { if (it.kind == BandButtonKind.DISABLED) it else it.copy(kind = BandButtonKind.PRIMARY) }
         )
         else -> null
