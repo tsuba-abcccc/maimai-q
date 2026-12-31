@@ -18,6 +18,28 @@ const OPEN = '允许他人加入'
 
 const bell = (cx, cy) => `<path d="M${cx - 9} ${cy + 6}h18c-2-2-3-4-3-9a6 6 0 0 0-12 0c0 5-1 7-3 9zM${cx - 2.5} ${cy + 10}a2.6 2.6 0 0 0 5 0" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
 export const covers = {
+  'theme-color': card(38, 27, 255, 136) + T(60, 58, '主题色', 17, { w: 600 }) + [C.blue, '#13856f', '#8557c3', '#c15a34'].map((c,i) => R(60+i*55, 90, 40, 40, 20, c)).join(''),
+  'web-reminders': ['即将轮到', '签到时限将到'].map((t,i) => card(37, 27+i*72, 257, 62) + bell(70, 57+i*72) + T(98, 58+i*72, t, 16, { w: 600 })).join(''),
+  'web-registration': card(40, 22, 251, 146) + T(60, 51, '我的登记', 16, { w: 600 }) + ops(79, 106, 58),
+  'claim-registration': reg(22, 67, 124, '临时登记', '位置 2') + arrow(165, 95, C.blue) + reg(185, 67, 124, 'Mika', '位置 2', { fill: C.soft }),
+  'check-in-after-skip': card(42, 35, 247, 120) + T(63, 65, '第一次轮空', 16, { w: 600 }) + T(63, 120, '移至队尾，仍可签到', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'profile-confirm': code(26, 41, 108) + arrow(156, 95, C.blue) + card(180, 41, 126, 108) + mid(243, 69, '编辑资料', 15) + button(194, 92, 98, '确认'),
+  'on-site-confirm': card(42, 35, 247, 120) + T(63, 65, '使用移动设备操作队列', 16, { w: 600 }) + T(63, 120, '已在现场确认', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'restore-queue': card(35, 19, 261, 152) + ['结束本轮', '移除登记', '移除登记'].map((t,i) => T(56, 53+i*42, '19:0'+i, 13, { c:C.sec }) + T(119, 53+i*42, t, 15, { c:i ? C.sec : C.blue })).join('') + arrow(254, 53, C.blue),
+  'immediate-check-in': card(42, 35, 247, 120) + T(63, 65, '创建线上登记', 16, { w: 600 }) + T(63, 120, '扫码签到', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'web-scanner': code(34, 35, 120) + I('scan', 231, 79, 34, C.blue) + mid(231, 125, '扫码', 16, { w: 600 }),
+  'check-in-result': card(42, 35, 247, 120) + T(63, 65, '扫码签到', 16, { w: 600 }) + T(63, 120, '等待现场终端处理', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'create-profile-code': card(41, 28, 249, 134) + mid(165, 53, '创建玩家资料', 15, { w:600 }) + qr(129, 73, 72),
+  'test-session': card(42, 35, 247, 120) + T(63, 65, '现场正在测试', 16, { w: 600 }) + T(63, 120, '操作不会保留', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'same-name': ['102036', '208145'].map((n,i) => reg(30+i*143, 67, 128, 'Mika', n)).join(''),
+  'wide-screen': card(20, 20, 291, 150) + [0,1].map(i => place(31+140*i, 47, 129, '机台 '+(i+1), [[i?'Rin':'Mika','单人游玩']])).join(''),
+  'delete-profile': card(42, 35, 247, 120) + T(63, 65, '删除玩家资料', 16, { w: 600 }) + T(63, 120, '同时删除绑定的账户', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'find-profile': card(40, 18, 251, 154) + T(62, 47, '搜索昵称', 13, { c:C.sec }) + ['Mika','Mika07'].map((n,i) => T(62, 89+43*i,n,17,{w:600,c:i?C.sec:C.blue})).join(''),
+  'edit-profile': card(42, 35, 247, 120) + T(63, 65, '玩家资料库', 16, { w: 600 }) + T(63, 120, '查看资料详情', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'sign-in-again': card(42, 35, 247, 120) + T(63, 65, '登录已失效', 16, { w: 600 }) + T(63, 120, '请重新登录', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'latest-results': card(42, 35, 247, 120) + T(63, 65, '我的排队', 16, { w: 600 }) + T(63, 120, '刷新最新状态', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'my-registration': place(48, 47, 235, '位置 1', [['Mika','单人游玩']]),
+  'complete-qq': card(42, 35, 247, 120) + T(63, 65, '玩家资料', 16, { w: 600 }) + T(63, 120, '请在现场终端补全 QQ 号', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
   'waiting-order': [34, 181].map((x, i) => reg(x, 32, 116, i ? 'Rin' : 'Mika', '第 1 位', { fill: C.soft }) + reg(x, 101, 116, i ? 'Mika' : 'Rin', '第 2 位')).join('') + arrow(165, 95, C.blue),
   'multi-venue': card(22, 38, 120, 112) + T(82, 68, '机厅 A', 16, { w: 600, a: 'middle' }) + T(82, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(82, 120, '机厅 ID  ABC12345', 9.5, { c: C.ter, a: 'middle' }) +
     card(189, 38, 120, 112) + T(249, 68, '机厅 B', 16, { w: 600, a: 'middle' }) + T(249, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(249, 120, '机厅 ID  EFG67890', 9.5, { c: C.ter, a: 'middle' }) +
