@@ -749,6 +749,10 @@ private fun RegistrationMenu(
             !scope.canEdit -> MANAGEMENT_QUEUE_NO_EDIT_REASON
             else -> stopped.ifEmpty { null }
         }
+        // Waiting-order editing remains available on a stopped machine. The machine menu and the
+        // existing reorder page already allow it, while the stop reason still applies to the
+        // other queue operations in this registration menu.
+        val reorderReason = if (scope.canEdit) null else MANAGEMENT_QUEUE_NO_EDIT_REASON
         val playingLabel = managementPositionName(machine, null)
         val correction = when {
             pendingCheckIn -> null
@@ -762,8 +766,8 @@ private fun RegistrationMenu(
                     BandButton(
                         "调整等待顺序",
                         onReorder,
-                        kind = if (editReason == null) BandButtonKind.BLUE else BandButtonKind.DISABLED,
-                        disabledReason = editReason
+                        kind = if (reorderReason == null) BandButtonKind.BLUE else BandButtonKind.DISABLED,
+                        disabledReason = reorderReason
                     )
                 )
             )
@@ -778,8 +782,8 @@ private fun RegistrationMenu(
                 BandButton(
                     "调整等待顺序",
                     onReorder,
-                    kind = if (editReason == null) BandButtonKind.BLUE else BandButtonKind.DISABLED,
-                    disabledReason = editReason
+                    kind = if (reorderReason == null) BandButtonKind.BLUE else BandButtonKind.DISABLED,
+                    disabledReason = reorderReason
                 )
             )
         }
