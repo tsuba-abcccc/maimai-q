@@ -21,6 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,31 +120,40 @@ fun ProfileTab(
     }
     NotificationSection(profile, remindersEnabled, remindersError, callbacks)
     ProfileSection("隐私与权限") {
-        Text(
-            "公开机厅到访情况",
-            color = SecondaryText,
-            style = playerTextStyles.subtitle,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+        var expanded by remember(profile.profileId) { mutableStateOf(false) }
+        val current = profile.venueVisitVisibility
+        ListRow(
+            title = "公开机厅到访情况",
+            value = when (current) {
+                VenueVisitVisibility.PRIVATE -> "不公开"
+                VenueVisitVisibility.FREQUENT -> "仅常去的机厅"
+                VenueVisitVisibility.FULL -> "完整机厅使用情况"
+            },
+            endActions = { Chevron(Modifier.rotate(if (expanded) 90f else 0f)) },
+            onClick = { expanded = !expanded }
         )
-        Column(Modifier.selectableGroup()) {
-            ChoiceRow(
-                selected = profile.venueVisitVisibility == VenueVisitVisibility.PRIVATE,
-                title = "不公开",
-                summary = "不展示你的机厅使用记录。",
-                onClick = { callbacks.onVenueVisitVisibilityChange(VenueVisitVisibility.PRIVATE) }
-            )
-            ChoiceRow(
-                selected = profile.venueVisitVisibility == VenueVisitVisibility.FREQUENT,
-                title = "仅公开常去的机厅",
-                summary = "展示最近 30 天内使用较多的机厅。",
-                onClick = { callbacks.onVenueVisitVisibilityChange(VenueVisitVisibility.FREQUENT) }
-            )
-            ChoiceRow(
-                selected = profile.venueVisitVisibility == VenueVisitVisibility.FULL,
-                title = "公开完整机厅使用情况",
-                summary = "展示有使用记录的机厅、累计使用次数和最近到访。",
-                onClick = { callbacks.onVenueVisitVisibilityChange(VenueVisitVisibility.FULL) }
-            )
+        if (expanded) {
+            Column(Modifier.padding(start = 16.dp).selectableGroup()) {
+                fun select(value: VenueVisitVisibility) {
+                    expanded = false
+                    if (value != current) callbacks.onVenueVisitVisibilityChange(value)
+                }
+                ChoiceRow(
+                    selected = current == VenueVisitVisibility.PRIVATE,
+                    title = "不公开", summary = "不展示你的机厅使用记录。",
+                    onClick = { select(VenueVisitVisibility.PRIVATE) }
+                )
+                ChoiceRow(
+                    selected = current == VenueVisitVisibility.FREQUENT,
+                    title = "仅公开常去的机厅", summary = "展示最近 30 天内使用较多的机厅。",
+                    onClick = { select(VenueVisitVisibility.FREQUENT) }
+                )
+                ChoiceRow(
+                    selected = current == VenueVisitVisibility.FULL,
+                    title = "公开完整机厅使用情况", summary = "展示有使用记录的机厅、累计使用次数和最近到访。",
+                    onClick = { select(VenueVisitVisibility.FULL) }
+                )
+            }
         }
         FormSwitchRow("允许现场终端编辑资料", "关闭后，在现场终端编辑资料前，须由本人扫码认证。如需修改 QQ 号，请在移动设备上登录玩家账户。", profile.terminalEditingAllowed) {
             callbacks.onPrivacyChange("terminal_editing_allowed", it)

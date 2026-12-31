@@ -1666,6 +1666,40 @@ class QueueStatusApiTest(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_venue_visibility_roundtrip(self):
+        self.bind_web_account()
+        web = {"X-CSRF-Token": self.client.get_cookie("maimai_q_session_csrf").value}
+        mobile = {"Authorization": "Bearer " + self.mobile_login().get_json()["session_token"]}
+        app = self.app.test_client()
+
+        def profile(client, headers):
+            return client.get("/api/player-account", headers=headers).get_json()["account"]["profile"]
+
+        before = profile(self.client, web)
+        for value, client, headers in (
+            ("PRIVATE", self.client, web), ("FREQUENT", app, mobile), ("FULL", self.client, web),
+            ("FREQUENT", self.client, web), ("PRIVATE", app, mobile), ("FULL", app, mobile),
+        ):
+            result = client.patch(
+                "/api/player-account/profile", headers=headers,
+                json={"expected_profile_revision": before["profile_revision"], "venue_visit_visibility": value},
+            )
+            self.assertEqual(200, result.status_code, result.get_json())
+            self.assertTrue(result.get_json()["changed"])
+            for current in (result.get_json()["account"]["profile"], profile(self.client, web), profile(app, mobile)):
+                self.assertEqual(value, current["venue_visit_visibility"])
+                self.assertEqual(value != "PRIVATE", current["visited_venues_public"])
+                for key in ("terminal_editing_allowed", "terminal_operation_allowed"):
+                    self.assertEqual(before[key], current[key])
+            before = current
+
+        invalid = self.client.patch(
+            "/api/player-account/profile", headers=web,
+            json={"expected_profile_revision": before["profile_revision"], "venue_visit_visibility": "UNKNOWN"},
+        )
+        self.assertEqual(400, invalid.status_code)
+        self.assertEqual("FULL", profile(self.client, web)["venue_visit_visibility"])
+
     def test_mobile_login_answers_with_a_token_instead_of_cookies(self):
         self.bind_web_account()
         before = int(time.time())
@@ -12337,6 +12371,14 @@ class QueueStatusApiTest(unittest.TestCase):
             visited_venues_public=True,
         )
         self.assertEqual((0, 1), stored())
+
+        for index, value in enumerate(("FREQUENT", "PRIVATE", "FULL"), start=985):
+            apply_update(f"00000000-0000-0000-0000-{index:012d}", venue_visit_visibility=value)
+            self.assertEqual((0, int(value != "PRIVATE")), stored())
+            with sqlite3.connect(self.database_path) as db:
+                self.assertEqual(value, db.execute(
+                    "SELECT venue_visit_visibility FROM player_profile WHERE profile_id = ?", (self.profile_id,)
+                ).fetchone()[0])
 
     def test_management_profile_delete_waits_for_terminal_and_cleans_private_rows(self):
         snapshot, terminal_headers = self.management_control_snapshot()

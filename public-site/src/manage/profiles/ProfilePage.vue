@@ -49,6 +49,8 @@ const sheet = ref(null)
 
 // What a switch was set to while the terminal is waited for and the data read again after it, so
 // that it does not spring back meanwhile; the profile's own value otherwise.
+const visitsOpen = ref(false)
+watch(() => profile.value?.id, () => { visitsOpen.value = false })
 const venueVisitVisibilityRequested = ref(null)
 const editingRequested = ref(null)
 watch([() => profile.value?.id, () => profile.value?.venueVisitVisibility], () => { venueVisitVisibilityRequested.value = null })
@@ -67,9 +69,9 @@ watch(() => state.banner, (banner) => {
 })
 const venueVisitVisibilityShown = computed(() => venueVisitVisibilityRequested.value ?? profile.value?.venueVisitVisibility)
 const venueVisitChoices = computed(() => [
-  { key: 'PRIVATE', title: '不公开', description: '不展示这名玩家的机厅使用记录。', enabled: editable.value },
-  { key: 'FREQUENT', title: '仅公开常去的机厅', description: '展示这名玩家最近 30 天内使用较多的机厅。', enabled: editable.value },
-  { key: 'FULL', title: '公开完整机厅使用情况', description: '展示这名玩家有使用记录的机厅、累计使用次数和最近到访。', enabled: editable.value }
+  { key: 'PRIVATE', value: '不公开', title: '不公开', description: '不展示这名玩家的机厅使用记录。', enabled: editable.value },
+  { key: 'FREQUENT', value: '仅常去的机厅', title: '仅公开常去的机厅', description: '展示这名玩家最近 30 天内使用较多的机厅。', enabled: editable.value },
+  { key: 'FULL', value: '完整机厅使用情况', title: '公开完整机厅使用情况', description: '展示这名玩家有使用记录的机厅、累计使用次数和最近到访。', enabled: editable.value }
 ])
 const editingShown = computed(() => editingRequested.value ?? profile.value?.terminalEditingAllowed)
 const queueActionsShown = computed(() => queueActionsRequested.value ?? profile.value?.playerQueueActionsBlocked === false)
@@ -81,6 +83,8 @@ function openField(field) {
 }
 
 function setVenueVisitVisibility(value) {
+  visitsOpen.value = false
+  if (value === venueVisitVisibilityShown.value) return
   venueVisitVisibilityRequested.value = value
   submitProfile(profile.value, { venueVisitVisibility: value })
 }
@@ -183,7 +187,12 @@ function unbind() {
          sends only its own field. -->
     <template v-if="profile.webAccountBound">
       <SectionLabel text="隐私与权限" />
-      <ChoiceList :choices="venueVisitChoices" :selected="venueVisitVisibilityShown" @select="setVenueVisitVisibility" />
+      <RowGroup>
+        <ProfileDetailRow label="公开机厅到访情况" :enabled="editable" :aria-expanded="visitsOpen"
+          :value="venueVisitChoices.find(choice => choice.key === venueVisitVisibilityShown)?.value"
+          @click="visitsOpen = !visitsOpen" />
+      </RowGroup>
+      <ChoiceList v-if="visitsOpen" aria-label="公开机厅到访情况" :choices="venueVisitChoices" :selected="venueVisitVisibilityShown" @select="setVenueVisitVisibility" />
       <RowGroup>
         <SwitchRow title="允许现场终端编辑资料" description="关闭后，在现场终端编辑这份资料前，须由玩家本人扫码认证；玩家本人和管理端可以直接修改。"
           :checked="editingShown" :enabled="editable" @change="setEditing" />
@@ -245,6 +254,7 @@ function unbind() {
 </template>
 
 <style scoped>
+:deep([aria-expanded="true"] .m-chevron) { transform: rotate(90deg); }
 .m-profile-head { display: flex; flex-direction: column; align-items: center; padding-top: 4px; }
 .m-profile-head-name { display: flex; align-items: baseline; justify-content: center; max-width: 100%; margin-top: 8px; font-size: 14.62px; }
 .m-profile-head-nickname { min-width: 0; font-size: 14.62px; font-weight: 600; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

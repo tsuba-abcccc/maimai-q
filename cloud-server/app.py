@@ -6170,6 +6170,7 @@ def update_current_player_account_profile():
         *NOTICE_SETTING_FIELDS.values(),
         "terminal_editing_allowed",
         "terminal_operation_allowed",
+        "venue_visit_visibility",
         "visited_venues_public",
         "current_password",
     }

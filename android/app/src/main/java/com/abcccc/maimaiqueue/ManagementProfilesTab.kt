@@ -296,22 +296,37 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
         // switch sends only its own field (submitProfile sends the fields that changed).
         if (profile.webAccountBound) {
             SectionLabel("隐私与权限")
+            var expanded by remember(profile.id) { mutableStateOf(false) }
+            val current = when (venueVisitVisibilityShown) {
+                VenueVisitVisibility.PRIVATE -> "不公开"
+                VenueVisitVisibility.FREQUENT -> "仅常去的机厅"
+                VenueVisitVisibility.FULL -> "完整机厅使用情况"
+            }
             RowGroup {
-                RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.PRIVATE, "不公开", "不展示这名玩家的机厅使用记录。", enabled = editable) {
-                    venueVisitVisibilityRequested = VenueVisitVisibility.PRIVATE
-                    submitProfile(state, profile, profile.copy(venueVisitVisibility = VenueVisitVisibility.PRIVATE))
+                ProfileDetailRow("公开机厅到访情况", current, editable) { expanded = !expanded }
+            }
+            if (expanded) {
+                fun select(value: VenueVisitVisibility) {
+                    expanded = false
+                    if (value == venueVisitVisibilityShown) return
+                    venueVisitVisibilityRequested = value
+                    submitProfile(state, profile, profile.copy(venueVisitVisibility = value))
                 }
-                RowDivider()
-                RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.FREQUENT, "仅公开常去的机厅", "展示这名玩家最近 30 天内使用较多的机厅。", enabled = editable) {
-                    venueVisitVisibilityRequested = VenueVisitVisibility.FREQUENT
-                    submitProfile(state, profile, profile.copy(venueVisitVisibility = VenueVisitVisibility.FREQUENT))
+                RowGroup {
+                    RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.PRIVATE, "不公开", "不展示这名玩家的机厅使用记录。", enabled = editable) {
+                        select(VenueVisitVisibility.PRIVATE)
+                    }
+                    RowDivider()
+                    RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.FREQUENT, "仅公开常去的机厅", "展示这名玩家最近 30 天内使用较多的机厅。", enabled = editable) {
+                        select(VenueVisitVisibility.FREQUENT)
+                    }
+                    RowDivider()
+                    RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.FULL, "公开完整机厅使用情况", "展示这名玩家有使用记录的机厅、累计使用次数和最近到访。", enabled = editable) {
+                        select(VenueVisitVisibility.FULL)
+                    }
                 }
-                RowDivider()
-                RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.FULL, "公开完整机厅使用情况", "展示这名玩家有使用记录的机厅、累计使用次数和最近到访。", enabled = editable) {
-                    venueVisitVisibilityRequested = VenueVisitVisibility.FULL
-                    submitProfile(state, profile, profile.copy(venueVisitVisibility = VenueVisitVisibility.FULL))
-                }
-                RowDivider()
+            }
+            RowGroup {
                 SwitchRow(
                     "允许现场终端编辑资料",
                     "关闭后，在现场终端编辑这份资料前，须由玩家本人扫码认证；玩家本人和管理端可以直接修改。",

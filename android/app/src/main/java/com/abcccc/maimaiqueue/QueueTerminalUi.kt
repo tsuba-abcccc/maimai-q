@@ -18979,26 +18979,42 @@ private fun PlayerProfileBrowseScreen(
 
 @Composable
 private fun PlayerVisitedVenuesSection(profile: PlayerProfile) {
-    when (profile.venueVisitVisibility) {
+    val frequent = when (profile.venueVisitVisibility) {
         VenueVisitVisibility.PRIVATE -> return
-        VenueVisitVisibility.FREQUENT -> {
-            FlowSectionLabel("常去的机厅", caption = "按最近 30 天到访次数排序")
-            if (profile.publicVisitedVenues.isEmpty()) {
-                FlowNote("最近 30 天内没有记录")
-                return
-            }
-        }
-        VenueVisitVisibility.FULL -> {
-            FlowSectionLabel("机厅使用情况", caption = "按累计使用次数排序")
-            if (profile.publicVisitedVenues.isEmpty()) {
-                FlowNote("还没有机厅使用记录")
-                return
-            }
-        }
+        VenueVisitVisibility.FREQUENT -> true
+        VenueVisitVisibility.FULL -> false
     }
-    Spacer(Modifier.height(10.dp))
+    var expanded by remember(profile.id, profile.venueVisitVisibility) { mutableStateOf(false) }
+    Spacer(Modifier.height(14.dp))
     FlowListGroup {
-        profile.publicVisitedVenues.forEachIndexed { index, venue ->
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = if (expanded) "收起" else "展开") {
+                expanded = !expanded
+            }.padding(horizontal = QueueSpacing.L, vertical = QueueSpacing.M),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (frequent) "常去的机厅" else "机厅使用情况",
+                modifier = Modifier.weight(1f),
+                color = PrimaryText,
+                fontSize = QueueTextSize.Control
+            )
+            Box(Modifier.graphicsLayer { rotationZ = if (expanded) 90f else 0f }) { FlowChevron() }
+        }
+        if (!expanded) return@FlowListGroup
+        val venues = profile.publicVisitedVenues
+        Text(
+            when {
+                venues.isEmpty() -> if (frequent) "最近 30 天内没有记录" else "还没有机厅使用记录"
+                frequent -> "按最近 30 天到访次数排序"
+                else -> "按累计使用次数排序"
+            },
+            modifier = Modifier.padding(start = QueueSpacing.L, bottom = QueueSpacing.M),
+            color = SecondaryText,
+            fontSize = QueueTextSize.Caption
+        )
+        venues.forEach { venue ->
+            HorizontalDivider(Modifier.padding(start = FlowTextDividerInset), color = Separator.copy(alpha = .6f))
             Column(
                 Modifier.fillMaxWidth()
                     .padding(horizontal = QueueSpacing.L, vertical = QueueSpacing.M)
@@ -19027,12 +19043,6 @@ private fun PlayerVisitedVenuesSection(profile: PlayerProfile) {
                         lineHeight = 17.sp
                     )
                 }
-            }
-            if (index > 0) {
-                HorizontalDivider(
-                    Modifier.padding(start = FlowTextDividerInset),
-                    color = Separator.copy(alpha = .6f)
-                )
             }
         }
     }

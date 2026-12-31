@@ -83,6 +83,12 @@ const bindingCompleted = ref(false)
 // The check-in of the online registration whose 扫码签到 on the terminal opened this binding:
 // null, or { kind: 'WAITING' | 'DONE' | 'FAILED' | 'PENDING', title, detail }.
 const bindingCheckIn = ref(null)
+const visitChoices = [
+  { key: 'PRIVATE', value: '不公开', title: '不公开', detail: '不展示你的机厅使用记录。' },
+  { key: 'FREQUENT', value: '仅常去的机厅', title: '仅公开常去的机厅', detail: '展示最近 30 天内使用较多的机厅。' },
+  { key: 'FULL', value: '完整机厅使用情况', title: '公开完整机厅使用情况', detail: '展示有使用记录的机厅、累计使用次数和最近到访。' }
+]
+const visitsOpen = ref(false)
 const profileDraft = ref(null)
 const originalProfile = ref(null)
 const profileSubmitting = ref(false)
@@ -142,7 +148,7 @@ function createProfileDraft(profile) {
     ...('terminal_operation_allowed' in profile
       ? { terminal_operation_allowed: profile.terminal_operation_allowed !== false }
       : {}),
-    venue_visit_visibility: ['PRIVATE', 'FREQUENT', 'FULL'].includes(profile.venue_visit_visibility)
+    venue_visit_visibility: visitChoices.some(choice => choice.key === profile.venue_visit_visibility)
       ? profile.venue_visit_visibility
       : (profile.visited_venues_public !== false ? 'FULL' : 'PRIVATE')
   }
@@ -150,6 +156,7 @@ function createProfileDraft(profile) {
 
 // Each settings page starts from what the account holds now.
 function resetDrafts() {
+  visitsOpen.value = false
   const draft = createProfileDraft(account.value?.profile)
   profileDraft.value = draft
   originalProfile.value = draft ? { ...draft } : null
@@ -804,7 +811,7 @@ onMounted(() => {
             <ChevronRight class="account-chev" :size="16" aria-hidden="true" />
           </button>
           <button class="q-li" type="button" @click="openSection('privacy')">
-            <span class="q-li-main"><b>隐私与权限</b><span>机厅记录是否公开，现场终端能否编辑资料。</span></span>
+            <span class="q-li-main"><b>隐私与权限</b><span>机厅到访情况的公开范围和现场终端权限。</span></span>
             <ChevronRight class="account-chev" :size="16" aria-hidden="true" />
           </button>
           <button class="q-li" type="button" @click="openSection('password')">
@@ -902,19 +909,24 @@ onMounted(() => {
       <!-- 隐私与权限 -->
       <form v-else-if="page === 'privacy' && profileDraft" @submit.prevent="saveSection">
         <h1 class="q-page-title">隐私与权限</h1>
-        <p class="q-label">公开机厅到访情况</p>
-        <div class="q-list" role="radiogroup" aria-label="公开机厅到访情况">
-          <button v-for="choice in [
-            { key: 'PRIVATE', title: '不公开', detail: '不展示你的机厅使用记录。' },
-            { key: 'FREQUENT', title: '仅公开常去的机厅', detail: '展示最近 30 天内使用较多的机厅。' },
-            { key: 'FULL', title: '公开完整机厅使用情况', detail: '展示有使用记录的机厅、累计使用次数和最近到访。' }
-          ]" :key="choice.key" class="q-li q-choice" type="button" role="radio"
-            :class="{ 'is-on': profileDraft.venue_visit_visibility === choice.key }"
-            :aria-checked="profileDraft.venue_visit_visibility === choice.key ? 'true' : 'false'"
-            @click="profileDraft.venue_visit_visibility = choice.key">
-            <span class="q-radio" :class="{ 'is-on': profileDraft.venue_visit_visibility === choice.key }" aria-hidden="true"></span>
-            <span class="q-li-main"><b>{{ choice.title }}</b><span>{{ choice.detail }}</span></span>
+        <div class="q-list account-visits">
+          <button type="button" class="q-li" :aria-expanded="visitsOpen" aria-controls="visit-choices"
+            :disabled="profileSubmitting" @click="visitsOpen = !visitsOpen">
+            <span class="q-li-main"><b>公开机厅到访情况</b></span>
+            <span class="q-value">{{ visitChoices.find(choice => choice.key === profileDraft.venue_visit_visibility)?.value }}</span>
+            <ChevronRight class="account-chev" :class="{ 'is-expanded': visitsOpen }" :size="16" aria-hidden="true" />
           </button>
+          <div v-show="visitsOpen" id="visit-choices" role="radiogroup" aria-label="公开机厅到访情况">
+            <button v-for="choice in visitChoices" :key="choice.key" class="q-li q-choice" type="button" role="radio"
+              :class="{ 'is-on': profileDraft.venue_visit_visibility === choice.key }"
+              :aria-checked="profileDraft.venue_visit_visibility === choice.key" :disabled="profileSubmitting"
+              @click="profileDraft.venue_visit_visibility = choice.key; visitsOpen = false">
+              <span class="q-radio" :class="{ 'is-on': profileDraft.venue_visit_visibility === choice.key }" aria-hidden="true"></span>
+              <span class="q-li-main"><b>{{ choice.title }}</b><span>{{ choice.detail }}</span></span>
+            </button>
+          </div>
+        </div>
+        <div class="q-list">
           <button class="q-li account-switch-row" type="button" role="switch"
             :aria-checked="profileDraft.terminal_editing_allowed ? 'true' : 'false'"
             @click="profileDraft.terminal_editing_allowed = !profileDraft.terminal_editing_allowed">
@@ -987,6 +999,10 @@ onMounted(() => {
 .account-avatar-input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 /* The chevron of an entry. */
 .account-chev { flex: none; color: var(--q-tert); }
+.account-chev.is-expanded { transform: rotate(90deg); }
+.account-visits { margin-bottom: 14px; }
+.account-visits .q-value { flex: 0 1 auto; max-width: 45%; text-align: right; }
+.account-visits [role="radiogroup"] { border-top: 1px solid var(--q-line); }
 /* A row with a switch: the switch on the right, centred on the row. */
 .account-switch-row { gap: 16px; }
 p.q-label { margin-bottom: 6px; }
