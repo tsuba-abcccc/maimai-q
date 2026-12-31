@@ -18,6 +18,12 @@ const OPEN = '允许他人加入'
 
 const bell = (cx, cy) => `<path d="M${cx - 9} ${cy + 6}h18c-2-2-3-4-3-9a6 6 0 0 0-12 0c0 5-1 7-3 9zM${cx - 2.5} ${cy + 10}a2.6 2.6 0 0 0 5 0" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
 export const covers = {
+  'management-reorder': card(48, 16, 235, 158) + [[30, '1', 'Rin'], [76, '2、3', 'Mika·Kai'], [122, '4', 'Noa']].map(([y, n, name], i) =>
+    R(60.5, y + .5, 210, 37, 10, '#fff', i === 1 ? C.blue : C.line, i === 1 ? 1.5 : 1) + T(72, y + 19, n, 12, { w: 600, c: i === 1 ? C.blue : C.ter }) + T(108, y + 19, name, 13.5, { w: 500 }) + T(256, y + 19, '≡', 15, { c: C.ter, a: 'end' })).join(''),
+  'test-session': card(42, 35, 247, 120) + T(63, 65, '现场正在测试', 16, { w: 600 }) + T(63, 120, '操作不会保留', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'synced-settings': card(28, 46, 112, 98) + R(62, 64, 44, 32, 5, 'none', C.blue, 2) + mid(84, 121, '现场终端', 13, { w: 600 }) + `<path d="M152 88h27M172 82l7 6-7 6M179 106h-27M159 100l-7 6 7 6" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` + card(191, 46, 112, 98) + R(227, 62, 40, 15, 4, 'none', C.blue, 2) + R(227, 81, 40, 15, 4, 'none', C.blue, 2) + mid(247, 121, '服务端', 13, { w: 600 }),
+  'terminal-update': card(48, 30, 235, 130) + T(66, 56, '机厅与系统', 16, { w: 600 }) + T(66, 84, '发现新版本 1.1.0。', 13, { c: C.sec }) + button(66, 106, 199, '下载更新'),
+  management: card(72, 22, 188, 190, { r: 24 }) + T(90, 49, 'maimai Q 管理端', 15, { w: 600 }) + R(84, 68, 164, 50, 12, C.soft) + T(96, 84, '游玩位置 A', 10.5, { w: 600, c: C.blue }) + T(96, 103, '小雨', 14, { w: 500 }) + R(84, 126, 164, 50, 12, C.pos) + T(96, 142, '位置 A1', 10.5, { w: 600, c: C.sec }) + T(96, 161, 'Rin', 14, { w: 500 }),
   'theme-color': card(38, 27, 255, 136) + T(60, 58, '主题色', 17, { w: 600 }) + [C.blue, '#13856f', '#8557c3', '#c15a34'].map((c,i) => R(60+i*55, 90, 40, 40, 20, c)).join(''),
   'web-reminders': ['即将轮到', '签到时限将到'].map((t,i) => card(37, 27+i*72, 257, 62) + bell(70, 57+i*72) + T(98, 58+i*72, t, 16, { w: 600 })).join(''),
   'web-registration': card(40, 22, 251, 146) + T(60, 51, '我的登记', 16, { w: 600 }) + ops(79, 106, 58),
