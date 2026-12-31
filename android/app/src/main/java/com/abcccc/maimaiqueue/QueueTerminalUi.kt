@@ -25259,6 +25259,9 @@ private fun VersionHistoryDialog(onDismiss: () -> Unit) {
     // 1.2.0–1.4.3 written 2026-12-22 from docs/update.md (they had been left out since 1.2.0), only
     // what changes use on site. Every release adds its entry here (docs/deploy.md, 二).
     val releases = listOfNotNull(
+        Triple("1.8.3", "位置菜单与机台管理",
+            "“游玩开始时”提示上一组游玩结束后点按“结束本轮”。停止使用的机台不再提示无法执行的操作。" +
+                if (BuildConfig.CLOUD_SYNC_AVAILABLE) "管理端删除机台后，后续机台的编号依次前移，机台详情、分组和运行状态保持不变。" else ""),
         Triple("1.8.2", "转至其他机台和位置菜单",
             "将登记或等待位置拖到另一台机台后，直接确认转至这台机台。下一组在位置菜单中查看“游玩开始时”的说明。“屏幕记录与现场不一致时”放在菜单最后。" +
                 if (BuildConfig.CLOUD_SYNC_AVAILABLE) "在玩家资料中点按“常去的机厅”或“机厅使用情况”可以展开查看。昨天的到访时间标明“昨天”。" else ""),

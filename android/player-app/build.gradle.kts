@@ -5,8 +5,8 @@ plugins {
 
 // The player app (移动端), docs/plans/player-app-plan.md. It shares the version of the other
 // components (from 1.0.2 every component has one version); the build number is its own.
-val playerAppVersionName = "1.8.2"
-val playerAppVersionCode = 25
+val playerAppVersionName = "1.8.3"
+val playerAppVersionCode = 26
 
 // Compile the shared controls with player-only colour getters. Keep shared dimensions,
 // timing constants and behaviour in one place without changing the other applications.
