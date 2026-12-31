@@ -22,31 +22,22 @@ export const covers = {
   'web-reminders': ['即将轮到', '签到时限将到'].map((t,i) => card(37, 27+i*72, 257, 62) + bell(70, 57+i*72) + T(98, 58+i*72, t, 16, { w: 600 })).join(''),
   'web-registration': card(40, 22, 251, 146) + T(60, 51, '我的登记', 16, { w: 600 }) + ops(79, 106, 58),
   'claim-registration': reg(22, 67, 124, '临时登记', '位置 2') + arrow(165, 95, C.blue) + reg(185, 67, 124, 'Mika', '位置 2', { fill: C.soft }),
-  'check-in-after-skip': card(42, 35, 247, 120) + T(63, 65, '第一次轮空', 16, { w: 600 }) + T(63, 120, '移至队尾，仍可签到', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
   'profile-confirm': code(26, 41, 108) + arrow(156, 95, C.blue) + card(180, 41, 126, 108) + mid(243, 69, '编辑资料', 15) + button(194, 92, 98, '确认'),
-  'on-site-confirm': card(42, 35, 247, 120) + T(63, 65, '使用移动设备操作队列', 16, { w: 600 }) + T(63, 120, '已在现场确认', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
+  'on-site-confirm': reg(22, 67, 122, 'Mika', '位置 1') + arrow(166, 95, C.blue) + reg(188, 67, 122, 'Mika', '游玩位置', { fill: C.soft }),
   'restore-queue': card(35, 19, 261, 152) + ['结束本轮', '移除登记', '移除登记'].map((t,i) => T(56, 53+i*42, '19:0'+i, 13, { c:C.sec }) + T(119, 53+i*42, t, 15, { c:i ? C.sec : C.blue })).join('') + arrow(254, 53, C.blue),
-  'immediate-check-in': card(42, 35, 247, 120) + T(63, 65, '创建线上登记', 16, { w: 600 }) + T(63, 120, '扫码签到', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
   'web-scanner': code(34, 35, 120) + I('scan', 231, 79, 34, C.blue) + mid(231, 125, '扫码', 16, { w: 600 }),
-  'check-in-result': card(42, 35, 247, 120) + T(63, 65, '扫码签到', 16, { w: 600 }) + T(63, 120, '等待现场终端处理', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
-  'create-profile-code': card(41, 28, 249, 134) + mid(165, 53, '创建玩家资料', 15, { w:600 }) + qr(129, 73, 72),
-  'test-session': card(42, 35, 247, 120) + T(63, 65, '现场正在测试', 16, { w: 600 }) + T(63, 120, '操作不会保留', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
-  'same-name': ['102036', '208145'].map((n,i) => reg(30+i*143, 67, 128, 'Mika', n)).join(''),
   'wide-screen': card(20, 20, 291, 150) + [0,1].map(i => place(31+140*i, 47, 129, '机台 '+(i+1), [[i?'Rin':'Mika','单人游玩']])).join(''),
   'delete-profile': card(42, 35, 247, 120) + T(63, 65, '删除玩家资料', 16, { w: 600 }) + T(63, 120, '同时删除绑定的账户', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
   'find-profile': card(40, 18, 251, 154) + T(62, 47, '搜索昵称', 13, { c:C.sec }) + ['Mika','Mika07'].map((n,i) => T(62, 89+43*i,n,17,{w:600,c:i?C.sec:C.blue})).join(''),
   'edit-profile': card(42, 35, 247, 120) + T(63, 65, '玩家资料库', 16, { w: 600 }) + T(63, 120, '查看资料详情', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
-  'sign-in-again': card(42, 35, 247, 120) + T(63, 65, '登录已失效', 16, { w: 600 }) + T(63, 120, '请重新登录', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
   'latest-results': card(42, 35, 247, 120) + T(63, 65, '我的排队', 16, { w: 600 }) + T(63, 120, '刷新最新状态', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
   'my-registration': place(48, 47, 235, '位置 1', [['Mika','单人游玩']]),
-  'complete-qq': card(42, 35, 247, 120) + T(63, 65, '玩家资料', 16, { w: 600 }) + T(63, 120, '请在现场终端补全 QQ 号', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
   'waiting-order': [34, 181].map((x, i) => reg(x, 32, 116, i ? 'Rin' : 'Mika', '第 1 位', { fill: C.soft }) + reg(x, 101, 116, i ? 'Mika' : 'Rin', '第 2 位')).join('') + arrow(165, 95, C.blue),
   'multi-venue': card(22, 38, 120, 112) + T(82, 68, '机厅 A', 16, { w: 600, a: 'middle' }) + T(82, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(82, 120, '机厅 ID  ABC12345', 9.5, { c: C.ter, a: 'middle' }) +
     card(189, 38, 120, 112) + T(249, 68, '机厅 B', 16, { w: 600, a: 'middle' }) + T(249, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(249, 120, '机厅 ID  EFG67890', 9.5, { c: C.ter, a: 'middle' }) +
-    R(139, 78, 53, 32, 10, C.soft) + T(165.5, 94, '服务端', 11, { w: 600, c: C.blue, a: 'middle' }) + `<path d="M142 94h-10M189 94h10" stroke="${C.blue}" stroke-width="2" stroke-linecap="round"/>`,
+    arrow(165, 94, C.blue),
   notifications: card(36, 30, 259, 62) + R(48, 43, 36, 36, 12, C.soft) + bell(66, 61) + T(98, 51, '即将轮到这份登记', 14, { w: 600 }) + T(98, 72, '约 6 分钟后游玩', 11.5, { c: C.sec }) + card(36, 100, 259, 62) + R(48, 113, 36, 36, 12, C.soft) + bell(66, 131) + T(98, 121, '现在轮到本人游玩', 14, { w: 600 }) + T(98, 142, '请前往 左侧·机台 A', 11.5, { c: C.sec }),
   'recommended-order': ['Mika', 'Rin', 'Kai'].map((n, i) => card(54, 26 + i * 47, 223, 42) + disc(80, 47 + i * 47, 13, n[0], AV[i]) + T(104, 47 + i * 47, n, 14, { w: 600 }) + mid(254, 47 + i * 47, String(i + 1), 13, { w: 600, c: i ? C.ter : C.blue })).join(''),
-  'synced-settings': card(28, 46, 112, 98) + R(62, 64, 44, 32, 5, 'none', C.blue, 2) + mid(84, 121, '现场终端', 13, { w: 600 }) + `<path d="M152 88h27M172 82l7 6-7 6M179 106h-27M159 100l-7 6 7 6" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` + card(191, 46, 112, 98) + R(227, 62, 40, 15, 4, 'none', C.blue, 2) + R(227, 81, 40, 15, 4, 'none', C.blue, 2) + mid(247, 121, '服务端', 13, { w: 600 }),
   'mobile-app': card(82, 22, 168, 190, { r: 24 }) + T(98, 51, '我的排队', 10.5, { w: 600, c: C.sec }) + T(98, 72, 'Mika', 16, { w: 600 }) + T(98, 97, '约 24 分钟后游玩', 14, { w: 600, c: C.blue }) + T(98, 118, `位置 A2 · ${OPEN}`, 11, { c: C.sec }) + L(82, 134, 250, 134) + ops(109, 162, 38),
   // 1.1.4: the profile first, then the machine already selected (the one joined last).
   'join-two-pages': card(18, 61, 136, 68) + disc(46, 95, 17, 'M', AV[0]) + T(72, 88, 'Mika', 15, { w: 600 }) + T(72, 108, OPEN, 10.5, { c: C.sec }) +
@@ -59,7 +50,6 @@ export const covers = {
   versions: card(36, 28, 260, 134) + [['现场终端', '1.1.0'], ['移动端', '1.1.0'], ['网页端', '1.1.0']].map(([n, v], i) => { const cy = 50 + i * 45; return (i ? L(50, cy - 22, 282, cy - 22) : '') + T(52, cy, n, 13.5, { w: 600 }) + T(134, cy, v, 12, { c: C.sec }) + pill(190, cy, '已是最新版本', '#248A4B', '#EAF8EF') }).join(''),
   'registration-menu': card(18, 38, 295, 114, { r: 18 }) + [['pref', '更改偏好'], ['transfer', '转至'], ['postpone', '延后']].map(([n, s], i) => round(57 + i * 72, 85, 25, n, s, { size: 24, font: 12 })).join('') + round(273, 85, 25, 'leave', '退出', { size: 24, font: 12, red: true }),
   'registration-log': card(30, 24, 271, 142) + [['将暂缓一次', '21:44'], ['游玩偏好已更改', '21:44'], ['登记已创建', '21:43']].map(([s, t], i) => { const cy = 48 + i * 47; return (i < 2 ? L(54, cy + 8, 54, cy + 40, C.line) : '') + `<circle cx="54" cy="${cy}" r="5" fill="${i ? C.line : C.blue}"/>` + T(74, cy, s, 14, { w: i ? 400 : 600 }) + T(284, cy, t, 12, { c: C.ter, a: 'end' }) }).join(''),
-  'terminal-update': card(48, 30, 235, 130) + T(66, 56, '应用详情', 16, { w: 600 }) + T(66, 84, '发现新版本 1.1.0。', 13, { c: C.sec }) + button(66, 106, 199, '下载更新'),
   'paired-machines': place(22, 47, 122, '位置 A7', [['Rin', OPEN]]) + arrow(166, 95, C.blue) + place(188, 47, 122, '位置 B2', [['Rin', '预览', { fill: C.grey, c: C.ter, sc: C.ter }]]),
   'solo-pass': place(16, 47, 200, '第 1 轮', [['A', OPEN], ['C', OPEN]], { play: true }) + place(226, 47, 90, '第 2 轮', [['B', '单人游玩']]),
   postpone: ['暂缓一次', '轮空一次', '暂时离开'].map((s, i) => card(22 + i * 98, 41, 92, 108) + round(68 + i * 98, 80, 22, 'postpone', '', { size: 21 }) + mid(68 + i * 98, 124, s, 14, { w: 600 })).join(''),
@@ -69,7 +59,6 @@ export const covers = {
   redesign: card(18, 24, 295, 142) + T(34, 48, '左侧·', 14, { c: C.sec }) + T(75, 48, '机台 A', 14, { w: 600 }) + R(233, 34, 66, 28, 9, C.blue) + mid(266, 48, '结束本轮', 11.5, { w: 600, c: '#fff' }) + [[30, 88, '游玩位置 A', ['小雨'], true], [124, 118, '位置 A1', ['Rin', 'Kai']], [248, 54, '位置 A2', ['Mika']]].map(([x, w, t, n, play]) => R(x + .5, 74.5, w - 1, 79, 12, play ? C.soft : C.pos, play ? C.play : C.line) + T(x + 9, 89, t, 10, { w: 600, c: play ? C.blue : C.sec }) + n.map((s, i) => { const tw = (w - 12 - 6 * (n.length - 1)) / n.length, tx = x + 6 + i * (tw + 6); return R(tx, 102, tw, 44, 9, '#fff') + T(tx + 8, 124, s, 12.5, { w: 500 }) }).join('')).join(''),
   'scan-create': code(36, 43, 104) + arrow(172, 95, C.blue) + card(204, 52, 100, 86) + disc(254, 84, 18, 'M', AV[0]) + mid(254, 120, '玩家账户', 13, { w: 600 }),
   avatar: [['M', AV[0]], ['雨', AV[2]], ['K', AV[1]]].map(([n, f], i) => disc(78 + i * 88, 88, 34, n, f)).join('') + `<circle cx="104" cy="114" r="13" fill="${C.blue}" stroke="#fff" stroke-width="3"/>` + I('plus', 104, 114, 14, '#fff', 2.4) + ['Mika', '小雨', 'Kai'].map((n, i) => mid(78 + i * 88, 146, n, 13, { w: 500 })).join(''),
-  management: card(72, 22, 188, 190, { r: 24 }) + T(90, 49, 'maimai Q 管理端', 15, { w: 600 }) + R(84, 68, 164, 50, 12, C.soft) + T(96, 84, '游玩位置 A', 10.5, { w: 600, c: C.blue }) + T(96, 103, '小雨', 14, { w: 500 }) + R(84, 126, 164, 50, 12, C.pos) + T(96, 142, '位置 A1', 10.5, { w: 600, c: C.sec }) + T(96, 161, 'Rin', 14, { w: 500 }),
   'web-account': card(48, 26, 235, 138, { fill: '#F0F5FE', line: '#A8C8F5' }) + T(66, 49, '我的排队', 11, { w: 600, c: C.sec }) + T(66, 72, 'Mika', 17, { w: 600 }) + pill(212, 72, '已登录', C.blue, '#E3EDFC') + L(48, 92, 283, 92, '#CFE0F8') + ops(90, 128, 50),
   'player-number': card(62, 40, 207, 110) + disc(104, 95, 24, 'M', AV[0]) + T(142, 76, 'Mika', 15, { w: 600 }) + T(142, 98, '玩家编号', 11, { c: C.sec }) + T(142, 121, '123456', 19, { w: 600, c: C.blue }),
   local: R(60, 30, 211, 130, 14, C.text) + R(67, 37, 197, 116, 8, C.page) + T(80, 56, '排队登记', 13, { w: 600 }) + R(207, 46, 46, 20, 7, C.blue) + mid(230, 56, '加入', 10.5, { w: 600, c: '#fff' }) + R(80, 76, 84, 64, 10, C.soft) + T(89, 90, '游玩位置 A', 10, { w: 600, c: C.blue }) + R(86, 102, 72, 32, 8, '#fff') + T(94, 118, '小雨', 12, { w: 500 }) + R(170, 76, 84, 64, 10, C.card) + T(179, 90, '位置 A1', 10, { w: 600, c: C.sec }) + R(176, 102, 72, 32, 8, C.pos) + T(184, 118, 'Rin', 12, { w: 500 }),
@@ -98,9 +87,6 @@ export const covers = {
   'web-home': R(30, 40, 271, 52, 14, C.blue) + I('scan', 92, 66, 19, '#fff') + T(108, 66, '扫描终端上的二维码', 15, { w: 600, c: '#fff' }) +
     R(30.5, 102.5, 130, 43, 12, '#E8F7F4', '#BFE6DF') + I('plus', 71, 124, 14, '#087F73', 2.2) + T(82, 124, '加入排队', 13, { w: 600, c: '#087F73' }) +
     R(170, 102, 131, 44, 12, C.soft) + I('log', 212, 124, 14, C.blue) + T(223, 124, '操作日志', 13, { w: 600, c: C.blue }),
-  // 1.4.0: 调整等待顺序 by single registration in the management app; a fixed pair moves as one row.
-  'management-reorder': card(48, 16, 235, 158) + [[30, '1', 'Rin'], [76, '2、3', 'Mika·Kai'], [122, '4', 'Noa']].map(([y, n, name], i) =>
-    R(60.5, y + .5, 210, 37, 10, '#fff', i === 1 ? C.blue : C.line, i === 1 ? 1.5 : 1) + T(72, y + 19, n, 12, { w: 600, c: i === 1 ? C.blue : C.ter }) + T(108, y + 19, name, 13.5, { w: 500 }) + T(256, y + 19, '≡', 15, { c: C.ter, a: 'end' })).join(''),
   groups: R(22, 56, 287, 78, 18, '#E8E8ED') + R(27, 61, 136, 68, 14, C.card) + mid(95, 84, '1F', 18, { w: 600 }) + mid(95, 110, '机台 A、B', 12, { c: C.sec }) + mid(236, 84, '2F', 18, { w: 600, c: C.sec }) + mid(236, 110, '机台 C、D', 12, { c: C.sec })
 }
 for (const name of Object.keys(covers)) covers[name] = cover(covers[name])

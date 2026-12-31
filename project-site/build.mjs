@@ -163,7 +163,7 @@ const row = (title, text, href) => href
   : `<div class="row"><b>${title}</b><span>${text}</span></div>`
 const step = (n, title, text) => `<div class="row num-row"><i class="num">${n}</i><b>${title}</b><span>${text}</span></div>`
 
-const order = ['1.8.1-waiting-order', '1.8.0-multi-venue', '1.7.1-theme-color', '1.7.0-web-reminders', '1.6.0-web-registration', '1.5.0-claim-registration', '1.4.3-check-in-after-skip', '1.4.2-profile-confirm', '1.4.1-on-site-confirm', '1.4.0-operate-queue', '1.4.0-scan-confirm', '1.4.0-remembered-profile', '1.4.0-operation-log', '1.4.0-web-home', '1.4.0-management', '1.3.0-restore-queue', '1.2.3-immediate-check-in', '1.2.2-web-scanner', '1.2.1-check-in-result', '1.2.0-app-update', '1.2.0-home-screen-push', '1.2.0-website-redraw', '1.1.5-create-profile-code', '1.1.4-join-two-pages', '1.1.3-test-session', '1.1.2-same-name', '1.1.1-notifications', '1.1.1-recommended-order', '1.1.1-synced-settings', '1.1.0-mobile-app', '1.1.0-scan-to-join', '1.1.0-scan-check-in', '1.1.0-player-account', '1.0.2-versions', '1.0.1-registration-menu', '1.0.1-registration-log', '1.0.1-terminal-update', '1.0.0-paired-machines', '1.0.0-solo-pass', '1.0.0-postpone', '1.0.0-wait-estimate', '1.0.0-fixed-pair', '1.0.0-profile-library', '1.0.0-redesign', '0.13.6-wide-screen', '0.13.5-delete-profile', '0.13.4-find-profile', '0.13.3-scan-create', '0.13.2-avatar', '0.13.1-edit-profile', '0.13.0-management', '0.12.3-sign-in-again', '0.12.2-latest-results', '0.12.1-my-registration', '0.12.0-web-account', '0.11.0-player-number', '0.10.2-local', '0.10.1-complete-qq', '0.10.0-groups']
+const order = ['1.8.1-waiting-order', '1.8.0-multi-venue', '1.7.1-theme-color', '1.7.0-web-reminders', '1.6.0-web-registration', '1.5.0-claim-registration', '1.4.2-profile-confirm', '1.4.1-on-site-confirm', '1.4.0-operate-queue', '1.4.0-scan-confirm', '1.4.0-remembered-profile', '1.4.0-operation-log', '1.4.0-web-home', '1.3.0-restore-queue', '1.2.2-web-scanner', '1.2.0-app-update', '1.2.0-home-screen-push', '1.2.0-website-redraw', '1.1.4-join-two-pages', '1.1.1-notifications', '1.1.1-recommended-order', '1.1.0-mobile-app', '1.1.0-scan-to-join', '1.1.0-scan-check-in', '1.1.0-player-account', '1.0.2-versions', '1.0.1-registration-menu', '1.0.1-registration-log', '1.0.0-paired-machines', '1.0.0-solo-pass', '1.0.0-postpone', '1.0.0-wait-estimate', '1.0.0-fixed-pair', '1.0.0-profile-library', '1.0.0-redesign', '0.13.6-wide-screen', '0.13.5-delete-profile', '0.13.4-find-profile', '0.13.3-scan-create', '0.13.2-avatar', '0.13.1-edit-profile', '0.12.2-latest-results', '0.12.1-my-registration', '0.12.0-web-account', '0.11.0-player-number', '0.10.2-local', '0.10.0-groups']
 const PARTS = [['入门', ['start', 'home']], ['加入排队', ['join-terminal', 'join-phone', 'online']], ['游玩', ['playing', 'postpone', 'together', 'two-machines']], ['管理登记', ['manage', 'fix']], ['资料和手机', ['profile', 'phone']], ['其他', ['venue', 'faq']]]
 const files = listed('posts')
 const rank = (p) => { const i = order.indexOf(p.slug); return i < 0 ? -1 : i } // a new article goes first until it is placed
@@ -248,6 +248,31 @@ posts.forEach((post, i) => {
   })
   writeFileSync(join(DIST, 'news', post.slug, 'text.txt'), plain(post))
 })
+
+// Keep previously shared article links pointing to their release notes.
+const retiredPosts = [
+  '0.10.1-complete-qq',
+  '0.12.3-sign-in-again',
+  '0.13.0-management',
+  '1.0.1-terminal-update',
+  '1.1.1-synced-settings',
+  '1.1.2-same-name',
+  '1.1.3-test-session',
+  '1.1.5-create-profile-code',
+  '1.2.1-check-in-result',
+  '1.2.3-immediate-check-in',
+  '1.4.0-management',
+  '1.4.3-check-in-after-skip'
+]
+for (const slug of retiredPosts) {
+  const version = slug.split('-')[0]
+  const path = join(DIST, 'news', slug)
+  if (existsSync(path) || !releases.some((r) => r.version === version)) throw new Error(slug)
+  const url = `${site.origin}/versions/#v${version}`
+  mkdirSync(path, { recursive: true })
+  writeFileSync(join(path, 'index.html'), `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>maimai Q ${version}</title><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=../../versions/#v${version}"><link rel="canonical" href="${url}"><a href="../../versions/#v${version}">查看 ${version} 版本记录</a></html>`)
+  writeFileSync(join(path, 'text.txt'), `maimai Q ${version}\n${url}\n`)
+}
 
 // --- guide ----------------------------------------------------------------
 const contents = (up, current) => PARTS.map(([name, slugs]) => `<p class="part">${name}</p>${slugs.map((s) => { const c = chapters.find((x) => x.slug === s); return `<a href="${up}guide/${s}/"${s === current ? ' class="on" aria-current="page"' : ''}>${esc(c.title)}</a>` }).join('')}`).join('')
@@ -349,7 +374,7 @@ page({
   path: 'versions/', active: 'versions/', title: '版本', description: '各版本的改动和下载。',
   body: (up) => `<h1 class="h-page">版本</h1><p class="lead">写给玩家的改动和写给机厅的升级说明。</p>${releases.map((r) => {
     const about = posts.filter((p) => p.version === r.version)
-    return `<section class="card ver"><h2>${r.version}　${esc(r.title)}</h2><p class="date">${day(r.date)}${r.note ? `·${esc(r.note)}` : ''}</p><div class="two">${[['玩家', r.players], ['机厅', r.venues]].filter(([, l]) => l.length).map(([h, l]) => `<div><h3>${h}</h3><ul>${l.map((x) => `<li>${marks(esc(x))}</li>`).join('')}</ul></div>`).join('')}</div>${
+    return `<section class="card ver" id="v${r.version}"><h2>${r.version}　${esc(r.title)}</h2><p class="date">${day(r.date)}${r.note ? `·${esc(r.note)}` : ''}</p><div class="two">${[['玩家', r.players], ['机厅', r.venues]].filter(([, l]) => l.length).map(([h, l]) => `<div><h3>${h}</h3><ul>${l.map((x) => `<li>${marks(esc(x))}</li>`).join('')}</ul></div>`).join('')}</div>${
       about.length ? `<h3>介绍</h3><ul class="dl">${about.map((p) => `<li><a href="${up}news/${p.slug}/">${marks(esc(p.title))}</a></li>`).join('')}</ul>` : ''}${
       r.downloads ? `<h3>下载</h3><ul class="dl">${r.downloads.map(([n, f]) => `<li><span>${esc(n)}</span><a href="${site.repository}/releases/download/${r.tag}/${f}">${f}</a></li>`).join('')}</ul>` : ''}${
       r.tag && !r.downloads ? `<h3>下载</h3><ul class="dl"><li><a href="${site.repository}/releases/tag/${r.tag}">GitHub 上的 ${r.version}</a></li></ul>` : ''}</section>`
