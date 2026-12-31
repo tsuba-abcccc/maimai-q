@@ -18994,7 +18994,7 @@ private fun PlayerVisitedVenuesSection(profile: PlayerProfile) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                if (frequent) "常去的机厅" else "机厅使用情况",
+                if (frequent) "最近 30 天到访的机厅" else "机厅使用情况",
                 modifier = Modifier.weight(1f),
                 color = PrimaryText,
                 fontSize = QueueTextSize.Control
@@ -19005,8 +19005,8 @@ private fun PlayerVisitedVenuesSection(profile: PlayerProfile) {
         val venues = profile.publicVisitedVenues
         Text(
             when {
-                venues.isEmpty() -> if (frequent) "最近 30 天内没有记录" else "还没有机厅使用记录"
-                frequent -> "按最近 30 天到访次数排序"
+                venues.isEmpty() -> "暂无到访记录"
+                frequent -> "按到访次数排序"
                 else -> "按累计使用次数排序"
             },
             modifier = Modifier.padding(start = QueueSpacing.L, bottom = QueueSpacing.M),

@@ -126,7 +126,7 @@ fun ProfileTab(
             title = "公开机厅到访情况",
             value = when (current) {
                 VenueVisitVisibility.PRIVATE -> "不公开"
-                VenueVisitVisibility.FREQUENT -> "仅常去的机厅"
+                VenueVisitVisibility.FREQUENT -> "最近 30 天到访的机厅"
                 VenueVisitVisibility.FULL -> "完整机厅使用情况"
             },
             endActions = { Chevron(Modifier.rotate(if (expanded) 90f else 0f)) },
@@ -140,17 +140,17 @@ fun ProfileTab(
                 }
                 ChoiceRow(
                     selected = current == VenueVisitVisibility.PRIVATE,
-                    title = "不公开", summary = "不展示你的机厅使用记录。",
+                    title = "不公开", summary = "现场终端不显示机厅使用记录，管理员仍可查看。",
                     onClick = { select(VenueVisitVisibility.PRIVATE) }
                 )
                 ChoiceRow(
                     selected = current == VenueVisitVisibility.FREQUENT,
-                    title = "仅公开常去的机厅", summary = "展示最近 30 天内使用较多的机厅。",
+                    title = "仅公开最近 30 天到访的机厅", summary = "按到访次数排序，不显示次数和时间。",
                     onClick = { select(VenueVisitVisibility.FREQUENT) }
                 )
                 ChoiceRow(
                     selected = current == VenueVisitVisibility.FULL,
-                    title = "公开完整机厅使用情况", summary = "展示有使用记录的机厅、累计使用次数和最近到访。",
+                    title = "公开完整机厅使用情况", summary = "显示有使用记录的机厅、累计使用次数和最近到访时间。",
                     onClick = { select(VenueVisitVisibility.FULL) }
                 )
             }

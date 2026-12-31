@@ -377,7 +377,7 @@ internal fun ManagementVenueUsage(state: ManagementState, id: String, name: Stri
             PageNote(failure ?: "正在读取机厅使用情况。")
             if (failure != null) TextLink("重新读取") { attempt++ }
         } else {
-            RowGroup { SettingsKeyValueRow("常去机厅", summary.optJSONObject("frequent_venue")?.venueInfo()?.label ?: "暂无记录") }
+            RowGroup { SettingsKeyValueRow("累计使用次数最多的机厅", summary.optJSONObject("frequent_venue")?.venueInfo()?.label ?: "暂无记录") }
             SectionLabel("使用次数")
             val counts = summary.rows("usage")
             if (counts.isEmpty()) PageNote("暂无记录") else RowGroup {

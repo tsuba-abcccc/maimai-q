@@ -84,9 +84,9 @@ const bindingCompleted = ref(false)
 // null, or { kind: 'WAITING' | 'DONE' | 'FAILED' | 'PENDING', title, detail }.
 const bindingCheckIn = ref(null)
 const visitChoices = [
-  { key: 'PRIVATE', value: '不公开', title: '不公开', detail: '不展示你的机厅使用记录。' },
-  { key: 'FREQUENT', value: '仅常去的机厅', title: '仅公开常去的机厅', detail: '展示最近 30 天内使用较多的机厅。' },
-  { key: 'FULL', value: '完整机厅使用情况', title: '公开完整机厅使用情况', detail: '展示有使用记录的机厅、累计使用次数和最近到访。' }
+  { key: 'PRIVATE', value: '不公开', title: '不公开', detail: '现场终端不显示机厅使用记录，管理员仍可查看。' },
+  { key: 'FREQUENT', value: '最近 30 天到访的机厅', title: '仅公开最近 30 天到访的机厅', detail: '按到访次数排序，不显示次数和时间。' },
+  { key: 'FULL', value: '完整机厅使用情况', title: '公开完整机厅使用情况', detail: '显示有使用记录的机厅、累计使用次数和最近到访时间。' }
 ]
 const visitsOpen = ref(false)
 const profileDraft = ref(null)
@@ -1002,6 +1002,11 @@ onMounted(() => {
 .account-chev.is-expanded { transform: rotate(90deg); }
 .account-visits { margin-bottom: 14px; }
 .account-visits .q-value { flex: 0 1 auto; max-width: 45%; text-align: right; }
+@media (max-width: 359px) {
+  .account-visits > .q-li { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; }
+  .account-visits .q-value { grid-column: 1; max-width: none; text-align: left; }
+  .account-visits .account-chev { grid-column: 2; grid-row: 1 / 3; }
+}
 .account-visits [role="radiogroup"] { border-top: 1px solid var(--q-line); }
 /* A row with a switch: the switch on the right, centred on the row. */
 .account-switch-row { gap: 16px; }

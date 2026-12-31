@@ -299,7 +299,7 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
             var expanded by remember(profile.id) { mutableStateOf(false) }
             val current = when (venueVisitVisibilityShown) {
                 VenueVisitVisibility.PRIVATE -> "不公开"
-                VenueVisitVisibility.FREQUENT -> "仅常去的机厅"
+                VenueVisitVisibility.FREQUENT -> "最近 30 天到访的机厅"
                 VenueVisitVisibility.FULL -> "完整机厅使用情况"
             }
             RowGroup {
@@ -313,15 +313,15 @@ internal fun ManagementProfilePage(state: ManagementState, profileId: String) {
                     submitProfile(state, profile, profile.copy(venueVisitVisibility = value))
                 }
                 RowGroup {
-                    RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.PRIVATE, "不公开", "不展示这名玩家的机厅使用记录。", enabled = editable) {
+                    RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.PRIVATE, "不公开", "现场终端不显示机厅使用记录，管理员仍可查看。", enabled = editable) {
                         select(VenueVisitVisibility.PRIVATE)
                     }
                     RowDivider()
-                    RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.FREQUENT, "仅公开常去的机厅", "展示这名玩家最近 30 天内使用较多的机厅。", enabled = editable) {
+                    RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.FREQUENT, "仅公开最近 30 天到访的机厅", "按到访次数排序，不显示次数和时间。", enabled = editable) {
                         select(VenueVisitVisibility.FREQUENT)
                     }
                     RowDivider()
-                    RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.FULL, "公开完整机厅使用情况", "展示这名玩家有使用记录的机厅、累计使用次数和最近到访。", enabled = editable) {
+                    RadioRow(venueVisitVisibilityShown == VenueVisitVisibility.FULL, "公开完整机厅使用情况", "显示有使用记录的机厅、累计使用次数和最近到访时间。", enabled = editable) {
                         select(VenueVisitVisibility.FULL)
                     }
                 }

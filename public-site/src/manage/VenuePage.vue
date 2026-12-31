@@ -218,7 +218,7 @@ async function leave() {
     </template>
     <template v-if="usage">
       <p class="m-page-subtitle">{{ page.name }}</p>
-      <RowGroup><DetailRow label="常去机厅" :value="usage.frequent_venue ? label(usage.frequent_venue) : '暂无记录'" :clickable="false" /></RowGroup>
+      <RowGroup><DetailRow label="累计使用次数最多的机厅" :value="usage.frequent_venue ? label(usage.frequent_venue) : '暂无记录'" :clickable="false" /></RowGroup>
       <SectionLabel text="使用次数" />
       <p v-if="!usage.usage.length" class="m-page-note">暂无记录</p>
       <RowGroup v-else><DetailRow v-for="u in usage.usage" :key="u.venue.id" :label="label(u.venue)+'（'+u.venue.code+'）'" :value="u.usage_count+' 次'" :clickable="false" /></RowGroup>

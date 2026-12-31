@@ -69,9 +69,9 @@ watch(() => state.banner, (banner) => {
 })
 const venueVisitVisibilityShown = computed(() => venueVisitVisibilityRequested.value ?? profile.value?.venueVisitVisibility)
 const venueVisitChoices = computed(() => [
-  { key: 'PRIVATE', value: '不公开', title: '不公开', description: '不展示这名玩家的机厅使用记录。', enabled: editable.value },
-  { key: 'FREQUENT', value: '仅常去的机厅', title: '仅公开常去的机厅', description: '展示这名玩家最近 30 天内使用较多的机厅。', enabled: editable.value },
-  { key: 'FULL', value: '完整机厅使用情况', title: '公开完整机厅使用情况', description: '展示这名玩家有使用记录的机厅、累计使用次数和最近到访。', enabled: editable.value }
+  { key: 'PRIVATE', value: '不公开', title: '不公开', description: '现场终端不显示机厅使用记录，管理员仍可查看。', enabled: editable.value },
+  { key: 'FREQUENT', value: '最近 30 天到访的机厅', title: '仅公开最近 30 天到访的机厅', description: '按到访次数排序，不显示次数和时间。', enabled: editable.value },
+  { key: 'FULL', value: '完整机厅使用情况', title: '公开完整机厅使用情况', description: '显示有使用记录的机厅、累计使用次数和最近到访时间。', enabled: editable.value }
 ])
 const editingShown = computed(() => editingRequested.value ?? profile.value?.terminalEditingAllowed)
 const queueActionsShown = computed(() => queueActionsRequested.value ?? profile.value?.playerQueueActionsBlocked === false)
