@@ -25259,6 +25259,9 @@ private fun VersionHistoryDialog(onDismiss: () -> Unit) {
     // 1.2.0–1.4.3 written 2026-12-22 from docs/update.md (they had been left out since 1.2.0), only
     // what changes use on site. Every release adds its entry here (docs/deploy.md, 二).
     val releases = listOfNotNull(
+        Triple("1.8.2", "转至其他机台和位置菜单",
+            "将登记或等待位置拖到另一台机台后，直接确认转至这台机台。下一组在位置菜单中查看“游玩开始时”的说明。“屏幕记录与现场不一致时”放在菜单最后。" +
+                if (BuildConfig.CLOUD_SYNC_AVAILABLE) "在玩家资料中点按“常去的机厅”或“机厅使用情况”可以展开查看。昨天的到访时间标明“昨天”。" else ""),
         Triple("1.8.1", "等待顺序入口修正",
             "等待中只有一份登记时，保留“屏幕记录与现场不一致时”说明，但不再显示没有实际变化的“调整等待顺序”按钮。第一等待位置仍可补入至游玩位置；固定组合按两份登记处理，继续保留调整等待顺序入口。"),
         Triple("1.8.0", "多机厅支持与机厅切换",

@@ -19,6 +19,11 @@ const OPEN = '允许他人加入'
 
 const bell = (cx, cy) => `<path d="M${cx - 9} ${cy + 6}h18c-2-2-3-4-3-9a6 6 0 0 0-12 0c0 5-1 7-3 9zM${cx - 2.5} ${cy + 10}a2.6 2.6 0 0 0 5 0" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
 export const covers = {
+  'venue-visits': card(39, 23, 253, 144) + ['不公开', '仅公开常去的机厅', '公开完整机厅使用情况'].map((name, i) => {
+    const y = 47 + i * 48
+    return (i ? L(51, y - 24, 280, y - 24) : '') + R(55, y - 9, 18, 18, 9, i === 1 ? C.blue : C.card, i === 1 ? C.blue : C.line) +
+      (i === 1 ? R(61, y - 3, 6, 6, 3, C.card) : '') + T(85, y, name, 14, { w: 500 })
+  }).join(''),
   'management-reorder': card(48, 16, 235, 158) + [[30, '1', 'Rin'], [76, '2、3', 'Mika·Kai'], [122, '4', 'Noa']].map(([y, n, name], i) =>
     R(60.5, y + .5, 210, 37, 10, '#fff', i === 1 ? C.blue : C.line, i === 1 ? 1.5 : 1) + T(72, y + 19, n, 12, { w: 600, c: i === 1 ? C.blue : C.ter }) + T(108, y + 19, name, 13.5, { w: 500 }) + T(256, y + 19, '≡', 15, { c: C.ter, a: 'end' })).join(''),
   'test-session': card(42, 35, 247, 120) + T(63, 65, '现场正在测试', 16, { w: 600 }) + T(63, 120, '操作不会保留', 14, { c: C.blue }) + L(63, 92, 268, 92, C.line),
