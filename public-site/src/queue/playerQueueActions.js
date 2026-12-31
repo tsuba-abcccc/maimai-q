@@ -327,6 +327,19 @@ export function ownWaitingPositions(machine) {
   return machine.ownWaitingPositions || machine.waitingPositions
 }
 
+function waitingRegistrationCount(machine) {
+  return ownWaitingPositions(machine).reduce((total, position) => total + position.registrations.length, 0)
+}
+
+const NO_ORDER_ADJUSTMENT_DESCRIPTION = '等待中的登记少于 2 份，不需要调整顺序。'
+
+function orderAdjustmentPart(machine) {
+  const part = onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER)
+  return machine.operational && waitingRegistrationCount(machine) < 2
+    ? { ...part, description: NO_ORDER_ADJUSTMENT_DESCRIPTION }
+    : part
+}
+
 function postponed(registration) {
   return registration.temporarilyAway || registration.skipsOneTurn || registration.deferredOnce
 }
@@ -628,10 +641,12 @@ export function registrationActions({ access, machine, registration, isPlaying, 
       icon: 'move-into-playing',
       description: `如果现场已有两名玩家共同游玩，但屏幕上的${playingPositionName(machine)} 中只有一份登记，可将这份登记补入其中。`,
       enabled: open && !stopped,
-      secondaryDescription: '或者在现场终端上调整这份登记在等待顺序中的先后。'
+      secondaryDescription: waitingRegistrationCount(machine) >= 2
+        ? '或者在现场终端上调整这份登记在等待顺序中的先后。'
+        : null
     }
   } else if (!registration.onlineRegistrationPendingCheckIn) {
-    correction = onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER)
+    correction = orderAdjustmentPart(machine)
   }
   if (correction && open && stopped) correction.description = QUEUE_MACHINE_STOPPED_REASON
 
@@ -678,10 +693,12 @@ export function ownActions({ access, machine, registration, isPlaying, extras, n
   } else if (canMoveIntoPlaying(machine, registration, extras)) {
     correction = {
       ...onlyOnTerminalPart(machine, MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND),
-      secondaryDescription: '或者在现场终端上调整这份登记在等待顺序中的先后。'
+      secondaryDescription: waitingRegistrationCount(machine) >= 2
+        ? '或者在现场终端上调整这份登记在等待顺序中的先后。'
+        : null
     }
   } else if (!correction) {
-    correction = onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER)
+    correction = orderAdjustmentPart(machine)
   }
   if (!view.endRound && !correction) return null
   return { gate: view.endRound || !correction.onlyOnTerminal ? view.gate : null, endRound: view.endRound, correction }

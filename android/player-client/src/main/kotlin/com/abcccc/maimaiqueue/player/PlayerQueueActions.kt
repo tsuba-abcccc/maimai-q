@@ -35,6 +35,7 @@ object PlayerQueueCopy {
     // The terminal's sentences (QueueTerminalUi.kt).
     const val CORRECTION_SECTION_TITLE = "屏幕记录与现场不一致时"
     const val NO_SHOW_SECTION_TITLE = "玩家不在现场时"
+    const val NO_ORDER_ADJUSTMENT_DESCRIPTION = "等待中的登记少于 2 份，不需要调整顺序。"
     const val QUEUE_MACHINE_STOPPED_REASON = "当前机台已停止使用，恢复正常使用前只能移除登记。"
     const val DEFER_ONE_ROUND_USED_REASON = "这份登记已暂缓过一次，游玩一轮之后才能再次暂缓。"
     const val ONLINE_REGISTRATION_NO_SHOW_REMOVAL_ONLY = "线上登记第一次轮到时未到场，只能移除登记。"
@@ -339,6 +340,17 @@ object PlayerQueueActions {
     /** The machine's own waiting positions, as the terminal holds them (not the order shown with previews). */
     fun ownWaitingPositions(machine: QueueMachine): List<QueuePosition> = machine.ownWaitingPositions ?: machine.waitingPositions
 
+    private fun waitingRegistrationCount(machine: QueueMachine): Int = ownWaitingPositions(machine).sumOf { it.registrations.size }
+
+    private fun orderAdjustmentPart(machine: QueueMachine): CorrectionPart {
+        val part = onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER)
+        return if (machine.operational && waitingRegistrationCount(machine) < 2) {
+            part.copy(description = PlayerQueueCopy.NO_ORDER_ADJUSTMENT_DESCRIPTION)
+        } else {
+            part
+        }
+    }
+
     private fun postponed(registration: QueueRegistration) =
         registration.temporarilyAway || registration.skipsOneTurn || registration.deferredOnce
 
@@ -636,9 +648,11 @@ object PlayerQueueActions {
                 title = "补入至游玩位置",
                 description = "如果现场已有两名玩家共同游玩，但屏幕上的$playingName 中只有一份登记，可将这份登记补入其中。",
                 enabled = open && !stopped,
-                secondaryDescription = "或者在现场终端上调整这份登记在等待顺序中的先后。"
+                secondaryDescription = "或者在现场终端上调整这份登记在等待顺序中的先后。".takeIf {
+                    waitingRegistrationCount(machine) >= 2
+                }
             )
-            !registration.onlineRegistrationPendingCheckIn -> onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER)
+            !registration.onlineRegistrationPendingCheckIn -> orderAdjustmentPart(machine)
             else -> null
         }
         if (correction != null && open && stopped) correction = correction.copy(description = PlayerQueueCopy.QUEUE_MACHINE_STOPPED_REASON)
@@ -705,9 +719,11 @@ object PlayerQueueActions {
                 }
             )
             canMoveIntoPlaying(machine, registration, extras) -> onlyOnTerminalPart(machine, MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND).copy(
-                secondaryDescription = "或者在现场终端上调整这份登记在等待顺序中的先后。"
+                secondaryDescription = "或者在现场终端上调整这份登记在等待顺序中的先后。".takeIf {
+                    waitingRegistrationCount(machine) >= 2
+                }
             )
-            else -> view.correction ?: onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER)
+            else -> view.correction ?: orderAdjustmentPart(machine)
         }
         if (view.endRound == null && correction == null) return null
         return OwnRegistrationActions(

@@ -8820,6 +8820,7 @@ internal fun RegistrationApp() {
                                 selection.machineId
                             ).capacity == 2,
                             machineOperational = statusFor(selection.machineId).isOperational,
+                            waitingRegistrationCount = queue.waiting.size,
                             transferMachineName = transferDestinations.singleOrNull()?.name,
                             transferUnavailableReason = transferUnavailableReason,
                             canEditPlayerProfile = linkedPlayerProfile != null,
@@ -20943,6 +20944,7 @@ private fun RegistrationActions(
     allowTemporaryLeave: Boolean,
     allowsSharedPlay: Boolean,
     machineOperational: Boolean,
+    waitingRegistrationCount: Int,
     /** The only machine a transfer can go to, or null when there are several to choose from. */
     transferMachineName: String?,
     transferUnavailableReason: String?,
@@ -21018,6 +21020,8 @@ private fun RegistrationActions(
     } else {
         "当前机台已停止使用，恢复正常使用前只能退出排队或转至其他机台。"
     }
+    val canAdjustWaitingOrder = waitingRegistrationCount >= 2
+    val noOrderAdjustmentDescription = "等待中的登记少于 2 份，不需要调整顺序。"
     // The main page draws its own margins: its top is tinted edge to edge and its band runs across.
     // The menu and 修改登记昵称 are drawn as the new dialogs (top area, body, button row).
     val sheet = mode == RegistrationActionMode.ACTIONS || mode == RegistrationActionMode.RENAME
@@ -21396,15 +21400,15 @@ private fun RegistrationActions(
                                 CORRECTION_SECTION_TITLE,
                                 "将这份登记补入至$playingPositionLabel，与“${playingPlayerDisplayId.orEmpty()}”共同游玩。",
                                 menuBandButton(MOVE_INTO_PLAYING_ACTION, OperationIcon.MOVE_INTO_PLAYING, onMoveIntoPlaying, stoppedActionReason.takeUnless { machineOperational }),
-                                additionalDescription = "或者调整这份登记在等待顺序中的先后。",
-                                additionalButtons = listOf(
+                                additionalDescription = "或者调整这份登记在等待顺序中的先后。".takeIf { canAdjustWaitingOrder },
+                                additionalButtons = if (canAdjustWaitingOrder) listOf(
                                     BandButton(
                                         "调整等待顺序",
                                         onAdjustWaitingOrder,
                                         kind = if (machineOperational) BandButtonKind.BLUE else BandButtonKind.DISABLED,
                                         disabledReason = stoppedActionReason.takeUnless { machineOperational }
                                     )
-                                )
+                                ) else emptyList()
                             )
                             isPlayingPosition -> MenuBandCell(
                                 CORRECTION_SECTION_TITLE,
@@ -21419,13 +21423,13 @@ private fun RegistrationActions(
                             )
                             else -> MenuBandCell(
                                 CORRECTION_SECTION_TITLE,
-                                "调整这份登记在等待顺序中的先后。",
-                                BandButton(
+                                if (canAdjustWaitingOrder) "调整这份登记在等待顺序中的先后。" else noOrderAdjustmentDescription,
+                                if (canAdjustWaitingOrder) BandButton(
                                     "调整等待顺序",
                                     onAdjustWaitingOrder,
                                     kind = if (machineOperational) BandButtonKind.BLUE else BandButtonKind.DISABLED,
                                     disabledReason = stoppedActionReason.takeUnless { machineOperational }
-                                )
+                                ) else null
                             )
                         },
                         run {

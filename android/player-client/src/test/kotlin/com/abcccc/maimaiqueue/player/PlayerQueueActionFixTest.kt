@@ -167,6 +167,22 @@ class PlayerQueueActionFixTest {
     }
 
     @Test
+    fun oneWaitingRegistrationExplainsWhyOrderCannotBeAdjustedAndAFixedPairKeepsTheEntry() {
+        val one = machine(listOf(registration("p1")), listOf(position(0, registration("only"))))
+        val single = PlayerQueueActions.registrationActions(access(), one, one.waitingPositions[0].registrations[0], false, noExtras, now, true, false)!!
+        assertEquals(PlayerQueueCopy.NO_ORDER_ADJUSTMENT_DESCRIPTION, single.correction!!.description)
+        assertTrue(single.correction.onlyOnTerminal)
+
+        val pair = machine(
+            listOf(registration("p1")),
+            listOf(position(0, registration("pair-a", fixedPair = true), registration("pair-b", fixedPair = true)))
+        )
+        val pairActions = PlayerQueueActions.registrationActions(access(), pair, pair.waitingPositions[0].registrations[0], false, noExtras, now, true, false)!!
+        assertEquals("只能在现场终端上调整这份登记在等待顺序中的先后。", pairActions.correction!!.description)
+        assertTrue(pairActions.correction.onlyOnTerminal)
+    }
+
+    @Test
     fun withdrawingOneRegistrationOfThePlayingPositionSaysWhatHappensToTheOther() {
         val alone = machine(listOf(registration("p1")), emptyList())
         assertEquals(

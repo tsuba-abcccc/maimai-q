@@ -264,6 +264,8 @@ const bandCells = computed(() => {
   // existing reorder page already allow it, and the stop notice still governs the other queue
   // operations in this registration menu.
   const reorderReason = props.scope.canEdit ? null : QUEUE_NO_EDIT_REASON
+  const canAdjustWaitingOrder = props.machine.waiting.length >= 2
+  const noOrderAdjustmentDescription = '等待中的登记少于 2 份，不需要调整顺序。'
   if (!pending.value) {
     if (props.rules.canMoveIn) {
       const first = props.machine.playing[0]
@@ -271,8 +273,8 @@ const bandCells = computed(() => {
         title: CORRECTION_SECTION_TITLE,
         description: `将这份登记补入至${positionNameOf(props.machine, null)}${first ? `，与“${first.displayId}”共同游玩。` : '。'}`,
         button: bandButton(MOVE_INTO_PLAYING_ACTION, 'move-into-playing', 'moveIntoPlaying', editReason),
-        additionalDescription: '或者调整这份登记在等待顺序中的先后。',
-        additionalButtons: [reorderButton(reorderReason)]
+        additionalDescription: canAdjustWaitingOrder ? '或者调整这份登记在等待顺序中的先后。' : null,
+        additionalButtons: canAdjustWaitingOrder ? [reorderButton(reorderReason)] : []
       })
     } else if (playing.value) {
       cells.push({
@@ -283,8 +285,8 @@ const bandCells = computed(() => {
     } else {
       cells.push({
         title: CORRECTION_SECTION_TITLE,
-        description: '调整这份登记在等待顺序中的先后。',
-        button: reorderButton(reorderReason)
+        description: canAdjustWaitingOrder ? '调整这份登记在等待顺序中的先后。' : noOrderAdjustmentDescription,
+        button: canAdjustWaitingOrder ? reorderButton(reorderReason) : null
       })
     }
   }

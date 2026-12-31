@@ -158,6 +158,7 @@ test('what only the terminal does for the own registration is a grey title witho
     assert.equal(items[1].button, null)
     assert.equal(items[1].icon, 'move-into-playing')
     assert.match(items[1].description, /^只能在现场终端上使用“补入至游玩位置”，/)
+    assert.equal(actions.correction.secondaryDescription, null)
     // The gate is for 结束本轮 alone.
     assert.equal(Boolean(actions.gate), access === scan)
   }
@@ -201,4 +202,23 @@ test('waiting registration order correction keeps the terminal alternative', () 
     isPlaying: false, extras: new Map(), nowMillis: Date.now(), terminalOnline: true, busy: false })
   assert.equal(position.correction.onlyOnTerminal, true)
   assert.equal(position.correction.description, '只能在现场终端上拖动等待位置的标题，即可交换它们的先后。')
+
+  const single = {
+    ...machine,
+    waitingPositions: [{ registrations: [registration('only')] }]
+  }
+  const accessWithoutMove = { ...access, operations: [] }
+  const singleActions = registrationActions({ access: accessWithoutMove, machine: single, registration: single.waitingPositions[0].registrations[0], isPlaying: false,
+    extras: new Map(), nowMillis: Date.now(), terminalOnline: true, busy: false })
+  assert.equal(singleActions.correction.onlyOnTerminal, true)
+  assert.equal(singleActions.correction.description, '等待中的登记少于 2 份，不需要调整顺序。')
+
+  const fixedPair = {
+    ...machine,
+    waitingPositions: [{ registrations: [registration('pair-a', { fixedPair: true, fixedPairId: 'pair' }), registration('pair-b', { fixedPair: true, fixedPairId: 'pair' })] }]
+  }
+  const pairActions = registrationActions({ access: accessWithoutMove, machine: fixedPair, registration: fixedPair.waitingPositions[0].registrations[0], isPlaying: false,
+    extras: new Map(), nowMillis: Date.now(), terminalOnline: true, busy: false })
+  assert.equal(pairActions.correction.onlyOnTerminal, true)
+  assert.equal(pairActions.correction.description, '只能在现场终端上调整这份登记在等待顺序中的先后。')
 })

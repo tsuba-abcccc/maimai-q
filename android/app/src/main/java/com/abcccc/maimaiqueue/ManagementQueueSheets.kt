@@ -753,6 +753,8 @@ private fun RegistrationMenu(
         // existing reorder page already allow it, while the stop reason still applies to the
         // other queue operations in this registration menu.
         val reorderReason = if (scope.canEdit) null else MANAGEMENT_QUEUE_NO_EDIT_REASON
+        val canAdjustWaitingOrder = machine.waiting.size >= 2
+        val noOrderAdjustmentDescription = "等待中的登记少于 2 份，不需要调整顺序。"
         val playingLabel = managementPositionName(machine, null)
         val correction = when {
             pendingCheckIn -> null
@@ -761,15 +763,15 @@ private fun RegistrationMenu(
                 "将这份登记补入至$playingLabel" +
                     (machine.playing.firstOrNull()?.let { "，与“${it.displayId}”共同游玩。" } ?: "。"),
                 menuBandButton(MOVE_INTO_PLAYING_ACTION, OperationIcon.MOVE_INTO_PLAYING, { onStep(RegistrationStep.MoveIntoPlaying) }, editReason),
-                additionalDescription = "或者调整这份登记在等待顺序中的先后。",
-                additionalButtons = listOf(
+                additionalDescription = "或者调整这份登记在等待顺序中的先后.".takeIf { canAdjustWaitingOrder },
+                additionalButtons = if (canAdjustWaitingOrder) listOf(
                     BandButton(
                         "调整等待顺序",
                         onReorder,
                         kind = if (reorderReason == null) BandButtonKind.BLUE else BandButtonKind.DISABLED,
                         disabledReason = reorderReason
                     )
-                )
+                ) else emptyList()
             )
             playing -> MenuBandCell(
                 CORRECTION_SECTION_TITLE,
@@ -778,13 +780,13 @@ private fun RegistrationMenu(
             )
             else -> MenuBandCell(
                 CORRECTION_SECTION_TITLE,
-                "调整这份登记在等待顺序中的先后。",
-                BandButton(
+                if (canAdjustWaitingOrder) "调整这份登记在等待顺序中的先后。" else noOrderAdjustmentDescription,
+                if (canAdjustWaitingOrder) BandButton(
                     "调整等待顺序",
                     onReorder,
                     kind = if (reorderReason == null) BandButtonKind.BLUE else BandButtonKind.DISABLED,
                     disabledReason = reorderReason
-                )
+                ) else null
             )
         }
         val noShow = rules.noShowReason?.let { reason ->
