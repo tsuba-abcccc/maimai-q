@@ -179,28 +179,6 @@ const bandCells = computed(() => {
       button: bandButton(`进入${playingLabel.value}`, 'enter-playing', () => scope.go({ kind: 'enterPlaying', machineId: machine.id }), rules.enterReason || null, 'primary')
     })
   }
-  if (rules.canAdvance) {
-    cells.push({
-      title: CORRECTION_SECTION_TITLE,
-      description: `将这个位置中的登记移入${playingLabel.value}，补记之前已完成的游玩轮次。`,
-      button: bandButton('推进至此位置', 'advance-to-position', () => step('advance'), rules.playReason || null),
-      additionalDescription: '拖动等待位置的标题，即可交换它们的先后。'
-    })
-  } else if (rules.canWithdraw) {
-    cells.push({
-      title: CORRECTION_SECTION_TITLE,
-      description: group.value
-        ? `将整组按原顺序撤回至队首，${playingLabel.value} 会保持空缺。`
-        : `将这份登记撤回至队首，${playingLabel.value} 会保持空缺。`,
-      button: bandButton('撤回至等待顺序', 'return-to-waiting', () => step('withdraw'), rules.playReason || null)
-    })
-  } else if (isPhysicalWaitingPosition.value && machine.waitingPositions.length >= 2) {
-    cells.push({
-      title: CORRECTION_SECTION_TITLE,
-      description: '拖动等待位置的标题，即可交换它们的先后。',
-      button: null
-    })
-  }
   const reason = rules.noShowReason
   if (reason !== null && reason !== undefined) {
     const removeTitle = group.value ? '移除这组登记' : '移除登记'
@@ -212,6 +190,31 @@ const bandCells = computed(() => {
       textAction: scope.canEdit
         ? { text: removeTitle, icon: 'remove-registration', kind: 'danger', run: () => step('remove') }
         : { text: removeTitle, icon: 'remove-registration', kind: 'disabled', reason: QUEUE_NO_EDIT_REASON }
+    })
+  }
+  if (rules.canAdvance) {
+    cells.push({
+      title: CORRECTION_SECTION_TITLE,
+      hideTitleIcon: true,
+      description: `将这个位置中的登记移入${playingLabel.value}，补记之前已完成的游玩轮次。`,
+      button: bandButton('推进至此位置', 'advance-to-position', () => step('advance'), rules.playReason || null),
+      additionalDescription: '拖动等待位置的标题，即可交换它们的先后。'
+    })
+  } else if (rules.canWithdraw) {
+    cells.push({
+      title: CORRECTION_SECTION_TITLE,
+      hideTitleIcon: true,
+      description: group.value
+        ? `将整组按原顺序撤回至队首，${playingLabel.value} 会保持空缺。`
+        : `将这份登记撤回至队首，${playingLabel.value} 会保持空缺。`,
+      button: bandButton('撤回至等待顺序', 'return-to-waiting', () => step('withdraw'), rules.playReason || null)
+    })
+  } else if (isPhysicalWaitingPosition.value && machine.waitingPositions.length >= 2) {
+    cells.push({
+      title: CORRECTION_SECTION_TITLE,
+      hideTitleIcon: true,
+      description: '拖动等待位置的标题，即可交换它们的先后。',
+      button: null
     })
   }
   return cells

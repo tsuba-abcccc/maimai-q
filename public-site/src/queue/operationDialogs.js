@@ -105,25 +105,6 @@ export function operationBandItems({ actions, kind, machine, registrations }) {
       button: { text: '结束本轮', icon: 'end-round', primary: true, enabled: actions.endRound.enabled, event: 'end-round' }
     })
   }
-  if (actions.correction?.onlyOnTerminal) {
-    // A grey title whose sentence says where it is done, without a button (maintainer 2026-12-22).
-    items.push({
-      title: CORRECTION_SECTION_TITLE,
-      icon: actions.correction.icon,
-      description: actions.correction.description,
-      button: null,
-      additionalDescription: actions.correction.secondaryDescription || null
-    })
-  } else if (actions.correction) {
-    const own = actions.correction
-    items.push({
-      title: CORRECTION_SECTION_TITLE,
-      icon: own.icon,
-      description: gated || own.enabled ? correctionDescription(own, machine, registrations, kind) : own.description,
-      button: { text: own.title, icon: own.icon, enabled: own.enabled, event: 'correction' },
-      additionalDescription: own.secondaryDescription || null
-    })
-  }
   if (kind !== 'own' && (actions.noShow || actions.remove)) {
     const own = actions.noShow || {
       title: registrations.length > 1 ? '这组玩家未到场' : '这名玩家未到场',
@@ -138,6 +119,25 @@ export function operationBandItems({ actions, kind, machine, registrations }) {
         (remove && !gated && !remove.enabled ? remove.reason : ''),
       button: { text: own.title, icon: 'no-show', enabled: own.enabled, event: 'no-show' },
       textAction: remove ? { text: remove.title, icon: 'remove-registration', enabled: remove.enabled, event: 'remove' } : null
+    })
+  }
+  if (actions.correction?.onlyOnTerminal) {
+    // A grey title whose sentence says where it is done, without a button (maintainer 2026-12-22).
+    items.push({
+      title: CORRECTION_SECTION_TITLE,
+      icon: null,
+      description: actions.correction.description,
+      button: null,
+      additionalDescription: actions.correction.secondaryDescription || null
+    })
+  } else if (actions.correction) {
+    const own = actions.correction
+    items.push({
+      title: CORRECTION_SECTION_TITLE,
+      icon: null,
+      description: gated || own.enabled ? correctionDescription(own, machine, registrations, kind) : own.description,
+      button: { text: own.title, icon: own.icon, enabled: own.enabled, event: 'correction' },
+      additionalDescription: own.secondaryDescription || null
     })
   }
   return items

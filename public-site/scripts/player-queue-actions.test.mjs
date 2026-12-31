@@ -158,7 +158,7 @@ test('what only the terminal does for the own registration is a grey title witho
     assert.equal(items[0].description, '上一组游玩结束后，点按“结束本轮”，选择开始下一轮。')
     assert.equal(items[0].button.event, 'end-round')
     assert.equal(items[1].button, null)
-    assert.equal(items[1].icon, 'move-into-playing')
+    assert.equal(items[1].icon, null)
     assert.match(items[1].description, /^只能在现场终端上使用“补入至游玩位置”，/)
     assert.equal(actions.correction.secondaryDescription, null)
     // The gate is for 结束本轮 alone.
@@ -172,6 +172,7 @@ test('what only the terminal does for the own registration is a grey title witho
     assert.equal(actions.gate, null)
     assert.equal(items.length, 1)
     assert.equal(items[0].button, null)
+    assert.equal(items[0].icon, null)
     assert.match(items[0].description, /^只能在现场终端上使用“推进至此位置”，/)
   }
 
@@ -194,6 +195,13 @@ test('waiting registration order correction keeps the terminal alternative', () 
     operations: ['MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND'] }
   const first = registrationActions({ access, machine, registration: machine.waitingPositions[0].registrations[0], isPlaying: false,
     extras: new Map(), nowMillis: Date.now(), terminalOnline: true, busy: false })
+  for (const kind of ['registration', 'position']) {
+    const items = operationBandItems({ actions: first, kind, machine, registrations: machine.waitingPositions[0].registrations })
+    assert.deepEqual(items.map(item => item.title), ['玩家不在现场时', '屏幕记录与现场不一致时'])
+    assert.equal(items[0].icon, 'no-show')
+    assert.equal(items[1].icon, null)
+    assert.equal(items[1].button.icon, 'move-into-playing')
+  }
   assert.equal(first.correction.title, '补入至游玩位置')
   assert.equal(first.correction.secondaryDescription, '或者在现场终端上调整这份登记在等待顺序中的先后。')
   const later = registrationActions({ access, machine, registration: machine.waitingPositions[1].registrations[0], isPlaying: false,

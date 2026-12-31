@@ -617,18 +617,21 @@ private fun PositionMenu(
             CORRECTION_SECTION_TITLE,
             "将这个位置中的登记移入$playingLabel，补记之前已完成的游玩轮次。",
             menuBandButton("推进至此位置", OperationIcon.ADVANCE_TO_POSITION, { onStep(PositionStep.Advance) }, playReason.ifEmpty { null }),
+            icon = null,
             additionalDescription = "拖动等待位置的标题，即可交换它们的先后。"
         )
         rules.canWithdraw -> MenuBandCell(
             CORRECTION_SECTION_TITLE,
             if (group) "将整组按原顺序撤回至队首，$playingLabel 会保持空缺。"
             else "将这份登记撤回至队首，$playingLabel 会保持空缺。",
-            menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, { onStep(PositionStep.Withdraw) }, playReason.ifEmpty { null })
+            menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, { onStep(PositionStep.Withdraw) }, playReason.ifEmpty { null }),
+            icon = null
         )
         isPhysicalWaitingPosition && machine.waitingPositions.size >= 2 -> MenuBandCell(
             CORRECTION_SECTION_TITLE,
             "拖动等待位置的标题，即可交换它们的先后。",
-            button = null
+            button = null,
+            icon = null
         )
         else -> null
     }
@@ -648,7 +651,7 @@ private fun PositionMenu(
     }
     SheetFullWidth {
         // On a phone every cell folds to its title (maintainer 2026-12-22).
-        MenuBand(listOfNotNull(roundCell, correctionCell, noShowCell).map { listOf(it) }, foldable = true, openState = bandOpen)
+        MenuBand(listOfNotNull(roundCell, noShowCell, correctionCell).map { listOf(it) }, foldable = true, openState = bandOpen)
     }
     Spacer(Modifier.height(13.dp))
     CancelAction("取消", scope::close)

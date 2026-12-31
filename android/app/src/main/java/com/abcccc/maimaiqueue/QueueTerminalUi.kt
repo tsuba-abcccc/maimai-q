@@ -21401,11 +21401,30 @@ private fun RegistrationActions(
                         }
                     },
                     bandCells = if (pendingCheckIn) emptyList() else listOfNotNull(
+                        run {
+                            val who = if (group) "这组玩家" else "这名玩家"
+                            val unavailable = when {
+                                !machineOperational -> stoppedActionReason
+                                registration.absenceStatus == QueueAbsenceStatus.TEMPORARILY_AWAY ->
+                                    "${if (group) "这组登记" else "这份登记"}已设为暂时离开，轮到时不会进入游玩位置，因此不能记录为未到场。"
+                                registration.absenceStatus != QueueAbsenceStatus.NONE ->
+                                    unavailableNoShowExplanation(listOf(registration))
+                                !canReportNoShow -> noShowPanelDescription(group, notYetTheirTurn = true, alreadyPlaying = false)
+                                else -> null
+                            }
+                            MenuBandCell(
+                                NO_SHOW_SECTION_TITLE,
+                                unavailable ?: ("由现场其他玩家记录未到场，并处理这份登记。" +
+                                    (fixedPartnerDisplayId?.let { "这份登记与“$it”是固定组合，两份登记会一起处理。" } ?: "")),
+                                menuBandButton("${who}未到场", OperationIcon.NO_SHOW, onNoShow, unavailable)
+                            )
+                        },
                         when {
                             canMoveIntoPlaying -> MenuBandCell(
                                 CORRECTION_SECTION_TITLE,
                                 "将这份登记补入至$playingPositionLabel，与“${playingPlayerDisplayId.orEmpty()}”共同游玩。",
                                 menuBandButton(MOVE_INTO_PLAYING_ACTION, OperationIcon.MOVE_INTO_PLAYING, onMoveIntoPlaying, stoppedActionReason.takeUnless { machineOperational }),
+                                icon = null,
                                 additionalDescription = "或者调整这份登记在等待顺序中的先后。".takeIf { canAdjustWaitingOrder },
                                 additionalButtons = if (canAdjustWaitingOrder) listOf(
                                     BandButton(
@@ -21425,7 +21444,8 @@ private fun RegistrationActions(
                                         "将这份登记撤回至队首。“$playingPartnerDisplayId”会继续留在$playingPositionLabel，双方的游玩偏好不变。"
                                     else -> "将这份登记撤回至队首，$playingPositionLabel 会保持空缺。"
                                 },
-                                menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, onReturnToWaitingFront, stoppedActionReason.takeUnless { machineOperational })
+                                menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, onReturnToWaitingFront, stoppedActionReason.takeUnless { machineOperational }),
+                                icon = null
                             )
                             else -> MenuBandCell(
                                 CORRECTION_SECTION_TITLE,
@@ -21435,25 +21455,8 @@ private fun RegistrationActions(
                                     onAdjustWaitingOrder,
                                     kind = if (machineOperational) BandButtonKind.BLUE else BandButtonKind.DISABLED,
                                     disabledReason = stoppedActionReason.takeUnless { machineOperational }
-                                ) else null
-                            )
-                        },
-                        run {
-                            val who = if (group) "这组玩家" else "这名玩家"
-                            val unavailable = when {
-                                !machineOperational -> stoppedActionReason
-                                registration.absenceStatus == QueueAbsenceStatus.TEMPORARILY_AWAY ->
-                                    "${if (group) "这组登记" else "这份登记"}已设为暂时离开，轮到时不会进入游玩位置，因此不能记录为未到场。"
-                                registration.absenceStatus != QueueAbsenceStatus.NONE ->
-                                    unavailableNoShowExplanation(listOf(registration))
-                                !canReportNoShow -> noShowPanelDescription(group, notYetTheirTurn = true, alreadyPlaying = false)
-                                else -> null
-                            }
-                            MenuBandCell(
-                                NO_SHOW_SECTION_TITLE,
-                                unavailable ?: ("由现场其他玩家记录未到场，并处理这份登记。" +
-                                    (fixedPartnerDisplayId?.let { "这份登记与“$it”是固定组合，两份登记会一起处理。" } ?: "")),
-                                menuBandButton("${who}未到场", OperationIcon.NO_SHOW, onNoShow, unavailable)
+                                ) else null,
+                                icon = null
                             )
                         }
                     )
@@ -22790,6 +22793,7 @@ private fun PositionActions(
                 CORRECTION_SECTION_TITLE,
                 "将这个位置中的登记移入$playingPositionLabel，补记之前已完成的游玩轮次。",
                 menuBandButton("推进至此位置", OperationIcon.ADVANCE_TO_POSITION, onAdvanceToPlaying, stoppedActionReason.takeUnless { machineOperational }),
+                icon = null,
                 additionalDescription = "拖动等待位置的标题，即可交换它们的先后。"
             )
             selection.isPlayingPosition && registrations.isNotEmpty() -> MenuBandCell(
@@ -22799,12 +22803,14 @@ private fun PositionActions(
                 } else {
                     "将这份登记撤回至队首，$playingPositionLabel 会保持空缺。"
                 },
-                menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, onReturnToWaitingFront, stoppedActionReason.takeUnless { machineOperational })
+                menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, onReturnToWaitingFront, stoppedActionReason.takeUnless { machineOperational }),
+                icon = null
             )
             !selection.isPlayingPosition && isPhysicalWaitingPosition && queue.waitingPositions().size >= 2 -> MenuBandCell(
                 CORRECTION_SECTION_TITLE,
                 "拖动等待位置的标题，即可交换它们的先后。",
-                button = null
+                button = null,
+                icon = null
             )
             else -> null
         }
@@ -22830,7 +22836,7 @@ private fun PositionActions(
             null
         }
         // Folded to its titles, one under another, as on the phones (maintainer 2026-12-22).
-        MenuBand(listOfNotNull(roundCell, correctionCell, noShowCell).map { listOf(it) }, foldable = true)
+        MenuBand(listOfNotNull(roundCell, noShowCell, correctionCell).map { listOf(it) }, foldable = true)
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 22.dp)) {
             Spacer(Modifier.height(13.dp))
             CancelAction(onDismiss)

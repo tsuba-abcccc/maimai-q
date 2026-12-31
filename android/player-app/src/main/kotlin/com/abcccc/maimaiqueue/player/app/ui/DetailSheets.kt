@@ -549,6 +549,7 @@ private fun PositionSituations(
                 if (!part.enabled && !gated) part.description else null,
                 operations.onCorrection
             ),
+            icon = null,
             additionalDescription = part.secondaryDescription
         )
     }
@@ -565,7 +566,7 @@ private fun PositionSituations(
         button("${who}未到场", OperationIcon.NO_SHOW, noShowEnabled, noShowReason, operations.onNoShow, danger = true),
         textAction = button(remove.title, OperationIcon.REMOVE_REGISTRATION, remove.enabled, remove.reason, operations.onRemove, danger = true)
     )
-    val cells = listOfNotNull(roundCell, correctionCell, noShowCell)
+    val cells = listOfNotNull(roundCell, noShowCell, correctionCell)
     SituationBand(cells)
 }
 
@@ -632,6 +633,7 @@ private fun RegistrationSituations(
                 if (!part.enabled && !gated) part.description else null,
                 operations.onCorrection
             ),
+            icon = null,
             additionalDescription = part.secondaryDescription
         )
     }
@@ -649,7 +651,7 @@ private fun RegistrationSituations(
         button("${who}未到场", OperationIcon.NO_SHOW, actions.noShow?.enabled == true, noShowReason, operations.onNoShow, danger = true),
         textAction = button(remove.title, OperationIcon.REMOVE_REGISTRATION, remove.enabled, remove.reason, operations.onRemove, danger = true)
     )
-    SituationBand(listOfNotNull(correctionCell, noShowCell))
+    SituationBand(listOfNotNull(noShowCell, correctionCell))
 }
 
 /** 屏幕记录与现场不一致时 with an operation done on the terminal only: its sentence, and no button. */
@@ -657,11 +659,7 @@ private fun onlyOnTerminalCell(part: com.abcccc.maimaiqueue.player.CorrectionPar
     com.abcccc.maimaiqueue.player.PlayerQueueCopy.CORRECTION_SECTION_TITLE,
     part.description,
     button = null,
-    icon = when (part.action) {
-        com.abcccc.maimaiqueue.player.PlayerQueueActions.ADVANCE_TO_WAITING_POSITION -> OperationIcon.ADVANCE_TO_POSITION
-        com.abcccc.maimaiqueue.player.PlayerQueueActions.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND -> OperationIcon.MOVE_INTO_PLAYING
-        else -> null
-    },
+    icon = null,
     additionalDescription = part.secondaryDescription
 )
 
@@ -700,6 +698,7 @@ internal fun OwnSituations(view: QueueView, registration: QueueRegistration, ope
                     if (!part.enabled && actions.gate == null) part.description else null,
                     callbacks.onWithdraw
                 ),
+                icon = null,
                 additionalDescription = part.secondaryDescription
             )
         }

@@ -198,7 +198,7 @@ internal fun SituationBand(cells: List<com.abcccc.maimaiqueue.MenuBandCell>, mod
                 title = cell.title,
                 modifier = Modifier.semantics { stateDescription = if (isOpen) "已展开" else "已收起" },
                 titleColor = cell.titleColor,
-                startAction = { LogRowIcon(cell.icon, cell.titleColor) },
+                startAction = if (cell.icon != null) ({ LogRowIcon(cell.icon, cell.titleColor) }) else null,
                 endActions = { FoldMark(isOpen) },
                 insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = words, vertical = 14.dp),
                 divider = false,

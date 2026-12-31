@@ -266,30 +266,6 @@ const bandCells = computed(() => {
   const reorderReason = props.scope.canEdit ? null : QUEUE_NO_EDIT_REASON
   const canAdjustWaitingOrder = props.machine.waiting.length >= 2
   const noOrderAdjustmentDescription = '等待中的登记少于 2 份，不需要调整顺序。'
-  if (!pending.value) {
-    if (props.rules.canMoveIn) {
-      const first = props.machine.playing[0]
-      cells.push({
-        title: CORRECTION_SECTION_TITLE,
-        description: `将这份登记补入至${positionNameOf(props.machine, null)}${first ? `，与“${first.displayId}”共同游玩。` : '。'}`,
-        button: bandButton(MOVE_INTO_PLAYING_ACTION, 'move-into-playing', 'moveIntoPlaying', editReason),
-        additionalDescription: canAdjustWaitingOrder ? '或者调整这份登记在等待顺序中的先后。' : null,
-        additionalButtons: canAdjustWaitingOrder ? [reorderButton(reorderReason)] : []
-      })
-    } else if (playing.value) {
-      cells.push({
-        title: CORRECTION_SECTION_TITLE,
-        description: withdrawDescription(props.machine, props.registration),
-        button: bandButton('撤回至等待顺序', 'return-to-waiting', 'withdraw', editReason)
-      })
-    } else {
-      cells.push({
-        title: CORRECTION_SECTION_TITLE,
-        description: canAdjustWaitingOrder ? '调整这份登记在等待顺序中的先后。' : noOrderAdjustmentDescription,
-        button: canAdjustWaitingOrder ? reorderButton(reorderReason) : null
-      })
-    }
-  }
   const reason = props.rules.noShowReason
   if (reason !== null && reason !== undefined) {
     const who = partner.value ? '这组玩家' : '这名玩家'
@@ -299,6 +275,33 @@ const bandCells = computed(() => {
         (partner.value ? `这份登记与“${partner.value.displayId}”是固定组合，两份登记会一起处理。` : '')),
       button: bandButton(`${who}未到场`, 'no-show', 'noShow', reason || null)
     })
+  }
+  if (!pending.value) {
+    if (props.rules.canMoveIn) {
+      const first = props.machine.playing[0]
+      cells.push({
+        title: CORRECTION_SECTION_TITLE,
+        hideTitleIcon: true,
+        description: `将这份登记补入至${positionNameOf(props.machine, null)}${first ? `，与“${first.displayId}”共同游玩。` : '。'}`,
+        button: bandButton(MOVE_INTO_PLAYING_ACTION, 'move-into-playing', 'moveIntoPlaying', editReason),
+        additionalDescription: canAdjustWaitingOrder ? '或者调整这份登记在等待顺序中的先后。' : null,
+        additionalButtons: canAdjustWaitingOrder ? [reorderButton(reorderReason)] : []
+      })
+    } else if (playing.value) {
+      cells.push({
+        title: CORRECTION_SECTION_TITLE,
+        hideTitleIcon: true,
+        description: withdrawDescription(props.machine, props.registration),
+        button: bandButton('撤回至等待顺序', 'return-to-waiting', 'withdraw', editReason)
+      })
+    } else {
+      cells.push({
+        title: CORRECTION_SECTION_TITLE,
+        hideTitleIcon: true,
+        description: canAdjustWaitingOrder ? '调整这份登记在等待顺序中的先后。' : noOrderAdjustmentDescription,
+        button: canAdjustWaitingOrder ? reorderButton(reorderReason) : null
+      })
+    }
   }
   return cells
 })

@@ -763,6 +763,7 @@ private fun RegistrationMenu(
                 "将这份登记补入至$playingLabel" +
                     (machine.playing.firstOrNull()?.let { "，与“${it.displayId}”共同游玩。" } ?: "。"),
                 menuBandButton(MOVE_INTO_PLAYING_ACTION, OperationIcon.MOVE_INTO_PLAYING, { onStep(RegistrationStep.MoveIntoPlaying) }, editReason),
+                icon = null,
                 additionalDescription = "或者调整这份登记在等待顺序中的先后.".takeIf { canAdjustWaitingOrder },
                 additionalButtons = if (canAdjustWaitingOrder) listOf(
                     BandButton(
@@ -776,7 +777,8 @@ private fun RegistrationMenu(
             playing -> MenuBandCell(
                 CORRECTION_SECTION_TITLE,
                 withdrawDescription(machine, registration),
-                menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, { onStep(RegistrationStep.Withdraw) }, editReason)
+                menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, { onStep(RegistrationStep.Withdraw) }, editReason),
+                icon = null
             )
             else -> MenuBandCell(
                 CORRECTION_SECTION_TITLE,
@@ -786,7 +788,8 @@ private fun RegistrationMenu(
                     onReorder,
                     kind = if (reorderReason == null) BandButtonKind.BLUE else BandButtonKind.DISABLED,
                     disabledReason = reorderReason
-                ) else null
+                ) else null,
+                icon = null
             )
         }
         val noShow = rules.noShowReason?.let { reason ->
@@ -801,7 +804,7 @@ private fun RegistrationMenu(
             )
         }
         // On a phone every cell folds to its title (maintainer 2026-12-22).
-        MenuBand(listOfNotNull(correction, noShow).map { listOf(it) }, foldable = true, openState = bandOpen)
+        MenuBand(listOfNotNull(noShow, correction).map { listOf(it) }, foldable = true, openState = bandOpen)
         Column(Modifier.padding(start = SheetSideMargin, end = SheetSideMargin, top = 13.dp)) {
             CancelAction("取消", scope::close)
         }
