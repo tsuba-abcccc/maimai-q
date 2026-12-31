@@ -26,6 +26,17 @@ class ManagementPairedMachineSettingsTest {
     )
 
     @Test
+    fun removingMiddleMachineShiftsLettersWithoutBreakingOtherPairs() {
+        val a = machine("A", stableA)
+        val b = machine("B", stableB)
+        val c = machine("C", stableC).copy(groupId = "4".repeat(32), operational = false)
+        val kept = listOf(a, b, c).withoutMachine(b)
+        assertEquals(listOf(a, c.copy(id = "B")), kept)
+        assertEquals(listOf(stableA to stableC), validMachinePairs(listOf(stableA to stableC), kept))
+        assertTrue(validMachinePairs(listOf(stableB to stableC), kept).isEmpty())
+    }
+
+    @Test
     fun pairsStayWhileBothMachinesExistWithTheSameCapacity() {
         val machines = listOf(machine("A", stableA), machine("B", stableB), machine("C", stableC))
 

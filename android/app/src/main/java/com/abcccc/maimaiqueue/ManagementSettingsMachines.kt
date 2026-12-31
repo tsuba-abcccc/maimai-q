@@ -104,7 +104,9 @@ internal fun ManagementMachinePage(state: ManagementState, overview: ManagementO
     val original = remember(itemId) {
         if (adding) newManagementMachine(overview) else overview.machines.firstOrNull { it.id == itemId }
     }
-    if (original == null) {
+    if (original == null || (!adding && overview.machines.none {
+            it.id == original.id && it.stableId == original.stableId
+        })) {
         FullPage(title = "", onBack = { state.back() }) { PageNote("这台机台已不在当前配置中。", centred = true, top = 80.dp) }
         return
     }
@@ -220,10 +222,10 @@ internal fun ManagementMachinePage(state: ManagementState, overview: ManagementO
                     SettingsActionRow("恢复正常使用", enabled = statusEditable) { sheet = MachineSheet.RESUME }
                 }
             }
-            // Only the last machine can go: the letters stay continuous from A.
-            if (overview.machines.size > 1 && overview.machines.lastOrNull()?.id == live.id) {
+            if (overview.machines.size > 1) {
                 val deleteReason = when {
                     overview.registrationOpen -> CLOSE_REGISTRATION_FIRST
+                    live.registrationCount > 0 -> "请先移除这台机台的登记。"
                     !live.operational -> "请先恢复正常使用这台机台，再删除。"
                     else -> null
                 }
@@ -325,20 +327,32 @@ internal fun ManagementMachinePage(state: ManagementState, overview: ManagementO
                 onCancel = { sheet = null }
             )
         }
-        MachineSheet.DELETE -> if (live != null) AppSheet(onDismiss = { sheet = null }) {
+        MachineSheet.DELETE -> if (live != null && overview.machines.size > 1 && editable &&
+            !overview.registrationOpen && live.operational && live.registrationCount == 0 && !pending
+        ) AppSheet(onDismiss = { sheet = null }) {
             SheetTitle("删除 ${live.name}？")
-            SheetText("这台机台将从当前配置中移除。")
+            SheetText(buildString {
+                if (overview.machines.any { it.id > live.id }) {
+                    append("后续机台的编号将依次前移，机台详情、分组和运行状态保持不变。")
+                } else {
+                    append("这台机台将从当前配置中移除。")
+                }
+                if (overview.terminalSettings.pairedMachineQueue?.pairs?.any {
+                        it.first == live.stableId || it.second == live.stableId
+                    } == true) append("这台机台的配对将解除。")
+            })
             SheetActions(
                 confirmText = "删除机台",
                 onConfirm = {
-                sheet = null
-                state.submitSettingsPart(
-                    ManagementOperationLabel("删除机台", name, "已删除${name}。"),
-                    reason = "管理端删除机台",
-                    keys = setOf(live.id),
-                    onDone = close
-                ) { draft -> draft.copy(machines = draft.machines.filterNot { it.id == live.id }) }
-            },
+                    sheet = null
+                    state.submitSettingsPart(
+                        ManagementOperationLabel("删除机台", name, "已删除${name}。"),
+                        reason = "管理端删除机台",
+                        keys = setOf(live.id),
+                        onDone = close,
+                        basedOn = overview
+                    ) { draft -> draft.copy(machines = overview.machines.withoutMachine(live)) }
+                },
                 onCancel = { sheet = null },
                 danger = true
             )

@@ -4,7 +4,8 @@ import { computed } from 'vue'
 import FullPage from '../components/FullPage.vue'
 import RowGroup from '../components/RowGroup.vue'
 import SectionLabel from '../components/SectionLabel.vue'
-import { state } from '../store.js'
+import DetailRow from '../components/DetailRow.vue'
+import { open, state } from '../store.js'
 
 const groups = computed(() => {
   const capabilities = state.overview.capabilities
@@ -62,6 +63,10 @@ const groups = computed(() => {
 
 <template>
   <FullPage title="管理权限">
+    <RowGroup v-if="state.overview.terminalPolicy.supported" :top="14">
+      <DetailRow label="由管理端接管的设置" :value="state.overview.terminalPolicy.managementAppBound ? '已接管' : '未接管'"
+        @click="open({ kind: 'settings', section: 'policy' })" />
+    </RowGroup>
     <template v-for="[title, entries] in groups" :key="title">
       <SectionLabel :text="title" />
       <RowGroup>

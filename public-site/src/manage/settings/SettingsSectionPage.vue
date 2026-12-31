@@ -30,7 +30,6 @@ const SECTIONS = {
   machines: MachinesPage,
   groups: GroupsPage,
   pairs: PairsPage,
-  policy: PolicyPage,
   capabilities: CapabilitiesPage,
   versions: VersionsPage,
   terminalStatus: TerminalStatusPage,
@@ -56,6 +55,7 @@ const component = computed(() => SECTIONS[section.value] || null)
       </div>
     </FullPage>
     <MachinePage v-else-if="section === 'machines' && itemId != null" :key="itemId" :item-id="String(itemId)" />
+    <PolicyPage v-else-if="section === 'policy'" :key="itemId" :rules="itemId === 'rules'" />
     <component :is="component" v-else-if="component" />
     <FullPage v-else title="" />
   </div>

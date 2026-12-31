@@ -38,3 +38,11 @@ internal fun validMachinePairs(
         valid
     }
 }
+
+/** Only letters change. Groups, settings and pairs follow the machine's stable identity. */
+internal fun List<ManagementMachine>.withoutMachine(target: ManagementMachine): List<ManagementMachine> {
+    require(size > 1 && any { it.id == target.id && it.stableId == target.stableId })
+    return sortedBy { it.id }.filterNot { it.id == target.id }.mapIndexed { index, machine ->
+        machine.copy(id = MachineId.entries[index].name)
+    }
+}

@@ -234,11 +234,14 @@ internal fun TerminalSettingsUpdateCommand.requestedSettings(
     machineConfigurations = MachineId.entries.associateWith { machineId ->
         val requested = machineConfigurations[machineId]
             ?: DEFAULT_MACHINE_CONFIGURATIONS.getValue(machineId)
+        // Removing a machine may move another to its letter. A hidden version was never
+        // sent to management, so recover it by identity rather than by the old letter.
+        val stableId = machineStableIds[machineId] ?: defaultMachineStableId(machineId)
+        val source = current.configuredMachineIds.firstOrNull { current.machineStableId(it) == stableId }
         keepHiddenGameVersion(
             requested,
-            current.machineConfigurations[machineId],
-            sameMachine = (machineStableIds[machineId] ?: defaultMachineStableId(machineId)) ==
-                (current.machineStableIds[machineId] ?: defaultMachineStableId(machineId))
+            source?.let { current.machineConfigurations[it] },
+            sameMachine = source != null
         )
     },
     machineStableIds = MachineId.entries.associateWith { machineId ->

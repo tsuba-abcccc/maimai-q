@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { validMachinePairs, withoutMachine } from '../src/manage/settings/settingsDraft.js'
 import { takeoverReason, reorderReason } from '../src/manage/operationAccess.js'
 
 test('换序与编辑登记分别授权，按登记份数判断', () => {
@@ -26,4 +27,16 @@ test('机台控制需要终端设置支持，删除资料只需接管支持，�
   assert.equal(takeoverReason(state, true), '')
   state.terminalPolicy.supported = false
   assert.match(takeoverReason(state, true), /不支持/)
+})
+
+test('接管后删除中间机台，只重排编号，保留其余机台的身份、分组和配对', () => {
+  const [a, b, c] = ['A', 'B', 'C'].map(id => ({
+    id, stableId: id.toLowerCase(), groupId: id, configuration: { capacity: 2 }
+  }))
+  const kept = withoutMachine([a, b, c], b)
+  assert.deepEqual(kept, [a, { ...c, id: 'B' }])
+  assert.deepEqual(validMachinePairs([['a', 'c']], kept), [['a', 'c']])
+  assert.deepEqual(validMachinePairs([['b', 'c']], kept), [])
+  assert.throws(() => withoutMachine(kept, b))
+  assert.throws(() => withoutMachine([a], a))
 })

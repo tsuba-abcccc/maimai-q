@@ -11870,6 +11870,26 @@ class QueueStatusApiTest(unittest.TestCase):
             created.get_json()["command_id"], repeated.get_json()["command_id"]
         )
 
+    def test_management_can_remove_first_machine_and_renumber_its_partner(self):
+        snapshot, headers = self.management_pair_settings_snapshot()
+        snapshot["registration_open"] = snapshot["registration_control_open"] = False
+        self.assertEqual(204, self.client.post("/api/queue-status", json=snapshot, headers=headers).status_code)
+        body = self.management_terminal_settings_body(snapshot, "00000000-0000-0000-0000-000000000999")
+        retained = body["machines"]["B"]
+        body["machines"] = {"A": retained}
+        body["paired_machine_queue_settings"] = {"enabled": True, "pairs": []}
+        result = self.client.patch("/api/queue-management/terminal-settings", json=body, headers=self.management_headers)
+        self.assertEqual(202, result.status_code, result.get_json())
+        db = sqlite3.connect(self.database_path)
+        try:
+            payload = json.loads(db.execute(
+                "SELECT payload FROM terminal_command WHERE command_id=?", (body["request_id"],)
+            ).fetchone()[0])
+        finally:
+            db.close()
+        self.assertEqual({"A": retained}, payload["machines"])
+        self.assertEqual([], payload["paired_machine_queue_settings"]["pairs"])
+
     def test_management_terminal_settings_forward_a_kept_hidden_game_version(self):
         # The terminal keeps a version it does not show; a settings command must not erase it.
         snapshot, terminal_headers = self.management_control_snapshot()

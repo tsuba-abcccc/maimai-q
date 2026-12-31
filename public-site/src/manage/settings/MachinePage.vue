@@ -1,7 +1,7 @@
 <script setup>
 // A machine's page, or 添加机台 (ManagementMachinePage; mockup m_machine_edit): its remark,
 // capacity, game and planned rounds saved on their own; 停止使用 / 恢复正常使用 as their own command;
-// 删除机台 for the last machine only (the letters stay continuous from A).
+import { withoutMachine } from './settingsDraft.js'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import AppSheet from '../components/AppSheet.vue'
 import BarButton from '../components/BarButton.vue'
@@ -46,7 +46,7 @@ const adding = props.itemId === NEW_MACHINE_ITEM
 const original = adding
   ? newManagementMachine(overview.value)
   : overview.value.machines.find((machine) => machine.id === props.itemId) || null
-const live = computed(() => (adding || !original ? null : overview.value.machines.find((machine) => machine.id === original.id) || null))
+const live = computed(() => (adding || !original ? null : overview.value.machines.find((machine) => machine.id === original.id && machine.stableId === original.stableId) || null))
 const access = computed(() => settingsAccess(overview.value))
 const editable = computed(() => access.value.can(access.value.capabilities.machineConfigurationEdit) && canOperate())
 const behaviourEditable = computed(() => editable.value && !overview.value.registrationOpen)
@@ -75,10 +75,18 @@ const changed = computed(() => adding || !sameValue(trimmed(), savedIn(base.valu
 const sheet = computed(() => settingsSheet()?.name ?? null)
 const statusEditable = computed(() => Boolean(live.value) && access.value.can(access.value.capabilities.machineStatusEdit) &&
   !isPending(live.value.id) && canOperate())
-const isLast = computed(() => Boolean(live.value) && overview.value.machines.length > 1 &&
-  overview.value.machines[overview.value.machines.length - 1]?.id === live.value.id)
+const canRemove = computed(() => live.value && overview.value.machines.length > 1)
+const removalText = computed(() => {
+  const machine = live.value
+  if (!machine) return ''
+  const shifted = overview.value.machines.some(m => m.id > machine.id)
+  const paired = overview.value.terminalSettings.pairedMachineQueue?.pairs.some(pair => pair.includes(machine.stableId))
+  return (shifted ? '后续机台的编号将依次前移，机台详情、分组和运行状态保持不变。' : '这台机台将从当前配置中移除。') +
+    (paired ? '这台机台的配对将解除。' : '')
+})
 const deleteReason = computed(() => {
   if (overview.value.registrationOpen) return CLOSE_REGISTRATION_FIRST
+  if (live.value?.registrationCount > 0) return '请先移除这台机台的登记。'
   if (live.value && !live.value.operational) return '请先恢复正常使用这台机台，再删除。'
   return null
 })
@@ -141,18 +149,18 @@ function resume() {
 function remove() {
   const machine = live.value
   closeSheet()
-  if (!machine) return
+  if (!machine || !canRemove.value || !editable.value || pending.value || deleteReason.value) return
   submitSettingsPart(
     { operation: '删除机台', subject: name, success: `已删除${name}。` },
     '管理端删除机台',
-    (draft) => ({ ...draft, machines: draft.machines.filter((item) => item.id !== machine.id) }),
+    (draft) => ({ ...draft, machines: withoutMachine(draft.machines, machine) }),
     { keys: [machine.id], onDone: close }
   )
 }
 </script>
 
 <template>
-  <FullPage v-if="!original" title="">
+  <FullPage v-if="!original || (!adding && !live)" title="">
     <PageNote text="这台机台已不在当前配置中。" centred class="s-gone" />
   </FullPage>
   <FullPage v-else :title="adding ? '添加机台' : name"
@@ -207,8 +215,7 @@ function remove() {
           <SettingsActionRow text="恢复正常使用" :enabled="statusEditable" @click="openSettingsSheet('resume')" />
         </template>
       </RowGroup>
-      <!-- Only the last machine can go: the letters stay continuous from A. -->
-      <template v-if="isLast">
+      <template v-if="canRemove">
         <RowGroup :top="18">
           <SettingsActionRow text="删除机台" danger centred :enabled="editable && !pending && deleteReason === null"
             @click="openSettingsSheet('delete')" />
@@ -223,7 +230,7 @@ function remove() {
     </template>
   </FullPage>
 
-  <template v-if="original">
+  <template v-if="original && (adding || live)">
     <AppSheet v-if="sheet === 'gameType'" @close="closeSheet">
       <SheetTitle title="游戏类型" />
       <RowGroup :top="14" style="--m-divider-inset: 48px">
@@ -275,7 +282,7 @@ function remove() {
     </AppSheet>
     <AppSheet v-else-if="sheet === 'delete' && live" @close="closeSheet">
       <SheetTitle :title="`删除 ${live.name}？`" />
-      <SheetText text="这台机台将从当前配置中移除。" />
+      <SheetText :text="removalText" />
       <SheetActions confirm-text="删除机台" danger @confirm="remove" @cancel="closeSheet" />
     </AppSheet>
   </template>

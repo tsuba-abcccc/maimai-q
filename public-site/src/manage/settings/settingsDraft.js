@@ -25,3 +25,12 @@ export function validMachinePairs(pairs, machines) {
     return valid
   })
 }
+
+// Reassign letters only. The submitted configuration and pair membership use stable IDs.
+export function withoutMachine(machines, target) {
+  if (machines.length < 2 || !machines.some(m => m.id === target.id && m.stableId === target.stableId)) {
+    throw new Error('机台配置已更新，请刷新后重试。')
+  }
+  const ordered = [...machines].sort((a, b) => a.id.localeCompare(b.id))
+  return ordered.filter(m => m.id !== target.id).map((machine, index) => ({ ...machine, id: ordered[index].id }))
+}

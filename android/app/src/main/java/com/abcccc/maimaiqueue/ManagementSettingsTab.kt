@@ -238,9 +238,6 @@ internal fun rememberPageCloser(state: ManagementState): () -> Unit {
 @Composable
 internal fun ManagementSettingsTab(state: ManagementState) {
     var refreshing by remember { mutableStateOf(false) }
-    var confirmingClose by remember { mutableStateOf(false) }
-    var registrationTarget by remember { mutableStateOf<Boolean?>(null) }
-    var previewTarget by remember { mutableStateOf<Boolean?>(null) }
     val versions = rememberVersionList(state)
     val overview = state.overview
     PullToRefreshBox(
@@ -279,80 +276,8 @@ internal fun ManagementSettingsTab(state: ManagementState) {
                 }
                 return@Column
             }
-            val access = ManagementSettingsAccess(overview)
-            val capabilities = access.capabilities
-            val settings = overview.terminalSettings
-            // C1 of management-additions: 现场终端 comes first; takeover does not concern it.
             ManagementTerminalSettingsGroup(state, overview)
-            access.lockReason?.let { NoticeBox(null, it, NoticeTone.WARNING) }
-
-            SectionLabel("登记排队")
-            RowGroup {
-                val registrationPending = state.isPending(REGISTRATION_KEY)
-                val registrationOpen = registrationTarget.takeIf { registrationPending } ?: overview.registrationOpen
-                SwitchRow(
-                    "开启登记排队",
-                    if (registrationOpen) {
-                        "关闭登记排队时，所有机台的登记都将移除。"
-                    } else {
-                        "登记排队已关闭，开启后将开始新的空队列。"
-                    },
-                    registrationOpen,
-                    enabled = access.can(capabilities.registrationControl) && !registrationPending
-                ) { open ->
-                    if (open) {
-                        registrationTarget = true
-                        state.sendRegistrationOpen(true)
-                    } else {
-                        confirmingClose = true
-                    }
-                }
-                RowDivider()
-                DetailRow("营业时间", businessHoursSummary(settings.businessHours)) {
-                    state.open(ManagementPage.Settings("businessHours"))
-                }
-                RowDivider()
-                // 玩家操作现场队列 (1.4.0, M1): kept by the server itself, so neither takeover nor the
-                // token's terminal permissions concern it. Hidden where the server does not offer it.
-                overview.playerQueueActions?.let { queueActions ->
-                    DetailRow(
-                        PLAYER_QUEUE_ACTIONS_TITLE,
-                        managementPlayerQueueActionsSummary(queueActions.enabled, queueActions.validity)
-                    ) { state.open(ManagementPage.Settings(PLAYER_QUEUE_ACTIONS_SECTION)) }
-                    RowDivider()
-                }
-                val settingsPending = state.isPending(SETTINGS_PENDING_KEY)
-                val previewShown = previewTarget.takeIf { settingsPending } ?: settings.showCommonPlayPreview
-                SettingsPlainSwitchRow(
-                    "共同游玩预览",
-                    previewShown,
-                    enabled = access.can(capabilities.commonPlayPreviewEdit) && !settingsPending
-                ) { shown ->
-                    previewTarget = shown
-                    state.submitSettingsPart(
-                        ManagementOperationLabel(
-                            if (shown) "开启共同游玩预览" else "关闭共同游玩预览",
-                            overview.venueName,
-                            if (shown) "共同游玩预览已开启。" else "共同游玩预览已关闭。"
-                        ),
-                        reason = if (shown) "管理端开启共同游玩预览" else "管理端关闭共同游玩预览"
-                    ) { it.copy(showCommonPlayPreview = shown) }
-                }
-            }
-
-            SectionLabel("机台")
-            RowGroup {
-                DetailRow("机台", machinesSummary(overview.machines)) { state.open(ManagementPage.Settings("machines")) }
-                RowDivider()
-                DetailRow("机台分组", "${settings.machineGroups.size.coerceAtLeast(1)} 个分组") {
-                    state.open(ManagementPage.Settings("groups"))
-                }
-                // Hidden where the terminal does not report the setting.
-                settings.pairedMachineQueue?.let { paired ->
-                    RowDivider()
-                    DetailRow("一对机台", pairsSummary(paired, overview.machines)) { state.open(ManagementPage.Settings("pairs")) }
-                }
-            }
+            ManagedQueueSettings(state, overview, takeover = false)
 
             SectionLabel("管理端")
             RowGroup {
@@ -377,11 +302,90 @@ internal fun ManagementSettingsTab(state: ManagementState) {
             }
         }
     }
+}
+
+@Composable
+private fun ManagedQueueSettings(state: ManagementState, overview: ManagementOverview, takeover: Boolean) {
+    var confirmingClose by remember { mutableStateOf(false) }
+    var registrationTarget by remember { mutableStateOf<Boolean?>(null) }
+    var previewTarget by remember { mutableStateOf<Boolean?>(null) }
+    val access = ManagementSettingsAccess(overview)
+    val capabilities = access.capabilities
+    val settings = overview.terminalSettings
+    access.lockReason?.let { NoticeBox(null, it, NoticeTone.WARNING) }
+
+    SectionLabel("登记排队")
+    RowGroup {
+        val registrationPending = state.isPending(REGISTRATION_KEY)
+        val registrationOpen = registrationTarget.takeIf { registrationPending } ?: overview.registrationOpen
+        SwitchRow(
+            "开启登记排队",
+            if (registrationOpen) {
+                "关闭登记排队时，所有机台的登记都将移除。"
+            } else {
+                "登记排队已关闭，开启后将开始新的空队列。"
+            },
+            registrationOpen,
+            enabled = access.can(capabilities.registrationControl) && !registrationPending
+        ) { open ->
+            if (open) {
+                registrationTarget = true
+                state.sendRegistrationOpen(true)
+            } else {
+                confirmingClose = true
+            }
+        }
+        RowDivider()
+        DetailRow("营业时间", businessHoursSummary(settings.businessHours)) {
+            state.open(ManagementPage.Settings("businessHours"))
+        }
+        RowDivider()
+        // 玩家操作现场队列 (1.4.0, M1): kept by the server itself, so neither takeover nor the
+        // token's terminal permissions concern it. Hidden where the server does not offer it.
+        if (!takeover) overview.playerQueueActions?.let { queueActions ->
+            DetailRow(
+                PLAYER_QUEUE_ACTIONS_TITLE,
+                managementPlayerQueueActionsSummary(queueActions.enabled, queueActions.validity)
+            ) { state.open(ManagementPage.Settings(PLAYER_QUEUE_ACTIONS_SECTION)) }
+            RowDivider()
+        }
+        val settingsPending = state.isPending(SETTINGS_PENDING_KEY)
+        val previewShown = previewTarget.takeIf { settingsPending } ?: settings.showCommonPlayPreview
+        SettingsPlainSwitchRow(
+            "显示共同游玩预览",
+            previewShown,
+            enabled = access.can(capabilities.commonPlayPreviewEdit) && !settingsPending
+        ) { shown ->
+            previewTarget = shown
+            state.submitSettingsPart(
+                ManagementOperationLabel(
+                    if (shown) "开启共同游玩预览" else "关闭共同游玩预览",
+                    overview.venueName,
+                    if (shown) "共同游玩预览已开启。" else "共同游玩预览已关闭。"
+                ),
+                reason = if (shown) "管理端开启共同游玩预览" else "管理端关闭共同游玩预览"
+            ) { it.copy(showCommonPlayPreview = shown) }
+        }
+    }
+
+    SectionLabel("机台")
+    RowGroup {
+        DetailRow("机台", machinesSummary(overview.machines)) { state.open(ManagementPage.Settings("machines")) }
+        RowDivider()
+        DetailRow("机台分组", "${settings.machineGroups.size.coerceAtLeast(1)} 个分组") {
+            state.open(ManagementPage.Settings("groups"))
+        }
+        // Hidden where the terminal does not report the setting.
+        settings.pairedMachineQueue?.let { paired ->
+            RowDivider()
+            DetailRow("一对机台", pairsSummary(paired, overview.machines)) { state.open(ManagementPage.Settings("pairs")) }
+        }
+    }
 
     if (confirmingClose) {
         AppSheet(onDismiss = { confirmingClose = false }) {
             SheetTitle("关闭登记排队？")
-            val hasRegistrations = overview?.machines?.any { it.registrationCount > 0 } != false
+            val hasRegistrations = overview.machines.any { it.registrationCount > 0 }
             SheetText(
                 if (hasRegistrations) "现场终端将移除所有机台的登记。之后开启登记排队时，将开始新的空队列。此操作需要现场终端在线。"
                 else "当前没有登记。之后开启登记排队时，将开始新的空队列。此操作需要现场终端在线。"
@@ -554,7 +558,7 @@ internal fun ManagementSettingsSectionPage(state: ManagementState, section: Stri
         "machines" -> if (itemId == null) ManagementMachinesPage(state, overview!!) else ManagementMachinePage(state, overview!!, itemId)
         "groups" -> ManagementGroupsPage(state, overview!!)
         "pairs" -> ManagementPairsPage(state, overview!!)
-        "policy" -> PolicyPage(state, overview!!)
+        "policy" -> PolicyPage(state, overview!!, rules = itemId == "rules")
         "capabilities" -> CapabilitiesPage(state, overview!!)
         "versions" -> VersionsPage(state)
         "terminalStatus" -> ManagementTerminalStatusPage(state, overview!!)
@@ -701,7 +705,7 @@ private fun weekdayName(day: DayOfWeek): String = when (day) {
 // 由管理端接管的设置 -----------------------------------------------------------------------------
 
 @Composable
-private fun PolicyPage(state: ManagementState, overview: ManagementOverview) {
+private fun PolicyPage(state: ManagementState, overview: ManagementOverview, rules: Boolean) {
     var draft by remember { mutableStateOf(overview.terminalPolicy) }
     val base = rememberSettingsBase(
         overview,
@@ -719,6 +723,7 @@ private fun PolicyPage(state: ManagementState, overview: ManagementOverview) {
     fun submit(bound: Boolean) {
         val current = state.overview ?: return
         if (!editable || pending || !current.terminalOnline || !current.capabilities.terminalPolicyEdit) return
+        if (rules && !current.terminalPolicy.managementAppBound) return
         val sent = if (bound) draft else policy
         state.track(
             ManagementOperationLabel(
@@ -742,29 +747,37 @@ private fun PolicyPage(state: ManagementState, overview: ManagementOverview) {
             )
         }
     }
+    val showGroups = policy.managementAppBound && !rules
     FullPage(
-        title = "由管理端接管的设置",
-        subtitle = when {
-            !policy.supported -> null
-            policy.managementAppBound -> "管理端已接管这些设置。"
-            else -> "管理端尚未接管这些设置。"
-        },
+        title = if (rules) "排队规则与 QQ Bot 联动" else "由管理端接管的设置",
+        subtitle = if (!policy.supported || rules) null else if (showGroups) "已接管" else "尚未接管",
         onBack = { state.back() },
         bottom = if (!policy.supported) null else ({
-            BarButton(
-                if (policy.managementAppBound) "保存" else "绑定并接管",
-                enabled = editable && !pending && (!policy.managementAppBound || changed),
-                onClick = { submit(true) }
-            )
-            if (policy.managementAppBound) {
-                Spacer(Modifier.height(10.dp))
+            if (showGroups) {
                 BarButton("解除接管", secondary = true, enabled = editable && !pending, onClick = { submit(false) })
+            } else {
+                BarButton(
+                    if (rules) "保存" else "绑定并接管",
+                    enabled = editable && !pending && (!rules || (policy.managementAppBound && changed)),
+                    onClick = { submit(true) }
+                )
             }
         })
     ) {
         if (!policy.supported) {
             NoticeBox(null, UNSUPPORTED_TAKEOVER, NoticeTone.WARNING)
             PageNote("请先将现场终端更新到支持管理端接管的版本。")
+            return@FullPage
+        }
+        if (showGroups) {
+            RowGroup(top = 14.dp) {
+                DetailRow("排队规则与 QQ Bot 联动", "") { state.open(ManagementPage.Settings("policy", "rules")) }
+            }
+            ManagedQueueSettings(state, overview, takeover = true)
+            return@FullPage
+        }
+        if (rules && !policy.managementAppBound) {
+            NoticeBox(null, NOT_TAKEN_OVER, NoticeTone.WARNING)
             return@FullPage
         }
         if (!overview.capabilities.terminalPolicyEdit) NoticeBox(null, "当前管理身份没有修改这项设置的权限。", NoticeTone.WARNING)
@@ -803,8 +816,7 @@ private fun PolicyPage(state: ManagementState, overview: ManagementOverview) {
                 enabled = editable && !pending
             ) { draft = draft.copy(oneBotSyncEnabled = it) }
         }
-        PageNote("接管后，以上设置只能在管理端修改。现场终端仍可调整等待顺序。")
-        if (policy.managementAppBound && changed) PageNote("解除接管时，未保存的修改会被舍弃。")
+        if (!rules) PageNote("接管后，以上设置、登记排队、营业时间、共同游玩预览和机台设置只能在管理端修改。")
     }
 }
 
@@ -820,6 +832,13 @@ private fun CapabilitiesPage(state: ManagementState, overview: ManagementOvervie
         else -> "允许"
     }
     FullPage(title = "管理权限", onBack = { state.back() }) {
+        if (overview.terminalPolicy.supported) {
+            RowGroup(top = 14.dp) {
+                DetailRow("由管理端接管的设置", if (overview.terminalPolicy.managementAppBound) "已接管" else "未接管") {
+                    state.open(ManagementPage.Settings("policy"))
+                }
+            }
+        }
         CapabilityGroup("排队操作", listOf(
             "查看完整队列" to permission(capabilities.queueReadAll),
             "编辑所有登记" to permission(capabilities.queueEditAll),

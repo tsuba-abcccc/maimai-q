@@ -2,6 +2,8 @@
 // 由管理端接管的设置 (PolicyPage of ManagementSettingsTab.kt): binding the console takes these
 // settings away from the terminal; saved with the policy revision the draft was read at.
 import { computed, ref } from 'vue'
+import DetailRow from '../components/DetailRow.vue'
+import ManagedQueueSettings from './ManagedQueueSettings.vue'
 import BarButton from '../components/BarButton.vue'
 import FullPage from '../components/FullPage.vue'
 import NoticeBox from '../components/NoticeBox.vue'
@@ -9,9 +11,10 @@ import PageNote from '../components/PageNote.vue'
 import RowGroup from '../components/RowGroup.vue'
 import SwitchRow from '../components/SwitchRow.vue'
 import * as api from '../api.js'
-import { canOperate, isPending, state, track } from '../store.js'
+import { canOperate, isPending, open, state, track } from '../store.js'
 import { NO_PERMISSION, POLICY_KEY, UNSUPPORTED_TAKEOVER, copyOf, rememberPageCloser, rememberSettingsBase, sameValue } from './settingsTab.js'
 
+const props = defineProps({ rules: Boolean })
 const overview = computed(() => state.overview)
 const draft = ref(copyOf(overview.value.terminalPolicy))
 
@@ -29,9 +32,10 @@ const editable = computed(() => overview.value.capabilities.terminalPolicyEdit &
 const pending = computed(() => isPending(POLICY_KEY))
 const changed = computed(() => !sameValue(draftAgainst(policy.value), policy.value))
 const close = rememberPageCloser()
+const showGroups = computed(() => policy.value.managementAppBound && !props.rules)
 const subtitle = computed(() => {
-  if (!policy.value.supported) return null
-  return policy.value.managementAppBound ? '管理端已接管这些设置。' : '管理端尚未接管这些设置。'
+  if (!policy.value.supported || props.rules) return null
+  return showGroups.value ? '已接管' : '尚未接管'
 })
 
 function set(name, value) {
@@ -40,7 +44,7 @@ function set(name, value) {
 
 function submit(bound) {
   const current = state.overview
-  if (!current || !editable.value || pending.value) return
+  if (!current || !editable.value || pending.value || (props.rules && !current.terminalPolicy.managementAppBound)) return
   const sent = bound ? draft.value : policy.value
   const from = base.value
   track(
@@ -67,11 +71,18 @@ function submit(bound) {
 </script>
 
 <template>
-  <FullPage title="由管理端接管的设置" :subtitle="subtitle">
+  <FullPage :title="rules ? '排队规则与 QQ Bot 联动' : '由管理端接管的设置'" :subtitle="subtitle">
     <template v-if="!policy.supported">
       <NoticeBox :text="UNSUPPORTED_TAKEOVER" tone="warning" />
       <PageNote text="请先将现场终端更新到支持管理端接管的版本。" />
     </template>
+    <template v-else-if="showGroups">
+      <RowGroup :top="14">
+        <DetailRow label="排队规则与 QQ Bot 联动" @click="open({ kind: 'settings', section: 'policy', itemId: 'rules' })" />
+      </RowGroup>
+      <ManagedQueueSettings takeover />
+    </template>
+    <NoticeBox v-else-if="rules && !policy.managementAppBound" text="现场终端已解除接管。" tone="warning" />
     <template v-else>
       <NoticeBox v-if="!overview.capabilities.terminalPolicyEdit" :text="NO_PERMISSION" tone="warning" />
       <NoticeBox v-else-if="!overview.terminalOnline" text="现场终端暂时离线。" tone="warning" />
@@ -92,13 +103,12 @@ function submit(bound) {
             : 'QQ Bot 无法读取队列或修改资料，也不会补发关闭期间产生的通知。'"
           @change="set('oneBotSyncEnabled', $event)" />
       </RowGroup>
-      <PageNote text="接管后，以上设置只能在管理端修改。现场终端仍可调整等待顺序。" />
-      <PageNote v-if="policy.managementAppBound && changed" text="解除接管时，未保存的修改会被舍弃。" />
+      <PageNote v-if="!rules" text="接管后，以上设置、登记排队、营业时间、共同游玩预览和机台设置只能在管理端修改。" />
     </template>
     <template v-if="policy.supported" #bottom>
-      <BarButton :text="policy.managementAppBound ? '保存' : '绑定并接管'"
-        :enabled="editable && !pending && (!policy.managementAppBound || changed)" @click="submit(true)" />
-      <BarButton v-if="policy.managementAppBound" text="解除接管" secondary :enabled="editable && !pending" @click="submit(false)" />
+      <BarButton v-if="showGroups" text="解除接管" secondary :enabled="editable && !pending" @click="submit(false)" />
+      <BarButton v-else :text="rules ? '保存' : '绑定并接管'"
+        :enabled="editable && !pending && (!rules || (policy.managementAppBound && changed))" @click="submit(true)" />
     </template>
   </FullPage>
 </template>

@@ -581,6 +581,22 @@ class QueueCloudCommandTest {
     }
 
     @Test
+    fun afterDeletingATheMachineMovedFromBKeepsItsOwnHiddenVersion() {
+        val current = QueueRuleSettings(
+            configuredMachineCount = 2,
+            machineStableIds = mapOf(MachineId.A to "3".repeat(32), MachineId.B to "1".repeat(32)),
+            machineConfigurations = mapOf(
+                MachineId.A to MachineConfiguration("右侧", gameVersion = "old"),
+                MachineId.B to MachineConfiguration("左侧", gameVersion = "retained")
+            )
+        )
+        val command = parseManagementCommand(managementTerminalSettingsCommand()).single() as TerminalSettingsUpdateCommand
+        val after = command.requestedSettings(current)
+        assertEquals("retained", after.machineConfigurations.getValue(MachineId.A).gameVersion)
+        assertEquals(current.machineStableId(MachineId.B), after.machineStableId(MachineId.A))
+    }
+
+    @Test
     fun managementSettingsCommandsParseCompleteValidPayloads() {
         val parsed = parseRemoteTerminalCommands(
             JSONObject().put(
