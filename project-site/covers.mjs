@@ -18,6 +18,7 @@ const OPEN = '允许他人加入'
 
 const bell = (cx, cy) => `<path d="M${cx - 9} ${cy + 6}h18c-2-2-3-4-3-9a6 6 0 0 0-12 0c0 5-1 7-3 9zM${cx - 2.5} ${cy + 10}a2.6 2.6 0 0 0 5 0" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
 export const covers = {
+  'waiting-order': [34, 181].map((x, i) => reg(x, 32, 116, i ? 'Rin' : 'Mika', '第 1 位', { fill: C.soft }) + reg(x, 101, 116, i ? 'Mika' : 'Rin', '第 2 位')).join('') + arrow(165, 95, C.blue),
   'multi-venue': card(22, 38, 120, 112) + T(82, 68, '机厅 A', 16, { w: 600, a: 'middle' }) + T(82, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(82, 120, '机厅 ID  ABC12345', 9.5, { c: C.ter, a: 'middle' }) +
     card(189, 38, 120, 112) + T(249, 68, '机厅 B', 16, { w: 600, a: 'middle' }) + T(249, 96, '队列与日志', 11, { c: C.sec, a: 'middle' }) + T(249, 120, '机厅 ID  EFG67890', 9.5, { c: C.ter, a: 'middle' }) +
     R(139, 78, 53, 32, 10, C.soft) + T(165.5, 94, '服务端', 11, { w: 600, c: C.blue, a: 'middle' }) + `<path d="M142 94h-10M189 94h10" stroke="${C.blue}" stroke-width="2" stroke-linecap="round"/>`,
