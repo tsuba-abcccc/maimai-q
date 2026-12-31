@@ -411,6 +411,9 @@ private fun PositionMenu(
     val playReason = rules.playReason
     val isPair = registrations.size == 2 && registrations.all { it.fixedPair }
     val soloAlone = registrations.singleOrNull()?.takeIf { !it.fixedPair && it.preference == "SOLO" }
+    val isPhysicalWaitingPosition = !playing && index != null && machine.waitingPositions.any { position ->
+        position.index == index && position.registrations.map { it.registrationId } == registrations.map { it.registrationId }
+    }
 
     Text(name, color = PrimaryText, fontSize = QueueTextSize.DialogTitle, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(8.dp))
@@ -613,13 +616,19 @@ private fun PositionMenu(
         rules.canAdvance -> MenuBandCell(
             CORRECTION_SECTION_TITLE,
             "将这个位置中的登记移入$playingLabel，补记之前已完成的游玩轮次。",
-            menuBandButton("推进至此位置", OperationIcon.ADVANCE_TO_POSITION, { onStep(PositionStep.Advance) }, playReason.ifEmpty { null })
+            menuBandButton("推进至此位置", OperationIcon.ADVANCE_TO_POSITION, { onStep(PositionStep.Advance) }, playReason.ifEmpty { null }),
+            additionalDescription = "拖动等待位置的标题，即可交换它们的先后。"
         )
         rules.canWithdraw -> MenuBandCell(
             CORRECTION_SECTION_TITLE,
             if (group) "将整组按原顺序撤回至队首，$playingLabel 会保持空缺。"
             else "将这份登记撤回至队首，$playingLabel 会保持空缺。",
             menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, { onStep(PositionStep.Withdraw) }, playReason.ifEmpty { null })
+        )
+        isPhysicalWaitingPosition && machine.waitingPositions.size >= 2 -> MenuBandCell(
+            CORRECTION_SECTION_TITLE,
+            "拖动等待位置的标题，即可交换它们的先后。",
+            button = null
         )
         else -> null
     }

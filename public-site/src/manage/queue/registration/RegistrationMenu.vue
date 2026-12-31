@@ -252,6 +252,11 @@ const actions = computed(() => {
 function bandButton(text, icon, next, reason) {
   return reason ? { text, icon, kind: 'disabled', reason } : { text, icon, kind: 'danger', next }
 }
+function reorderButton(reason) {
+  return reason
+    ? { text: '调整等待顺序', icon: null, kind: 'disabled', reason }
+    : { text: '调整等待顺序', icon: null, kind: 'primary', next: 'reorder' }
+}
 const bandCells = computed(() => {
   const cells = []
   const editReason = props.scope.canEdit ? stopped.value || null : QUEUE_NO_EDIT_REASON
@@ -261,13 +266,21 @@ const bandCells = computed(() => {
       cells.push({
         title: CORRECTION_SECTION_TITLE,
         description: `将这份登记补入至${positionNameOf(props.machine, null)}${first ? `，与“${first.displayId}”共同游玩。` : '。'}`,
-        button: bandButton(MOVE_INTO_PLAYING_ACTION, 'move-into-playing', 'moveIntoPlaying', editReason)
+        button: bandButton(MOVE_INTO_PLAYING_ACTION, 'move-into-playing', 'moveIntoPlaying', editReason),
+        additionalDescription: '或者调整这份登记在等待顺序中的先后。',
+        additionalButtons: [reorderButton(editReason)]
       })
     } else if (playing.value) {
       cells.push({
         title: CORRECTION_SECTION_TITLE,
         description: withdrawDescription(props.machine, props.registration),
         button: bandButton('撤回至等待顺序', 'return-to-waiting', 'withdraw', editReason)
+      })
+    } else {
+      cells.push({
+        title: CORRECTION_SECTION_TITLE,
+        description: '调整这份登记在等待顺序中的先后。',
+        button: reorderButton(editReason)
       })
     }
   }

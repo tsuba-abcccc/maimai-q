@@ -111,7 +111,8 @@ export function operationBandItems({ actions, kind, machine, registrations }) {
       title: CORRECTION_SECTION_TITLE,
       icon: actions.correction.icon,
       description: actions.correction.description,
-      button: null
+      button: null,
+      additionalDescription: actions.correction.secondaryDescription || null
     })
   } else if (actions.correction) {
     const own = actions.correction
@@ -119,7 +120,8 @@ export function operationBandItems({ actions, kind, machine, registrations }) {
       title: CORRECTION_SECTION_TITLE,
       icon: own.icon,
       description: gated || own.enabled ? correctionDescription(own, machine, registrations, kind) : own.description,
-      button: { text: own.title, icon: own.icon, enabled: own.enabled, event: 'correction' }
+      button: { text: own.title, icon: own.icon, enabled: own.enabled, event: 'correction' },
+      additionalDescription: own.secondaryDescription || null
     })
   }
   if (kind !== 'own' && (actions.noShow || actions.remove)) {

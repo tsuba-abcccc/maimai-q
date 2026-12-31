@@ -135,7 +135,7 @@ const add = (fn, args, result) => { cases.push({ fn, args, result: result === un
 const ids = (registrations) => registrations.map((registration) => registration.registrationId)
 const plainGate = (gate) => (gate ? { scan: gate.kind === 'scan', title: gate.title ?? null, text: gate.text } : null)
 const plainCorrection = (part) => (part
-  ? { action: part.action, title: part.title, description: part.description, enabled: part.enabled, onlyOnTerminal: part.onlyOnTerminal === true }
+  ? { action: part.action, title: part.title, description: part.description, enabled: part.enabled, onlyOnTerminal: part.onlyOnTerminal === true, secondaryDescription: part.secondaryDescription || null }
   : null)
 const plainEndRound = (part) => (part
   ? { enabled: part.enabled, reason: part.reason, removeCurrent: part.removeCurrent, description: part.description }

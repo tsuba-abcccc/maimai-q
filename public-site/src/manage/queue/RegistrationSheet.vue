@@ -13,7 +13,7 @@ import SheetActions from '../components/SheetActions.vue'
 import SheetText from '../components/SheetText.vue'
 import SheetTextButton from '../components/SheetTextButton.vue'
 import SheetTitle from '../components/SheetTitle.vue'
-import { canOperate, joinDetail } from '../store.js'
+import { canOperate, joinDetail, open } from '../store.js'
 import { preferenceLabel } from './queueTab.js'
 import QueueSheetChanged from './QueueSheetChanged.vue'
 import { claimPreference, fixedPartner } from './queueSheets.js'
@@ -96,6 +96,11 @@ const noShowSubject = computed(() => (noShowRegistrations.value.length > 1
   : subject.value))
 
 function choose(step) {
+  if (step.kind === 'reorder') {
+    props.scope.close()
+    open({ kind: 'reorder', machineId: machine.value.id })
+    return
+  }
   chosenAt.value = place.value
   chosen.value = step
 }

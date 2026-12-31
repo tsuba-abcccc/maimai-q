@@ -303,7 +303,11 @@ data class MenuBandCell(
     /** A lesser choice under the button, such as 移除登记 under 未到场, centred, in small red text. */
     val textAction: BandButton? = null,
     /** The icon before the folded title: the button's, or that of the operation a cell without one names. */
-    val icon: OperationIcon? = button?.icon
+    val icon: OperationIcon? = button?.icon,
+    /** A line between the primary button and [additionalButtons], for a second way to continue. */
+    val additionalDescription: String? = null,
+    /** Standard buttons shown after [additionalDescription], in their declared order. */
+    val additionalButtons: List<BandButton> = emptyList()
 ) {
     val titleColor: Color get() = if (button == null) SecondaryText else PrimaryText
 }
@@ -474,6 +478,19 @@ private fun FoldingMenuBand(
                             Spacer(Modifier.height(12.dp))
                             MenuBandButton(it, Modifier.fillMaxWidth())
                         }
+                        cell.additionalDescription?.let {
+                            Text(
+                                it,
+                                color = SecondaryText,
+                                fontSize = QueueTextSize.Caption,
+                                lineHeight = 17.sp,
+                                modifier = Modifier.padding(top = 12.dp)
+                            )
+                        }
+                        cell.additionalButtons.forEach {
+                            Spacer(Modifier.height(12.dp))
+                            MenuBandButton(it, Modifier.fillMaxWidth())
+                        }
                         cell.textAction?.let { MenuBandTextAction(it) }
                     }
                 }
@@ -519,6 +536,19 @@ private fun MenuBandRow(cells: List<MenuBandCell>, side: androidx.compose.ui.uni
                 cell.button?.let {
                     Spacer(Modifier.height(12.dp))
                     Spacer(Modifier.weight(1f))
+                    MenuBandButton(it, Modifier.fillMaxWidth())
+                }
+                cell.additionalDescription?.let {
+                    Text(
+                        it,
+                        color = SecondaryText,
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                }
+                cell.additionalButtons.forEach {
+                    Spacer(Modifier.height(12.dp))
                     MenuBandButton(it, Modifier.fillMaxWidth())
                 }
                 when {

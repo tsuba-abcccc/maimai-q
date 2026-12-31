@@ -199,11 +199,10 @@ class PlayerQueueActionFixTest {
         assertEquals(NoShowPart("这名玩家未到场", "由现场其他玩家报告这名玩家未到场。", true), playing.noShow)
         // One of the group that enters next.
         assertTrue(PlayerQueueActions.registrationActions(access(), machine, a1.registrations[1], false, noExtras, now, true, false)!!.noShow!!.enabled)
-        // Further back: not its turn yet.
+        // Further back: not its turn yet. It still has the terminal-only order correction.
         val later = PlayerQueueActions.registrationActions(access(), machine, a2.registrations[0], false, noExtras, now, true, false)!!
         assertEquals(NoShowPart("这名玩家未到场", "现在还未轮到这名玩家游玩，不能记录为未到场。", false), later.noShow)
-        // A pending online registration has none; nor a correction further back.
-        assertNull(later.correction)
+        assertEquals(PlayerQueueActions.ADJUST_WAITING_ORDER, later.correction!!.action)
         val pending = machine(listOf(registration("p1")), listOf(position(0, registration("x", pending = true))))
         assertNull(PlayerQueueActions.registrationActions(access(), pending, pending.waitingPositions[0].registrations[0], false, noExtras, now, true, false)!!.noShow)
     }
@@ -226,25 +225,22 @@ class PlayerQueueActionFixTest {
         val a1 = position(0, registration("n1"))
         val machine = machine(listOf(registration("p1")), listOf(a1, position(1, registration("w1"))))
         val next = a1.registrations[0]
-        // A server or terminal that does not list it: not offered.
-        assertNull(PlayerQueueActions.registrationActions(access(), machine, next, false, noExtras, now, true, false)!!.correction)
+        // A server or terminal that does not list the remote move still exposes terminal-only order correction.
+        assertEquals(PlayerQueueActions.ADJUST_WAITING_ORDER, PlayerQueueActions.registrationActions(access(), machine, next, false, noExtras, now, true, false)!!.correction!!.action)
         val offered = PlayerQueueActions.registrationActions(access(operations = listOf(move)), machine, next, false, noExtras, now, true, false)!!.correction
         assertEquals(
-            CorrectionPart(move, "补入至游玩位置", "如果现场已有两名玩家共同游玩，但屏幕上的游玩位置 A 中只有一份登记，可将这份登记补入其中。", true),
+            CorrectionPart(move, "补入至游玩位置", "如果现场已有两名玩家共同游玩，但屏幕上的游玩位置 A 中只有一份登记，可将这份登记补入其中。", true, secondaryDescription = "或者在现场终端上调整这份登记在等待顺序中的先后。"),
             offered
         )
-        // Not further back, not with two playing, not on a single-player machine, not for a deferred registration.
-        assertNull(
-            PlayerQueueActions.registrationActions(access(operations = listOf(move)), machine, machine.waitingPositions[1].registrations[0], false, noExtras, now, true, false)!!.correction
-        )
+        // Further back, with two playing, on a single-player machine and for a deferred registration,
+        // the terminal-only order correction remains available.
+        assertEquals(PlayerQueueActions.ADJUST_WAITING_ORDER, PlayerQueueActions.registrationActions(access(operations = listOf(move)), machine, machine.waitingPositions[1].registrations[0], false, noExtras, now, true, false)!!.correction!!.action)
         val full = machine(listOf(registration("p1"), registration("p2")), listOf(a1))
-        assertNull(PlayerQueueActions.registrationActions(access(operations = listOf(move)), full, next, false, noExtras, now, true, false)!!.correction)
+        assertEquals(PlayerQueueActions.ADJUST_WAITING_ORDER, PlayerQueueActions.registrationActions(access(operations = listOf(move)), full, next, false, noExtras, now, true, false)!!.correction!!.action)
         val solo = machine(listOf(registration("p1")), listOf(a1), capacity = 1)
-        assertNull(PlayerQueueActions.registrationActions(access(operations = listOf(move)), solo, next, false, noExtras, now, true, false)!!.correction)
+        assertEquals(PlayerQueueActions.ADJUST_WAITING_ORDER, PlayerQueueActions.registrationActions(access(operations = listOf(move)), solo, next, false, noExtras, now, true, false)!!.correction!!.action)
         val deferredMachine = machine(listOf(registration("p1")), listOf(position(0, registration("d", deferred = true)), position(1, registration("w1"))))
-        assertNull(
-            PlayerQueueActions.registrationActions(access(operations = listOf(move)), deferredMachine, deferredMachine.waitingPositions[0].registrations[0], false, noExtras, now, true, false)!!.correction
-        )
+        assertEquals(PlayerQueueActions.ADJUST_WAITING_ORDER, PlayerQueueActions.registrationActions(access(operations = listOf(move)), deferredMachine, deferredMachine.waitingPositions[0].registrations[0], false, noExtras, now, true, false)!!.correction!!.action)
         // A stopped machine: grey with its reason.
         val stopped = machine(listOf(registration("p1")), listOf(a1), operational = false)
         val grey = PlayerQueueActions.registrationActions(access(operations = listOf(move)), stopped, next, false, noExtras, now, true, false)!!.correction!!

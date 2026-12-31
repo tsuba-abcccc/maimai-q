@@ -161,7 +161,9 @@ data class CorrectionPart(
      * Done on the terminal only: a grey title whose sentence says so, without a button
      * (maintainer 2026-12-22). No gate holds it back and no scan opens it.
      */
-    val onlyOnTerminal: Boolean = false
+    val onlyOnTerminal: Boolean = false,
+    /** A second route shown after the main button, without adding a remote action. */
+    val secondaryDescription: String? = null
 )
 
 data class NoShowPart(val title: String, val description: String, val enabled: Boolean)
@@ -241,6 +243,8 @@ object PlayerQueueActions {
     const val RETURN_PLAYING_TO_WAITING_FRONT = "RETURN_PLAYING_TO_WAITING_FRONT"
     /** 补入至游玩位置 (1.4.1): only where [PlayerQueueAccess.operations] lists it. */
     const val MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND = "MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND"
+    /** Adjust a waiting registration's order on the terminal. */
+    const val ADJUST_WAITING_ORDER = "ADJUST_WAITING_ORDER"
 
     /**
      * 进入游玩位置 (maintainer 2026-12-27): only where [PlayerQueueAccess.operations] lists it. Where
@@ -541,6 +545,18 @@ object PlayerQueueActions {
             }
             else -> null
         }
+        val hasAdjustableWaitingPositions = !isPlaying && ownPosition != null && ownWaitingPositions(machine).size >= 2
+        if (hasAdjustableWaitingPositions) {
+            val terminalOrderDescription = "只能在现场终端上拖动等待位置的标题，即可交换它们的先后。"
+            correction = correction?.copy(secondaryDescription = terminalOrderDescription)
+                ?: CorrectionPart(
+                    action = ADJUST_WAITING_ORDER,
+                    title = "调整等待顺序",
+                    description = terminalOrderDescription,
+                    enabled = false,
+                    onlyOnTerminal = true
+                )
+        }
         // The reason of this part alone replaces its description, as the no-show panel's does (P3, P4).
         if (correction != null && open && stopped) correction = correction.copy(description = PlayerQueueCopy.QUEUE_MACHINE_STOPPED_REASON)
 
@@ -619,8 +635,10 @@ object PlayerQueueActions {
                 action = MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND,
                 title = "补入至游玩位置",
                 description = "如果现场已有两名玩家共同游玩，但屏幕上的$playingName 中只有一份登记，可将这份登记补入其中。",
-                enabled = open && !stopped
+                enabled = open && !stopped,
+                secondaryDescription = "或者在现场终端上调整这份登记在等待顺序中的先后。"
             )
+            !registration.onlineRegistrationPendingCheckIn -> onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER)
             else -> null
         }
         if (correction != null && open && stopped) correction = correction.copy(description = PlayerQueueCopy.QUEUE_MACHINE_STOPPED_REASON)
@@ -686,8 +704,10 @@ object PlayerQueueActions {
                     withdrawRegistrationText(machine, registration)
                 }
             )
-            canMoveIntoPlaying(machine, registration, extras) -> onlyOnTerminalPart(machine, MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND)
-            else -> view.correction
+            canMoveIntoPlaying(machine, registration, extras) -> onlyOnTerminalPart(machine, MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND).copy(
+                secondaryDescription = "或者在现场终端上调整这份登记在等待顺序中的先后。"
+            )
+            else -> view.correction ?: onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER)
         }
         if (view.endRound == null && correction == null) return null
         return OwnRegistrationActions(
@@ -706,12 +726,18 @@ object PlayerQueueActions {
     private fun onlyOnTerminalPart(machine: QueueMachine, action: String): CorrectionPart {
         val label = PlayerQueueCopy.playingPositionName(machine)
         val moves = action == MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND
+        val adjusts = action == ADJUST_WAITING_ORDER
         return CorrectionPart(
             action = action,
-            title = if (moves) "补入至游玩位置" else "推进至此位置",
+            title = when {
+                moves -> "补入至游玩位置"
+                adjusts -> "调整等待顺序"
+                else -> "推进至此位置"
+            },
             description = when {
                 !machine.operational -> PlayerQueueCopy.QUEUE_MACHINE_STOPPED_REASON
                 moves -> "只能在现场终端上使用“补入至游玩位置”，将这份登记补入至$label，与${PlayerQueueCopy.quotedNames(machine.playing)}共同游玩。"
+                adjusts -> "只能在现场终端上调整这份登记在等待顺序中的先后。"
                 else -> "只能在现场终端上使用“推进至此位置”，将这个位置中的登记移入$label，补记之前已完成的游玩轮次。"
             },
             enabled = false,

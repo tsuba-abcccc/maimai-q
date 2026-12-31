@@ -257,6 +257,8 @@ export function readPlayerQueueAccess(queue) {
 export const MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND = 'MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND'
 /** 进入游玩位置: only where the access's operations list it. */
 export const ENTER_PLAYING_POSITION = 'ENTER_PLAYING_POSITION'
+/** Adjust a waiting registration's order on the terminal. */
+export const ADJUST_WAITING_ORDER = 'ADJUST_WAITING_ORDER'
 
 /**
  * Why nothing can be sent now, as the top of the position dialog shows it (plan 2.4, W4):
@@ -532,6 +534,13 @@ export function positionActions({ access, machine, registrations, isPlaying, ext
           enabled: open && !stopped
         }
   }
+  const hasAdjustableWaitingPositions = !isPlaying && ownPosition && ownWaitingPositions(machine).length >= 2
+  if (hasAdjustableWaitingPositions) {
+    const terminalOrderDescription = '只能在现场终端上拖动等待位置的标题，即可交换它们的先后。'
+    correction = correction
+      ? { ...correction, secondaryDescription: terminalOrderDescription }
+      : { ...onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER), description: terminalOrderDescription }
+  }
   // The reason of this part alone replaces its description, as the no-show panel's does (P3, P4).
   if (correction && open && stopped) correction.description = QUEUE_MACHINE_STOPPED_REASON
 
@@ -618,8 +627,11 @@ export function registrationActions({ access, machine, registration, isPlaying, 
       title: '补入至游玩位置',
       icon: 'move-into-playing',
       description: `如果现场已有两名玩家共同游玩，但屏幕上的${playingPositionName(machine)} 中只有一份登记，可将这份登记补入其中。`,
-      enabled: open && !stopped
+      enabled: open && !stopped,
+      secondaryDescription: '或者在现场终端上调整这份登记在等待顺序中的先后。'
     }
+  } else if (!registration.onlineRegistrationPendingCheckIn) {
+    correction = onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER)
   }
   if (correction && open && stopped) correction.description = QUEUE_MACHINE_STOPPED_REASON
 
@@ -664,7 +676,12 @@ export function ownActions({ access, machine, registration, isPlaying, extras, n
     const stopped = !view.gate && !machine.operational
     correction = { ...correction, description: stopped ? QUEUE_MACHINE_STOPPED_REASON : withdrawRegistrationText(machine, registration) }
   } else if (canMoveIntoPlaying(machine, registration, extras)) {
-    correction = onlyOnTerminalPart(machine, MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND)
+    correction = {
+      ...onlyOnTerminalPart(machine, MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND),
+      secondaryDescription: '或者在现场终端上调整这份登记在等待顺序中的先后。'
+    }
+  } else if (!correction) {
+    correction = onlyOnTerminalPart(machine, ADJUST_WAITING_ORDER)
   }
   if (!view.endRound && !correction) return null
   return { gate: view.endRound || !correction.onlyOnTerminal ? view.gate : null, endRound: view.endRound, correction }
@@ -679,14 +696,17 @@ export function ownActions({ access, machine, registration, isPlaying, extras, n
 function onlyOnTerminalPart(machine, action) {
   const label = playingPositionName(machine)
   const moves = action === MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND
+  const adjusts = action === ADJUST_WAITING_ORDER
   let description = moves
     ? `只能在现场终端上使用“补入至游玩位置”，将这份登记补入至${label}，与${quotedNames(machine.playing)}共同游玩。`
-    : `只能在现场终端上使用“推进至此位置”，将这个位置中的登记移入${label}，补记之前已完成的游玩轮次。`
+    : adjusts
+      ? '只能在现场终端上调整这份登记在等待顺序中的先后。'
+      : `只能在现场终端上使用“推进至此位置”，将这个位置中的登记移入${label}，补记之前已完成的游玩轮次。`
   if (!machine.operational) description = QUEUE_MACHINE_STOPPED_REASON
   return {
     action,
-    title: moves ? '补入至游玩位置' : '推进至此位置',
-    icon: moves ? 'move-into-playing' : 'advance-to-position',
+    title: moves ? '补入至游玩位置' : adjusts ? '调整等待顺序' : '推进至此位置',
+    icon: moves ? 'move-into-playing' : adjusts ? null : 'advance-to-position',
     description,
     enabled: false,
     onlyOnTerminal: true

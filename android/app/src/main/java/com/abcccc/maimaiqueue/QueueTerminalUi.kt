@@ -8867,6 +8867,10 @@ internal fun RegistrationApp() {
                                 )
                                 selectedRegistration = null
                             },
+                            onAdjustWaitingOrder = {
+                                selectedRegistration = null
+                                beginReorder(selection.machineId, true)
+                            },
                             onReturnToWaitingFront = {
                                 val currentQueue = queueFor(selection.machineId)
                                 returnPlayingRegistrationTarget = selection.copy(
@@ -20963,6 +20967,7 @@ private fun RegistrationActions(
     onRenameDraftChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onMoveIntoPlaying: () -> Unit,
+    onAdjustWaitingOrder: () -> Unit = {},
     onReturnToWaitingFront: () -> Unit,
     onPauseOrLeave: (QueueAbsenceChoice?) -> Unit,
     onCancelDeferOneRound: () -> Unit,
@@ -21390,7 +21395,16 @@ private fun RegistrationActions(
                             canMoveIntoPlaying -> MenuBandCell(
                                 CORRECTION_SECTION_TITLE,
                                 "将这份登记补入至$playingPositionLabel，与“${playingPlayerDisplayId.orEmpty()}”共同游玩。",
-                                menuBandButton(MOVE_INTO_PLAYING_ACTION, OperationIcon.MOVE_INTO_PLAYING, onMoveIntoPlaying, stoppedActionReason.takeUnless { machineOperational })
+                                menuBandButton(MOVE_INTO_PLAYING_ACTION, OperationIcon.MOVE_INTO_PLAYING, onMoveIntoPlaying, stoppedActionReason.takeUnless { machineOperational }),
+                                additionalDescription = "或者调整这份登记在等待顺序中的先后。",
+                                additionalButtons = listOf(
+                                    BandButton(
+                                        "调整等待顺序",
+                                        onAdjustWaitingOrder,
+                                        kind = if (machineOperational) BandButtonKind.BLUE else BandButtonKind.DISABLED,
+                                        disabledReason = stoppedActionReason.takeUnless { machineOperational }
+                                    )
+                                )
                             )
                             isPlayingPosition -> MenuBandCell(
                                 CORRECTION_SECTION_TITLE,
@@ -21403,7 +21417,16 @@ private fun RegistrationActions(
                                 },
                                 menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, onReturnToWaitingFront, stoppedActionReason.takeUnless { machineOperational })
                             )
-                            else -> null
+                            else -> MenuBandCell(
+                                CORRECTION_SECTION_TITLE,
+                                "调整这份登记在等待顺序中的先后。",
+                                BandButton(
+                                    "调整等待顺序",
+                                    onAdjustWaitingOrder,
+                                    kind = if (machineOperational) BandButtonKind.BLUE else BandButtonKind.DISABLED,
+                                    disabledReason = stoppedActionReason.takeUnless { machineOperational }
+                                )
+                            )
                         },
                         run {
                             val who = if (group) "这组玩家" else "这名玩家"
@@ -22720,7 +22743,8 @@ private fun PositionActions(
             canAdvanceToPlaying -> MenuBandCell(
                 CORRECTION_SECTION_TITLE,
                 "将这个位置中的登记移入$playingPositionLabel，补记之前已完成的游玩轮次。",
-                menuBandButton("推进至此位置", OperationIcon.ADVANCE_TO_POSITION, onAdvanceToPlaying, stoppedActionReason.takeUnless { machineOperational })
+                menuBandButton("推进至此位置", OperationIcon.ADVANCE_TO_POSITION, onAdvanceToPlaying, stoppedActionReason.takeUnless { machineOperational }),
+                additionalDescription = "拖动等待位置的标题，即可交换它们的先后。"
             )
             selection.isPlayingPosition && registrations.isNotEmpty() -> MenuBandCell(
                 CORRECTION_SECTION_TITLE,
@@ -22730,6 +22754,11 @@ private fun PositionActions(
                     "将这份登记撤回至队首，$playingPositionLabel 会保持空缺。"
                 },
                 menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, onReturnToWaitingFront, stoppedActionReason.takeUnless { machineOperational })
+            )
+            !selection.isPlayingPosition && isPhysicalWaitingPosition && queue.waitingPositions().size >= 2 -> MenuBandCell(
+                CORRECTION_SECTION_TITLE,
+                "拖动等待位置的标题，即可交换它们的先后。",
+                button = null
             )
             else -> null
         }

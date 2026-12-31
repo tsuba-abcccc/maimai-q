@@ -286,7 +286,18 @@ private fun ManagementRegistrationSheet(scope: ManagementQueueSheetScope, sheet:
     val toMenu = { chosen = RegistrationStep.Menu }
     AppSheet(onDismiss = scope::close) {
         when (val current = step) {
-            RegistrationStep.Menu -> RegistrationMenu(scope, machine, registration, index, rules, bandOpen) {
+            RegistrationStep.Menu -> RegistrationMenu(
+                scope,
+                machine,
+                registration,
+                index,
+                rules,
+                bandOpen,
+                onReorder = {
+                    scope.close()
+                    scope.state.open(ManagementPage.Reorder(machine.id))
+                }
+            ) {
                 chosenAt = place
                 chosen = it
             }
@@ -505,6 +516,7 @@ private fun RegistrationMenu(
     index: Int?,
     rules: RegistrationRules,
     bandOpen: androidx.compose.runtime.MutableState<String?>,
+    onReorder: () -> Unit,
     onStep: (RegistrationStep) -> Unit
 ) {
     val context = LocalContext.current
@@ -744,14 +756,32 @@ private fun RegistrationMenu(
                 CORRECTION_SECTION_TITLE,
                 "将这份登记补入至$playingLabel" +
                     (machine.playing.firstOrNull()?.let { "，与“${it.displayId}”共同游玩。" } ?: "。"),
-                menuBandButton(MOVE_INTO_PLAYING_ACTION, OperationIcon.MOVE_INTO_PLAYING, { onStep(RegistrationStep.MoveIntoPlaying) }, editReason)
+                menuBandButton(MOVE_INTO_PLAYING_ACTION, OperationIcon.MOVE_INTO_PLAYING, { onStep(RegistrationStep.MoveIntoPlaying) }, editReason),
+                additionalDescription = "或者调整这份登记在等待顺序中的先后。",
+                additionalButtons = listOf(
+                    BandButton(
+                        "调整等待顺序",
+                        onReorder,
+                        kind = if (editReason == null) BandButtonKind.BLUE else BandButtonKind.DISABLED,
+                        disabledReason = editReason
+                    )
+                )
             )
             playing -> MenuBandCell(
                 CORRECTION_SECTION_TITLE,
                 withdrawDescription(machine, registration),
                 menuBandButton("撤回至等待顺序", OperationIcon.RETURN_TO_WAITING, { onStep(RegistrationStep.Withdraw) }, editReason)
             )
-            else -> null
+            else -> MenuBandCell(
+                CORRECTION_SECTION_TITLE,
+                "调整这份登记在等待顺序中的先后。",
+                BandButton(
+                    "调整等待顺序",
+                    onReorder,
+                    kind = if (editReason == null) BandButtonKind.BLUE else BandButtonKind.DISABLED,
+                    disabledReason = editReason
+                )
+            )
         }
         val noShow = rules.noShowReason?.let { reason ->
             val who = if (group) "这组玩家" else "这名玩家"

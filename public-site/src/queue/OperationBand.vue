@@ -33,7 +33,7 @@ function tap(button) {
   <div v-if="items.length" class="q-band" :class="{ 'is-open': shownOpen }">
     <div v-for="item in items" :key="item.title" class="q-band-item" :class="{ 'is-open': shownOpen === item.title, 'is-told': !item.button }">
       <button class="q-band-head" type="button" :aria-expanded="shownOpen === item.title ? 'true' : 'false'" @click="toggle(item.title)">
-        <OperationIcon :name="item.icon" :size="18" />
+        <OperationIcon v-if="item.icon" :name="item.icon" :size="18" />
         <span>{{ item.title }}</span>
         <ChevronDown class="q-band-chev" :size="22" aria-hidden="true" />
       </button>
@@ -43,6 +43,7 @@ function tap(button) {
           :aria-disabled="item.button.enabled ? 'false' : 'true'" :disabled="!item.button.enabled && !scanGated" @click="tap(item.button)">
           <OperationIcon :name="item.button.icon" :size="18" />{{ item.button.text }}
         </button>
+        <p v-if="item.additionalDescription" class="q-band-additional">{{ item.additionalDescription }}</p>
         <button v-if="item.textAction" class="q-band-text" :class="{ 'is-off': !item.textAction.enabled }" type="button"
           :aria-disabled="item.textAction.enabled ? 'false' : 'true'" :disabled="!item.textAction.enabled && !scanGated" @click="tap(item.textAction)">
           <OperationIcon :name="item.textAction.icon" :size="15" />{{ item.textAction.text }}

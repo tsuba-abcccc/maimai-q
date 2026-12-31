@@ -3,7 +3,7 @@ import test from 'node:test'
 import { CLOSING_WARNING_CONFIRM, closingWarningText } from '../src/queue/waitEstimateCopy.js'
 import { leaveConfirmation, postponeConfirmation } from '../src/queue/queueActionAvailability.js'
 import { enterPlayingDialog, operationBandItems } from '../src/queue/operationDialogs.js'
-import { endRoundTexts, enterPlayingButton, noShowConfirmation, ownActions, playerQueueActionBody, sendPlayerQueueAction, successTitle } from '../src/queue/playerQueueActions.js'
+import { endRoundTexts, enterPlayingButton, noShowConfirmation, ownActions, playerQueueActionBody, positionActions, registrationActions, sendPlayerQueueAction, successTitle } from '../src/queue/playerQueueActions.js'
 import { queueSelfStatusTitle, queueSelfStatusDetail, staleNoticeText } from '../src/queue/queueSnapshot.js'
 
 test('closing warnings distinguish selecting a machine from submitting a registration', () => {
@@ -178,4 +178,27 @@ test('what only the terminal does for the own registration is a grey title witho
     ['游玩结束时', '结束本轮', true],
     ['屏幕记录与现场不一致时', '撤回至等待顺序', true]
   ])
+})
+
+test('waiting registration order correction keeps the terminal alternative', () => {
+  const registration = (id, extra = {}) => ({ registrationId: id, displayId: id, preference: 'OPEN_TO_JOIN', ...extra })
+  const machine = {
+    id: 'A', name: '机台 A', capacity: 2, operational: true,
+    playing: [registration('甲')],
+    waitingPositions: [{ registrations: [registration('own')] }, { registrations: [registration('later')] }]
+  }
+  const access = { allowed: true, reason: null, reasonText: '', operatorName: '北川', registrationId: null,
+    operations: ['MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND'] }
+  const first = registrationActions({ access, machine, registration: machine.waitingPositions[0].registrations[0], isPlaying: false,
+    extras: new Map(), nowMillis: Date.now(), terminalOnline: true, busy: false })
+  assert.equal(first.correction.title, '补入至游玩位置')
+  assert.equal(first.correction.secondaryDescription, '或者在现场终端上调整这份登记在等待顺序中的先后。')
+  const later = registrationActions({ access, machine, registration: machine.waitingPositions[1].registrations[0], isPlaying: false,
+    extras: new Map(), nowMillis: Date.now(), terminalOnline: true, busy: false })
+  assert.equal(later.correction.onlyOnTerminal, true)
+  assert.equal(later.correction.description, '只能在现场终端上调整这份登记在等待顺序中的先后。')
+  const position = positionActions({ access, machine, registrations: machine.waitingPositions[1].registrations,
+    isPlaying: false, extras: new Map(), nowMillis: Date.now(), terminalOnline: true, busy: false })
+  assert.equal(position.correction.onlyOnTerminal, true)
+  assert.equal(position.correction.description, '只能在现场终端上拖动等待位置的标题，即可交换它们的先后。')
 })

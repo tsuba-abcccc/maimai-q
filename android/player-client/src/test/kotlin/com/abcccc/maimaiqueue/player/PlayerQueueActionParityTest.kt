@@ -235,7 +235,7 @@ class PlayerQueueActionParityTest {
 
     private fun correctionJson(part: CorrectionPart?): Any = part?.let {
         JSONObject().put("action", it.action).put("title", it.title).put("description", it.description).put("enabled", it.enabled)
-            .put("onlyOnTerminal", it.onlyOnTerminal)
+            .put("onlyOnTerminal", it.onlyOnTerminal).put("secondaryDescription", it.secondaryDescription ?: JSONObject.NULL)
     } ?: JSONObject.NULL
 
     private fun endRoundJson(part: EndRoundPart?): Any = part?.let {

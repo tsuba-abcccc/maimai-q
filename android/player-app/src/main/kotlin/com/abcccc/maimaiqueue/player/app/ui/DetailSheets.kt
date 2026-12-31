@@ -548,7 +548,8 @@ private fun PositionSituations(
                 // Under a gate the part keeps its sentence; otherwise a grey part's sentence is its reason.
                 if (!part.enabled && !gated) part.description else null,
                 operations.onCorrection
-            )
+            ),
+            additionalDescription = part.secondaryDescription
         )
     }
     // A position with a pending online registration cannot be recorded as absent (the terminal
@@ -614,6 +615,7 @@ private fun RegistrationSituations(
     fun button(text: String, icon: OperationIcon, enabled: Boolean, reason: String?, onClick: () -> Unit, danger: Boolean = false) =
         situationButton(actions.gate, operations.onGate, text, icon, enabled, reason, onClick, danger)
     val correctionCell = actions.correction?.let { part ->
+        if (part.onlyOnTerminal) return@let onlyOnTerminalCell(part)
         val others = machine.playing.filter { it.registrationId != registration.registrationId }
         val sentence = if (playing) {
             withdrawSentence(registration, others.firstOrNull(), label)
@@ -629,7 +631,8 @@ private fun RegistrationSituations(
                 part.enabled,
                 if (!part.enabled && !gated) part.description else null,
                 operations.onCorrection
-            )
+            ),
+            additionalDescription = part.secondaryDescription
         )
     }
     // Why 未到场 is grey, a pending online registration included; 移除登记 stays under it.
@@ -654,11 +657,12 @@ private fun onlyOnTerminalCell(part: com.abcccc.maimaiqueue.player.CorrectionPar
     com.abcccc.maimaiqueue.player.PlayerQueueCopy.CORRECTION_SECTION_TITLE,
     part.description,
     button = null,
-    icon = if (part.action == com.abcccc.maimaiqueue.player.PlayerQueueActions.ADVANCE_TO_WAITING_POSITION) {
-        OperationIcon.ADVANCE_TO_POSITION
-    } else {
-        OperationIcon.MOVE_INTO_PLAYING
-    }
+    icon = when (part.action) {
+        com.abcccc.maimaiqueue.player.PlayerQueueActions.ADVANCE_TO_WAITING_POSITION -> OperationIcon.ADVANCE_TO_POSITION
+        com.abcccc.maimaiqueue.player.PlayerQueueActions.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND -> OperationIcon.MOVE_INTO_PLAYING
+        else -> null
+    },
+    additionalDescription = part.secondaryDescription
 )
 
 /**
@@ -695,7 +699,8 @@ internal fun OwnSituations(view: QueueView, registration: QueueRegistration, ope
                     part.enabled,
                     if (!part.enabled && actions.gate == null) part.description else null,
                     callbacks.onWithdraw
-                )
+                ),
+                additionalDescription = part.secondaryDescription
             )
         }
     )
