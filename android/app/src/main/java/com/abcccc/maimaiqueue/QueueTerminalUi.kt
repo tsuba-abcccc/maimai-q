@@ -19025,7 +19025,7 @@ private fun PlayerVisitedVenuesSection(profile: PlayerProfile) {
                 if (profile.venueVisitVisibility == VenueVisitVisibility.FULL) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "累计使用 ${venue.usageCount} 次 · 最近到访 ${venue.lastVisitAtMillis?.let(::formatRegistrationTime) ?: "暂无记录"}",
+                        "累计使用 ${venue.usageCount} 次 · 最近到访 ${formatVenueLastVisit(venue.lastVisitAtMillis)}",
                         color = SecondaryText,
                         fontSize = QueueTextSize.Caption,
                         lineHeight = 17.sp
@@ -27595,11 +27595,35 @@ private fun String.takeFirstCodePoint(): String {
     return substring(0, offsetByCodePoints(0, 1))
 }
 
-private fun formatRegistrationTime(timeMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+internal fun formatVenueLastVisit(
+    timestampMillis: Long?,
+    nowMillis: Long = System.currentTimeMillis(),
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault()
+): String {
+    if (timestampMillis == null || timestampMillis <= 0L) return "暂无记录"
+    val visit = java.time.Instant.ofEpochMilli(timestampMillis).atZone(zone)
+    val today = java.time.Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+    val pattern = when (visit.toLocalDate()) {
+        today -> {
+            relativeRegistrationTime(timestampMillis, nowMillis)?.let { return it }
+            "HH:mm"
+        }
+        today.minusDays(1) -> "昨天 HH:mm"
+        else -> "M 月 d 日 HH:mm"
+    }
+    return visit.format(java.time.format.DateTimeFormatter.ofPattern(pattern, Locale.CHINA))
+}
+
+private fun relativeRegistrationTime(timeMillis: Long, nowMillis: Long): String? {
     val difference = (nowMillis - timeMillis).coerceAtLeast(0L)
     if (difference < 60_000L) return "刚刚"
     if (difference <= 30 * 60_000L) return "${difference / 60_000L} 分钟前"
+    return null
+}
 
+private fun formatRegistrationTime(timeMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    relativeRegistrationTime(timeMillis, nowMillis)?.let { return it }
+    val difference = nowMillis - timeMillis
     val pattern = if (difference < 24 * 60 * 60_000L) "HH:mm" else "M 月 d 日 HH:mm"
     return SimpleDateFormat(pattern, Locale.CHINA).format(Date(timeMillis))
 }
