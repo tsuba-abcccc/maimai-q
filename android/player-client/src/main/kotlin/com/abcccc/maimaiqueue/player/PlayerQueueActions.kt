@@ -522,7 +522,7 @@ object PlayerQueueActions {
             isPlaying -> endRoundPart(access, machine, nowMillis, open, closingGrace)
             isNextGroup(machine, registrations, extras) && machine.playing.isNotEmpty() ->
                 endRoundPart(access, machine, nowMillis, open, closingGrace).copy(
-                    description = "上一组游玩结束后，点按“结束本轮”，选择开始下一轮。"
+                    description = "上一组游玩结束后，点按“结束本轮”。"
                 )
             else -> null
         }

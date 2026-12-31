@@ -155,7 +155,7 @@ test('what only the terminal does for the own registration is a grey title witho
   for (const access of [allowed, scan]) {
     const { actions, items } = band(access, joins)
     assert.deepEqual(items.map((item) => item.title), ['游玩开始时', '屏幕记录与现场不一致时'])
-    assert.equal(items[0].description, '上一组游玩结束后，点按“结束本轮”，选择开始下一轮。')
+    assert.equal(items[0].description, '上一组游玩结束后，点按“结束本轮”。')
     assert.equal(items[0].button.event, 'end-round')
     assert.equal(items[1].button, null)
     assert.equal(items[1].icon, null)

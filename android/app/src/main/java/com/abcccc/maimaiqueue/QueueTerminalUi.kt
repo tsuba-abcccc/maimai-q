@@ -22514,7 +22514,7 @@ private fun PositionActions(
                 MenuAction(
                     "结束本轮",
                     if (machineOperational) {
-                        "上一组游玩结束后，点按“结束本轮”，选择开始下一轮。"
+                        "上一组游玩结束后，点按“结束本轮”。"
                     } else {
                         stoppedActionReason
                     },

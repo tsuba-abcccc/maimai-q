@@ -600,7 +600,7 @@ private fun PositionMenu(
     val roundCell = when {
         (playing || rules.isNext) && machine.playing.isNotEmpty() -> MenuBandCell(
             if (playing) "游玩结束时" else "游玩开始时",
-            if (playing) "结束$playingLabel 的本轮游玩。" else "上一组游玩结束后，点按“结束本轮”，选择开始下一轮。",
+            if (playing) "结束$playingLabel 的本轮游玩。" else "上一组游玩结束后，点按“结束本轮”。",
             menuBandButton("结束本轮", OperationIcon.END_ROUND, { scope.go(ManagementQueueSheet.EndRound(machine.id)) }, playReason.ifEmpty { null })
                 .let { if (it.kind == BandButtonKind.DISABLED) it else it.copy(kind = BandButtonKind.PRIMARY) }
         )

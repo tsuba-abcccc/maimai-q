@@ -169,7 +169,7 @@ const bandCells = computed(() => {
   if ((playing.value || rules.isNext) && machine.playing.length) {
     cells.push({
       title: playing.value ? '游玩结束时' : '游玩开始时',
-      description: playing.value ? `结束${playingLabel.value} 的本轮游玩。` : '上一组游玩结束后，点按“结束本轮”，选择开始下一轮。',
+      description: playing.value ? `结束${playingLabel.value} 的本轮游玩。` : '上一组游玩结束后，点按“结束本轮”。',
       button: bandButton('结束本轮', 'end-round', () => scope.go({ kind: 'endRound', machineId: machine.id }), rules.playReason || null, 'primary')
     })
   } else if ((playing.value && machine.waiting.length) || rules.isNext) {
